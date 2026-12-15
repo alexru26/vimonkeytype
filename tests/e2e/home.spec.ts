@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("home page loads from the static export without errors", async ({
   page,
@@ -42,3 +42,73 @@ for (const [colorScheme, background, title] of [
     ).toHaveCSS("color", title);
   });
 }
+
+test.describe("theme toggle", () => {
+  const DARK = "rgb(15, 25, 31)";
+  const LIGHT = "rgb(231, 238, 232)";
+  const option = (page: Page, name: string) =>
+    page.getByRole("radio", { name });
+
+  test("pins light or dark over the system preference and remembers it", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+    await expect(page.locator(".practice[data-ready=true]")).toBeAttached();
+    await expect(option(page, "system")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(page.locator("body")).toHaveCSS("background-color", LIGHT);
+
+    await option(page, "dark").click();
+    await expect(option(page, "dark")).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("body")).toHaveCSS("background-color", DARK);
+
+    // The editor keeps keyboard focus after the click.
+    await page.keyboard.press("j");
+    await expect(page.getByTestId("ruler")).toHaveText("2,1");
+
+    await page.reload();
+    await expect(option(page, "dark")).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("body")).toHaveCSS("background-color", DARK);
+
+    await option(page, "light").click();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("body")).toHaveCSS("background-color", LIGHT);
+  });
+
+  test("system follows the system preference as it changes", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+    await option(page, "dark").click();
+    await option(page, "system").click();
+    await expect(page.locator("body")).toHaveCSS("background-color", LIGHT);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("body")).toHaveCSS("background-color", DARK);
+
+    await page.reload();
+    await expect(option(page, "system")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
+
+  test("shows a saved theme before any script bundle loads", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("theme", "dark"));
+    // Without the bundles, only the inline head script can apply the theme.
+    await page.route("**/_next/static/**/*.js", (route) => route.abort());
+    await page.reload();
+    await expect(page.locator("body")).toHaveCSS("background-color", DARK);
+    await expect(page.locator('[data-value="dark"]')).toHaveCSS(
+      "color",
+      "rgb(95, 185, 80)",
+    );
+  });
+});

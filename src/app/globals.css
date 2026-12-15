@@ -1,6 +1,7 @@
 /*
  * Colors follow the official neovim.io palette (https://neovim.io/css/main.css).
- * Like neovim.io, the light or dark variant follows the system preference.
+ * Like neovim.io, the light or dark variant follows the system preference,
+ * unless the theme toggle pins one with `data-theme`.
  */
 :root {
   color-scheme: light dark;
@@ -14,6 +15,14 @@
   --font-mono:
     ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo,
     Consolas, monospace;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 @media (prefers-contrast: more) {
@@ -49,6 +58,36 @@ body {
 
 .topbar {
   width: min(100%, 72rem);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.theme-toggle {
+  display: flex;
+  font-size: 0.8125rem;
+}
+
+.theme-toggle button {
+  font: inherit;
+  padding: 0.1em 0.6em;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.theme-toggle button:hover {
+  color: var(--fg);
+}
+
+/* Marked from `data-theme` rather than React state, so it is right on the
+   first paint, before hydration. */
+:root:not([data-theme]) .theme-toggle [data-value="system"],
+:root[data-theme="light"] .theme-toggle [data-value="light"],
+:root[data-theme="dark"] .theme-toggle [data-value="dark"] {
+  color: var(--link);
 }
 
 .title {
