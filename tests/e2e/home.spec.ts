@@ -22,3 +22,23 @@ test("home page loads from the static export without errors", async ({
   );
   expect(errors).toEqual([]);
 });
+
+for (const [colorScheme, background, title] of [
+  ["dark", "rgb(15, 25, 31)", "rgb(95, 185, 80)"],
+  ["light", "rgb(231, 238, 232)", "rgb(25, 81, 116)"],
+] as const) {
+  test(`uses the neovim.io ${colorScheme} palette when the system prefers ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/");
+
+    await expect(page.locator("body")).toHaveCSS(
+      "background-color",
+      background,
+    );
+    await expect(
+      page.getByRole("heading", { level: 1, name: "vimonkeytype" }),
+    ).toHaveCSS("color", title);
+  });
+}

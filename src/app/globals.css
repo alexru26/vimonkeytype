@@ -1,12 +1,24 @@
+/*
+ * Colors follow the official neovim.io palette (https://neovim.io/css/main.css).
+ * Like neovim.io, the light or dark variant follows the system preference.
+ */
 :root {
-  --bg: #16181d;
-  --fg: #d6d8de;
-  --muted: #6b7180;
-  --accent: #e8b75a;
+  color-scheme: light dark;
+  --fg: light-dark(#29332f, #a9d5c4);
+  --bg: light-dark(#e7eee8, #0f191f);
+  --accent-bg: light-dark(#d3e4db, #0b151b);
+  --link: light-dark(#195174, #5fb950);
+  --accent: light-dark(#000, #61ff00);
+  --border: light-dark(#658fac, #1174b1);
   --font-mono:
     ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo,
     Consolas, monospace;
-  color-scheme: dark;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --fg: light-dark(#000, #fff);
+  }
 }
 
 *,
@@ -41,10 +53,10 @@ body {
   font-size: 2.5rem;
   font-weight: 600;
   letter-spacing: -0.02em;
-  color: var(--accent);
+  color: var(--link);
 }
 
 .tagline {
   margin: 0;
-  color: var(--muted);
+  color: var(--fg);
 }
