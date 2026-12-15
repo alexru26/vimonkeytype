@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import { createState, feed, feedKeys, parseNormal } from ".";
+
+describe("createState", () => {
+  it("rejects an empty buffer and a cursor outside it", () => {
+    expect(() => createState([], { line: 0, col: 0 })).toThrow();
+    expect(() => createState(["a"], { line: 1, col: 0 })).toThrow();
+  });
+
+  it("clamps the column into the line, as vim does", () => {
+    expect(createState(["abc"], { line: 0, col: 9 }).cursor).toEqual({
+      line: 0,
+      col: 2,
+    });
+  });
+
+  it("rejects a 'tabstop' or 'shiftwidth' below 1", () => {
+    const options = { tabstop: 4, shiftwidth: 4, expandtab: true };
+    const at = { line: 0, col: 0 };
+    expect(() => createState(["a"], at, { ...options, tabstop: 0 })).toThrow();
+    expect(() =>
+      createState(["a"], at, { ...options, shiftwidth: 2.5 }),
+    ).toThrow();
+  });
+
+  it("indents with spaces under 'expandtab'", () => {
+    const options = { tabstop: 4, shiftwidth: 4, expandtab: true };
+    const state = feedKeys(
+      createState(["    x"], { line: 0, col: 4 }, options),
+      "o<Tab>y<Esc>",
+    );
+    expect(state.lines).toEqual(["    x", "        y"]);
+  });
+});
+
+describe("feed", () => {
+  it("never changes the state it is given", () => {
+    const before = createState(["hello world"], { line: 0, col: 0 });
+    const snapshot = structuredClone(before);
+    const after = feedKeys(before, "wiX<Esc>");
+    expect(before).toEqual(snapshot);
+    expect(after.lines).toEqual(["hello Xworld"]);
+  });
+
+  it("keeps a partly typed command pending until it completes", () => {
+    let state = createState(["one two three"], { line: 0, col: 0 });
+    state = feed(state, "2");
+    expect(state.pending).toEqual(["2"]);
+    state = feed(state, "w");
+    expect(state.pending).toEqual([]);
+    expect(state.cursor.col).toBe(8);
+  });
+
+  it("drops an invalid command without moving", () => {
+    const state = feedKeys(createState(["abc"], { line: 0, col: 1 }), "gz");
+    expect(state.pending).toEqual([]);
+    expect(state.cursor).toEqual({ line: 0, col: 1 });
+  });
+
+  it("enters and leaves insert mode", () => {
+    const inserting = feedKeys(createState(["abc"], { line: 0, col: 1 }), "a");
+    expect(inserting.mode).toBe("insert");
+    expect(inserting.cursor.col).toBe(2);
+    const done = feedKeys(inserting, "xy<Esc>");
+    expect(done.mode).toBe("normal");
+    expect(done.lines).toEqual(["abxyc"]);
+    expect(done.cursor.col).toBe(3);
+  });
+
+  it("undoes and redoes a change as a whole", () => {
+    const start = createState(["abc"], { line: 0, col: 0 });
+    const changed = feedKeys(start, "Ax<CR>y<Esc>");
+    expect(changed.lines).toEqual(["abcx", "y"]);
+    expect(feedKeys(changed, "u").lines).toEqual(["abc"]);
+    expect(feedKeys(changed, "u<C-r>").lines).toEqual(["abcx", "y"]);
+  });
+});
+
+describe("counted inserts", () => {
+  // Each repeat used to recurse and re-measure the whole line, so a large
+  // count overflowed the stack or took minutes.
+  it("handles a large count on a line with wide characters", () => {
+    const state = feedKeys(
+      createState(["é日"], { line: 0, col: 0 }),
+      "20000ix<Esc>",
+    );
+    expect(state.lines).toEqual(["x".repeat(20000) + "é日"]);
+    expect(state.cursor).toEqual({ line: 0, col: 19999 });
+    expect(state.mode).toBe("normal");
+  });
+
+  it("handles a large count of opened lines", () => {
+    const state = feedKeys(
+      createState(["a"], { line: 0, col: 0 }),
+      "5000oé<Esc>",
+    );
+    expect(state.lines).toEqual(["a", ...Array<string>(5000).fill("é")]);
+    expect(state.cursor).toEqual({ line: 5000, col: 0 });
+  });
+});
+
+describe("parseNormal", () => {
+  it("reads counts, multi-key commands and arguments", () => {
+    expect(parseNormal(["1", "2", "g", "g"])).toEqual({
+      status: "complete",
+      parsed: { count0: 12, command: "gg" },
+    });
+    expect(parseNormal(["f", "<Tab>"])).toEqual({
+      status: "complete",
+      parsed: { count0: 0, command: "f", char: "\t" },
+    });
+    expect(parseNormal(["0"])).toEqual({
+      status: "complete",
+      parsed: { count0: 0, command: "0" },
+    });
+  });
+
+  it("knows when more keys are needed and when a command can never complete", () => {
+    expect(parseNormal(["3"])).toEqual({ status: "incomplete" });
+    expect(parseNormal(["g"])).toEqual({ status: "incomplete" });
+    expect(parseNormal(["t"])).toEqual({ status: "incomplete" });
+    expect(parseNormal(["g", "x"])).toEqual({ status: "invalid" });
+    expect(parseNormal(["f", "<Esc>"])).toEqual({ status: "invalid" });
+    expect(parseNormal(["Q"])).toEqual({ status: "invalid" });
+  });
+
+  it("caps the count like Neovim", () => {
+    const keys = Array.from("9999999999w");
+    expect(parseNormal(keys)).toEqual({
+      status: "complete",
+      parsed: { count0: 99_999_999, command: "w" },
+    });
+  });
+});
