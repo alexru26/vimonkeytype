@@ -143,8 +143,10 @@ kbd {
   display: flex;
   flex-direction: column;
   /* The gutter, 72 columns of text (the corpus limit) and an end-of-line
-     cursor, so the editor keeps its place when the text changes. */
-  width: min(100%, 77ch);
+     cursor, so the editor keeps its place when the text changes. A definite
+     width, so it does not shrink to the text inside the centered stage. */
+  width: 77ch;
+  max-width: 100%;
   font-size: 1.125rem;
   line-height: 1.6;
 }
@@ -369,6 +371,7 @@ kbd {
   align-items: stretch;
   justify-content: flex-start;
   gap: 0.75rem;
+  max-width: 100%;
   /* Steady across texts of different lengths, so nothing below jumps. */
   min-height: 34rem;
 }

@@ -118,6 +118,29 @@ test("an unlimited test keeps going and Alt-q quits it without saving", async ({
   expect(await storedResults(page)).toEqual([]);
 });
 
+test("the editor keeps its 77 column width when the text changes", async ({
+  page,
+}) => {
+  await open(page);
+  const buffer = page.locator(".buffer");
+  // 77ch in the editor's own font: the gutter, 72 text columns and the cursor.
+  const expected = await buffer.evaluate((el) => {
+    const probe = document.createElement("span");
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+    probe.textContent = "0".repeat(77);
+    el.append(probe);
+    const width = probe.getBoundingClientRect().width;
+    probe.remove();
+    return width;
+  });
+  // Six tasks cross a text switch (a new snippet every five tasks).
+  for (let n = 0; n <= 6; n++) {
+    const width = (await buffer.boundingBox())?.width ?? 0;
+    expect(width).toBeCloseTo(expected, 0);
+    if (n < 6) await solveTask(page);
+  }
+});
+
 test("a command outside the chosen skills is blocked with a notice", async ({
   page,
 }) => {
