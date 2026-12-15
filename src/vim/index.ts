@@ -1,6 +1,7 @@
 /**
- * A vim engine that follows Neovim's default behavior. States are immutable:
- * `feed` returns a new state and never changes the one it was given.
+ * A vim engine that follows Neovim's default behavior, apart from the indent
+ * options a state is created with. States are immutable: `feed` returns a
+ * new state and never changes the one it was given.
  */
 import { Editor, NEOVIM_OPTIONS, createState } from "./editor";
 import { insertKey } from "./insert";
