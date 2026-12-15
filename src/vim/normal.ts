@@ -365,11 +365,24 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
   editor.checkCursor();
 }
 
-/** Handles one key in normal mode. */
-export function normalKey(editor: Editor, key: Key): void {
+/** Decides whether a complete command may run. */
+export type CommandFilter = (command: NormalCommand) => boolean;
+
+/**
+ * Handles one key in normal mode. A complete command that `allows` rejects
+ * is dropped, like an unknown one, and returned so the caller can say why.
+ */
+export function normalKey(
+  editor: Editor,
+  key: Key,
+  allows: CommandFilter = () => true,
+): NormalCommand | null {
   editor.pending = [...editor.pending, key];
   const result = parseNormal(editor.pending);
-  if (result.status === "incomplete") return;
+  if (result.status === "incomplete") return null;
   editor.pending = [];
-  if (result.status === "complete") runNormal(editor, result.parsed);
+  if (result.status !== "complete") return null;
+  if (!allows(result.parsed.command)) return result.parsed.command;
+  runNormal(editor, result.parsed);
+  return null;
 }

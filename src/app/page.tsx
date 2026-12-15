@@ -1,4 +1,4 @@
-import { Practice } from "@/ui/Practice";
+import { PracticeScreen } from "@/ui/PracticeScreen";
 import { ThemeToggle } from "@/ui/ThemeToggle";
 
 export default function Home() {
@@ -8,10 +8,10 @@ export default function Home() {
         <h1 className="title">vimonkeytype</h1>
         <ThemeToggle />
       </header>
-      <Practice />
+      <PracticeScreen />
       <footer className="footnote">
-        free practice with motions, insert mode and undo. <kbd>alt</kbd>+
-        <kbd>r</kbd> resets the text
+        <kbd>alt</kbd>+<kbd>r</kbd> restarts the test, <kbd>alt</kbd>+
+        <kbd>q</kbd> quits it
       </footer>
     </main>
   );

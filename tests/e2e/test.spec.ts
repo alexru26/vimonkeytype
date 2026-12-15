@@ -1,0 +1,211 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  SETTINGS_KEY,
+  hintKeys,
+  open,
+  presetSettings,
+  press,
+  solveTask,
+  storedResults,
+  target,
+  targetCell,
+  waitForReady,
+} from "./practice";
+
+const bar = (page: Page) => page.getByTestId("test-bar");
+
+test("a first visit practices basic and word motions for 30 seconds with hints", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(
+    bar(page).getByRole("button", { name: "choose skills" }),
+  ).toHaveText("basic, word");
+  for (const name of ["hints", "time", "30"]) {
+    await expect(
+      bar(page).getByRole("button", { name, exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
+  await expect(page.getByTestId("live")).toHaveText("30");
+  await expect(target(page)).toHaveCount(1);
+  expect((await hintKeys(page)).length).toBeGreaterThanOrEqual(2);
+});
+
+test("a goal test ends after its tasks, then shows and stores the results", async ({
+  page,
+}) => {
+  await presetSettings(page, {
+    groups: ["basic-movement", "word-motions", "find-in-line"],
+    test: { mode: "goal", kind: "tasks", count: 10 },
+  });
+  await open(page);
+  await expect(page.getByTestId("live")).toHaveText("0/10");
+  let keys = 0;
+  for (let n = 0; n < 10; n++) {
+    if (n === 3) await expect(page.getByTestId("live")).toHaveText("3/10");
+    keys += await solveTask(page);
+  }
+  const results = page.getByTestId("results");
+  await expect(results).toBeVisible();
+  await expect(page.getByTestId("result-tasks")).toHaveText("10");
+  // Typing every hint is as efficient as it gets.
+  await expect(page.getByTestId("efficiency")).toHaveText("100%");
+  await expect(results).toContainText(`${keys}/${keys}`);
+  await expect(results).toContainText("goal 10 · neovim · hints on");
+
+  await expect.poll(async () => (await storedResults(page)).length).toBe(1);
+  const [record] = (await storedResults(page)) as Record<string, unknown>[];
+  expect(record).toMatchObject({
+    schema: 1,
+    test: { mode: "goal", kind: "tasks", count: 10 },
+    groups: ["basic-movement", "word-motions", "find-in-line"],
+    hints: true,
+    flavor: "neovim",
+    results: { tasks: 10, keystrokes: keys, optimal: keys, efficiency: 1 },
+  });
+  expect(record?.tasks).toHaveLength(10);
+  expect(Date.parse(String(record?.date))).not.toBeNaN();
+
+  // Alt-r starts a fresh test with the same settings.
+  await press(page, "Alt+r");
+  await waitForReady(page);
+  await expect(page.getByTestId("live")).toHaveText("0/10");
+});
+
+test("a time test counts down from the first key and ends on time", async ({
+  page,
+}) => {
+  await presetSettings(page, { test: { mode: "time", seconds: 15 } });
+  await page.clock.install();
+  await open(page);
+  // Nothing runs before the first key.
+  await page.clock.runFor(20_000);
+  await expect(page.getByTestId("live")).toHaveText("15");
+
+  const solved = 2;
+  for (let n = 0; n < solved; n++) await solveTask(page);
+  await page.clock.runFor(5_000);
+  await expect(page.getByTestId("live")).toHaveText(/^(9|10)$/);
+  await expect(bar(page)).toHaveCSS("opacity", "0");
+  await page.clock.runFor(11_000);
+  await expect(page.getByTestId("results")).toBeVisible();
+  await expect(page.getByTestId("result-tasks")).toHaveText(String(solved));
+  await expect(page.getByTestId("results")).toContainText("time 15");
+  await expect.poll(async () => (await storedResults(page)).length).toBe(1);
+});
+
+test("a document shows every target at once and asks for them in order", async ({
+  page,
+}) => {
+  await presetSettings(page, {
+    test: { mode: "goal", kind: "document", count: 10 },
+  });
+  await open(page);
+  await expect(target(page)).toHaveCount(1);
+  await expect(page.getByTestId("upcoming")).toHaveCount(9);
+  await solveTask(page);
+  await expect(page.getByTestId("upcoming")).toHaveCount(8);
+  await expect(page.getByTestId("live")).toHaveText("1/10");
+});
+
+test("an unlimited test keeps going and Alt-q quits it without saving", async ({
+  page,
+}) => {
+  await open(page);
+  for (let n = 0; n < 6; n++) await solveTask(page);
+  await press(page, "Alt+q");
+  await waitForReady(page);
+  await expect(page.getByTestId("results")).toHaveCount(0);
+  expect(await storedResults(page)).toEqual([]);
+});
+
+test("a command outside the chosen skills is blocked with a notice", async ({
+  page,
+}) => {
+  await open(page);
+  const ruler = await page.getByTestId("ruler").textContent();
+  await press(page, "$");
+  await expect(page.getByTestId("blocked")).toHaveText(
+    "$ is in line positions, which is not selected",
+  );
+  await expect(page.getByTestId("ruler")).toHaveText(ruler ?? "");
+  await press(page, "i");
+  await expect(page.getByTestId("blocked")).toHaveText(
+    "i is in insert and append, which is not selected",
+  );
+  await expect(page.getByTestId("mode")).toHaveText("NORMAL");
+});
+
+test("hints can be turned off, and the choice is remembered", async ({
+  page,
+}) => {
+  await open(page);
+  await bar(page).getByRole("button", { name: "hints", exact: true }).click();
+  await waitForReady(page);
+  await expect(page.getByTestId("hint")).toHaveCount(0);
+  await page.reload();
+  await waitForReady(page);
+  await expect(page.getByTestId("hint")).toHaveCount(0);
+  await expect(target(page)).toHaveCount(1);
+});
+
+test("the skill picker changes and remembers the practiced skills", async ({
+  page,
+}) => {
+  await open(page);
+  await bar(page).getByRole("button", { name: "choose skills" }).click();
+  const picker = page.getByRole("dialog", { name: "skills" });
+  await expect(picker).toBeVisible();
+  await picker.getByRole("checkbox", { name: /find in line/ }).check();
+  await picker
+    .getByRole("checkbox", { name: /word motions/ })
+    .first()
+    .uncheck();
+  await picker.getByRole("button", { name: "done" }).click();
+  await expect(picker).toBeHidden();
+  await waitForReady(page);
+  await expect(
+    bar(page).getByRole("button", { name: "choose skills" }),
+  ).toHaveText("basic, find");
+
+  // Keys go back to the editor once the picker closes.
+  await solveTask(page);
+
+  await page.reload();
+  await waitForReady(page);
+  expect(
+    JSON.parse(
+      (await page.evaluate((k) => localStorage.getItem(k), SETTINGS_KEY))!,
+    ),
+  ).toMatchObject({ version: 1, groups: ["basic-movement", "find-in-line"] });
+
+  // With nothing chosen there is nothing to practice.
+  await bar(page).getByRole("button", { name: "choose skills" }).click();
+  await picker.getByRole("button", { name: "none" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("notice")).toHaveText(
+    "choose at least one skill to practice",
+  );
+});
+
+test("test options pick the type and size, including a custom one", async ({
+  page,
+}) => {
+  await open(page);
+  await bar(page).getByRole("button", { name: "goal" }).click();
+  await waitForReady(page);
+  await expect(page.getByTestId("live")).toHaveText("0/25");
+  await bar(page).getByRole("button", { name: "custom" }).click();
+  const input = bar(page).getByRole("spinbutton", {
+    name: "custom task count",
+  });
+  await input.fill("7");
+  await input.press("Enter");
+  await waitForReady(page);
+  await expect(page.getByTestId("live")).toHaveText("0/7");
+  // Keys reach the editor again after typing in the box.
+  const before = await targetCell(page);
+  await solveTask(page);
+  expect(await targetCell(page)).not.toBe(before);
+  await expect(page.getByTestId("live")).toHaveText("1/7");
+});
