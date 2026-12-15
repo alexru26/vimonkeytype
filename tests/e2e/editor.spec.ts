@@ -136,6 +136,41 @@ test("draws the insert cursor as a bar and the normal cursor on a tab's last cel
   expect(insertBox!.width).toBe(0);
 });
 
+test("wraps a line wider than the page, keeping numbers and mode in view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  await open(page);
+  const lineHeight = (await rows(page).nth(1).boundingBox())!.height;
+  await press(page, "A");
+  await page.keyboard.type(
+    " Each greeting is short and friendly, nothing more. It never ends.",
+  );
+  await press(page, "Escape");
+
+  const viewport = page.viewportSize()!;
+  const inView = async (testId: string, index = 0) => {
+    const box = (await page.getByTestId(testId).nth(index).boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+  };
+  await inView("line-number");
+  await inView("mode");
+  await inView("cursor");
+  const first = (await rows(page).nth(0).locator(".text").boundingBox())!;
+  expect(first.x).toBeGreaterThanOrEqual(0);
+  expect(first.x + first.width).toBeLessThanOrEqual(viewport.width);
+  // Like Neovim's 'wrap': the line takes more screen rows instead of
+  // overflowing, and the next line keeps its own number.
+  expect(first.height).toBeGreaterThan(1.5 * lineHeight);
+  await expect(page.getByTestId("line-number").nth(1)).toHaveText("1");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
+
 test.describe("browser-reserved shortcuts", () => {
   test("Chromium offers a fullscreen mode that locks the keyboard", async ({
     page,

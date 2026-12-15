@@ -110,6 +110,14 @@ kbd {
   white-space: pre;
 }
 
+/* Long lines wrap at the cell that reaches the edge, as with Neovim's default
+   'wrap' and 'nolinebreak'. The number shows only on the first screen row. */
+.text {
+  min-width: 0;
+  white-space: break-spaces;
+  word-break: break-all;
+}
+
 .number {
   flex: none;
   padding-right: 1ch;
