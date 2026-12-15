@@ -56,9 +56,11 @@ function controlLetter({ key, code }: KeyInput): string | null {
 /**
  * Translates a keyboard event into a vim key, or null when the editor should
  * leave the event alone (modifier keys, IME composition, `Cmd` and `Alt`
- * shortcuts that belong to the browser or the app).
+ * shortcuts that belong to the browser or the app). On Apple platforms
+ * Option types characters, such as `{` on German keyboards, so `apple` makes
+ * Option chords type what they produce.
  */
-export function toVimKey(input: KeyInput): Key | null {
+export function toVimKey(input: KeyInput, apple: boolean): Key | null {
   const { key, ctrlKey, altKey, metaKey, isComposing } = input;
   if (
     isComposing ||
@@ -70,8 +72,7 @@ export function toVimKey(input: KeyInput): Key | null {
   }
   if (metaKey) return null;
   // AltGr arrives as Ctrl+Alt and types a character on many layouts.
-  if (ctrlKey && altKey) return isSingleCharacter(key) ? key : null;
-  if (altKey) return null;
+  if (altKey) return (ctrlKey || apple) && isSingleCharacter(key) ? key : null;
   if (ctrlKey) {
     const letter = controlLetter(input);
     if (letter === null) return null;

@@ -1,16 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { toVimKey, type KeyInput } from "./keyboard";
 
-function press(key: string, extra: Partial<KeyInput> = {}): string | null {
-  return toVimKey({
-    key,
-    code: "",
-    ctrlKey: false,
-    altKey: false,
-    metaKey: false,
-    isComposing: false,
-    ...extra,
-  });
+function press(
+  key: string,
+  extra: Partial<KeyInput> = {},
+  apple = false,
+): string | null {
+  return toVimKey(
+    {
+      key,
+      code: "",
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      isComposing: false,
+      ...extra,
+    },
+    apple,
+  );
 }
 
 describe("toVimKey", () => {
@@ -49,5 +56,18 @@ describe("toVimKey", () => {
 
   it("types the character AltGr produces", () => {
     expect(press("@", { ctrlKey: true, altKey: true, code: "KeyQ" })).toBe("@");
+  });
+
+  it("types the character Option produces on Apple keyboards", () => {
+    expect(press("{", { altKey: true, code: "Digit8" }, true)).toBe("{");
+    expect(press("@", { altKey: true, code: "KeyL" }, true)).toBe("@");
+    expect(press("{", { altKey: true, code: "Digit8" })).toBeNull();
+    expect(
+      press("ArrowLeft", { altKey: true, code: "ArrowLeft" }, true),
+    ).toBeNull();
+    expect(press("Dead", { altKey: true, code: "KeyE" }, true)).toBeNull();
+    expect(
+      press("c", { metaKey: true, altKey: true, code: "KeyC" }, true),
+    ).toBeNull();
   });
 });

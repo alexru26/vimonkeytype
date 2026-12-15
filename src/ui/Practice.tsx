@@ -5,6 +5,7 @@ import { createState, feed, type EditorState, type Key } from "@/vim";
 import { Buffer } from "./Buffer";
 import { FullscreenControl } from "./FullscreenControl";
 import { toVimKey } from "./keyboard";
+import { isApple } from "./platform";
 
 /** Text for free practice until tasks arrive. Go code, so it has tabs. */
 const SAMPLE = [
@@ -47,6 +48,7 @@ export function Practice() {
 
   useEffect(() => {
     focus();
+    const apple = isApple(navigator);
     const onKeyDown = (event: KeyboardEvent): void => {
       const active = document.activeElement;
       // Leave keys alone while another control, such as a button, has focus.
@@ -62,7 +64,7 @@ export function Practice() {
         dispatch({ type: "reset" });
         return;
       }
-      const key = toVimKey(event);
+      const key = toVimKey(event, apple);
       if (key === null) return;
       event.preventDefault();
       if (active !== captureRef.current) focus();

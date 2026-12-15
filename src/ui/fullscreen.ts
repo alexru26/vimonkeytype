@@ -6,6 +6,8 @@
  * page anyway.
  */
 
+import { isApple, type PlatformInfo } from "./platform";
+
 /** The Keyboard Lock API, which TypeScript's DOM types do not include yet. */
 interface Keyboard {
   lock(keyCodes?: string[]): Promise<void>;
@@ -14,11 +16,7 @@ interface Keyboard {
 
 /** The parts of `navigator` and `document` the detection looks at. */
 export interface CaptureEnvironment {
-  navigator: {
-    keyboard?: Partial<Keyboard> | undefined;
-    platform?: string;
-    userAgent?: string;
-  };
+  navigator: PlatformInfo & { keyboard?: Partial<Keyboard> | undefined };
   document: { fullscreenEnabled?: boolean };
 }
 
@@ -29,21 +27,12 @@ export interface CaptureEnvironment {
  */
 export type ShortcutCapture = "keyboard-lock" | "not-needed" | "unavailable";
 
-function isApple({
-  platform,
-  userAgent,
-}: CaptureEnvironment["navigator"]): boolean {
-  return /Mac|iPhone|iPad|iPod/.test(platform || userAgent || "");
-}
-
 export function shortcutCapture(env: CaptureEnvironment): ShortcutCapture {
-  if (
-    typeof env.navigator.keyboard?.lock === "function" &&
+  if (isApple(env.navigator)) return "not-needed";
+  return typeof env.navigator.keyboard?.lock === "function" &&
     env.document.fullscreenEnabled === true
-  ) {
-    return "keyboard-lock";
-  }
-  return isApple(env.navigator) ? "not-needed" : "unavailable";
+    ? "keyboard-lock"
+    : "unavailable";
 }
 
 function keyboard(): Partial<Keyboard> | undefined {

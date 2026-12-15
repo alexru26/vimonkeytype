@@ -142,6 +142,7 @@ test.describe("browser-reserved shortcuts", () => {
     browserName,
   }) => {
     test.skip(browserName !== "chromium", "Keyboard Lock is Chromium-only");
+    test.skip(process.platform === "darwin", "macOS does not reserve them");
     await open(page);
     const capture = page.getByTestId("capture");
     await expect(capture).toContainText("browser shortcuts reach vim");

@@ -42,6 +42,12 @@ describe("shortcutCapture", () => {
     ).toBe("not-needed");
     expect(
       shortcutCapture({
+        navigator: { keyboard: { lock }, platform: "MacIntel" },
+        document: { fullscreenEnabled: true },
+      }),
+    ).toBe("not-needed");
+    expect(
+      shortcutCapture({
         navigator: {
           platform: "",
           userAgent: "Mozilla/5.0 (iPad; CPU OS 18_0)",
