@@ -67,6 +67,25 @@ test("moves with counts and motions and renumbers relative lines", async ({
   await expect(page.getByTestId("line-number").nth(6)).toHaveText("2");
 });
 
+test("+ and - move to the first non-blank of the next and previous line", async ({
+  page,
+}) => {
+  const line = await openWithRow(page, (text) => /^ +\S/.test(text));
+  await press(page, ...String(line), "G", "$", "+");
+  const indent = /^ */.exec(
+    (await rows(page).nth(line).locator(".text").textContent()) ?? "",
+  )![0].length;
+  await expect(page.getByTestId("ruler")).toHaveText(
+    `${line + 1},${indent + 1}`,
+  );
+  await press(page, "$", "-");
+  await expect(page.getByTestId("ruler")).toHaveText(new RegExp(`^${line},`));
+  await press(page, "$", "Enter");
+  await expect(page.getByTestId("ruler")).toHaveText(
+    `${line + 1},${indent + 1}`,
+  );
+});
+
 test("shows a partly typed command until it completes", async ({ page }) => {
   await open(page);
   await press(page, "2", "g");

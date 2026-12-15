@@ -36,9 +36,12 @@ export async function open(page: Page): Promise<void> {
   await waitForReady(page);
 }
 
+/** Waits for a test ready for its first key, not one fading out. */
 export async function waitForReady(page: Page): Promise<void> {
   await expect(
-    page.locator('.practice[data-ready=true][data-phase="ready"]'),
+    page.locator(
+      '.runner:not([data-fading="true"]) .practice[data-ready=true][data-phase="ready"]',
+    ),
   ).toBeAttached({ timeout: 20_000 });
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { GroupId } from "@/skills/catalog";
 import type { WorkerResponse } from "./protocol";
-import { TaskProducer } from "./producer";
+import { SPARE_TASKS, TaskProducer } from "./producer";
 
 function harness() {
   const posted: WorkerResponse[] = [];
@@ -69,6 +70,42 @@ describe("TaskProducer", () => {
     expect(posted).toHaveLength(1);
     const [message] = posted;
     expect(message?.type === "tasks" && message.tasks.length).toBe(10);
+  });
+
+  it("prepares the next test while idle, so a restart starts at once", () => {
+    const { producer, posted, queue, drain } = harness();
+    const start = (session: number, groups: GroupId[]) =>
+      producer.handle({
+        type: "start",
+        session,
+        groups,
+        seed: session,
+        count: 3,
+        document: false,
+      });
+    start(1, ["basic-movement", "word-motions"]);
+    drain();
+    expect(posted.filter((m) => m.session === 1)).toHaveLength(3);
+
+    // Same skills, in any order: the spare opening goes out right away.
+    start(2, ["word-motions", "basic-movement"]);
+    expect(queue.length).toBeGreaterThan(0);
+    const opening = posted.filter((m) => m.session === 2);
+    expect(opening).toHaveLength(1);
+    expect(opening[0]?.type === "tasks" && opening[0].tasks).toHaveLength(
+      SPARE_TASKS,
+    );
+    drain();
+    const tasks = posted
+      .filter((m) => m.session === 2)
+      .flatMap((m) => (m.type === "tasks" ? m.tasks : []));
+    expect(tasks).toHaveLength(3);
+
+    // Other skills wait for their own tasks.
+    start(3, ["find-in-line"]);
+    expect(posted.filter((m) => m.session === 3)).toHaveLength(0);
+    drain();
+    expect(posted.filter((m) => m.session === 3)).toHaveLength(3);
   });
 
   it("reports that an empty selection cannot make tasks", () => {

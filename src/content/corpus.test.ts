@@ -11,7 +11,7 @@ describe("CORPUS", () => {
     "%s follows the corpus rules",
     (_, snippet) => {
       expect(snippet.lines.length).toBeGreaterThanOrEqual(8);
-      expect(snippet.lines.length).toBeLessThanOrEqual(24);
+      expect(snippet.lines.length).toBeLessThanOrEqual(16);
       for (const line of snippet.lines) {
         expect(line, JSON.stringify(line)).toMatch(/^[\x20-\x7e]*$/);
         expect(line.length, line).toBeLessThanOrEqual(72);

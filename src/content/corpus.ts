@@ -4,7 +4,7 @@
  *
  * Rules, checked by tests: printable ASCII only (every character can be
  * typed as an `f` argument), no tabs, no trailing blanks, at most 72
- * columns, and 8 to 24 lines.
+ * columns, and 8 to 16 lines, so a text fits the editor without scrolling.
  */
 
 export type SnippetKind = "code" | "prose";
@@ -65,10 +65,7 @@ function total(items, coupon = null) {
   return Math.round(amount * (1 + TAX_RATE) * 100) / 100;
 }
 
-const cart = [
-  { name: "tea", price: 4.5, qty: 2 },
-  { name: "mug", price: 12, qty: 1 },
-];
+const cart = [{ name: "tea", price: 4.5, qty: 2 }];
 console.log(total(cart, { percent: 10 }));
 `),
   },
@@ -90,13 +87,7 @@ export class Queue<T> {
   }
 
   shift(): T | undefined {
-    if (this.size === 0) return undefined;
-    const item = this.items[this.head++];
-    if (this.head * 2 > this.items.length) {
-      this.items = this.items.slice(this.head);
-      this.head = 0;
-    }
-    return item;
+    return this.size > 0 ? this.items[this.head++] : undefined;
   }
 }
 `),
@@ -133,23 +124,18 @@ import time
 from functools import wraps
 
 
-def retry(times=3, delay=0.5, errors=(OSError,)):
-    """Retry the wrapped call when it raises one of errors."""
+def retry(fn, times=3, delay=0.5):
+    """Call fn again on OSError, waiting a little longer each time."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        for attempt in range(1, times):
+            try:
+                return fn(*args, **kwargs)
+            except OSError:
+                time.sleep(delay * attempt)
+        return fn(*args, **kwargs)
 
-    def decorate(fn):
-        @wraps(fn)
-        def wrapper(*args, **kwargs):
-            for attempt in range(1, times + 1):
-                try:
-                    return fn(*args, **kwargs)
-                except errors:
-                    if attempt == times:
-                        raise
-                    time.sleep(delay * attempt)
-
-        return wrapper
-
-    return decorate
+    return wrapper
 `),
   },
   {
@@ -170,14 +156,6 @@ impl<T> Stack<T> {
     pub fn pop(&mut self) -> Option<T> {
         self.items.pop()
     }
-
-    pub fn peek(&self) -> Option<&T> {
-        self.items.last()
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
 }
 `),
   },
@@ -190,8 +168,7 @@ use std::collections::HashMap;
 
 fn parse_pairs(input: &str) -> HashMap<String, i64> {
     let mut map = HashMap::new();
-    for line in input.lines() {
-        let line = line.trim();
+    for line in input.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -213,11 +190,8 @@ fn parse_pairs(input: &str) -> HashMap<String, i64> {
 #include <stdio.h>
 #include <string.h>
 
-/* Reverse s in place and return it. */
-static char *reverse(char *s)
-{
-    size_t len = strlen(s);
-    for (size_t i = 0; i < len / 2; i++) {
+static char *reverse(char *s) {
+    for (size_t i = 0, len = strlen(s); i < len / 2; i++) {
         char tmp = s[i];
         s[i] = s[len - 1 - i];
         s[len - 1 - i] = tmp;
@@ -225,11 +199,9 @@ static char *reverse(char *s)
     return s;
 }
 
-int main(void)
-{
+int main(void) {
     char word[] = "stressed";
-    printf("%s\\n", reverse(word));
-    return 0;
+    puts(reverse(word));
 }
 `),
   },
@@ -244,9 +216,7 @@ int main(void)
 
 // The mean of the values, or nothing for an empty list.
 std::optional<double> average(const std::vector<double>& values) {
-    if (values.empty()) {
-        return std::nullopt;
-    }
+    if (values.empty()) return std::nullopt;
     double sum = std::accumulate(values.begin(), values.end(), 0.0);
     return sum / static_cast<double>(values.size());
 }

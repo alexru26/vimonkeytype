@@ -1,3 +1,4 @@
+import { FullscreenControl } from "@/ui/FullscreenControl";
 import { PracticeScreen } from "@/ui/PracticeScreen";
 import { ThemeToggle } from "@/ui/ThemeToggle";
 
@@ -10,8 +11,11 @@ export default function Home() {
       </header>
       <PracticeScreen />
       <footer className="footnote">
-        <kbd>alt</kbd>+<kbd>r</kbd> restarts the test, <kbd>alt</kbd>+
-        <kbd>q</kbd> quits it
+        <FullscreenControl />
+        <span>
+          <kbd>alt</kbd>+<kbd>r</kbd> restarts the test, <kbd>alt</kbd>+
+          <kbd>q</kbd> quits it
+        </span>
       </footer>
     </main>
   );

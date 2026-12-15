@@ -156,15 +156,24 @@ function LineText({
   return parts;
 }
 
+/**
+ * Screen rows the editor always shows. Like a Neovim window, rows past the
+ * end of the text show `~`, so the editor keeps its size from text to text.
+ */
+export const WINDOW_ROWS = 16;
+
 /** The editor: hybrid line numbers, text, cursor and a statusline. */
 export function Buffer({
   state,
   focused,
   marks,
+  textId,
 }: {
   state: EditorState;
   focused: boolean;
   marks?: Marks;
+  /** Names the text; a new one fades in. */
+  textId?: string;
 }) {
   const { lines, cursor, mode } = state;
   const byLine = new Map<number, Map<number, MarkKind>>();
@@ -179,7 +188,7 @@ export function Buffer({
   const current = lines[cursor.line] ?? "";
   return (
     <div className="buffer" data-mode={mode} data-focused={focused}>
-      <div className="lines">
+      <div className="lines" key={textId}>
         {lines.map((text, index) => (
           <div
             // Rows are positional: a line's identity is its index.
@@ -206,6 +215,14 @@ export function Buffer({
             </span>
           </div>
         ))}
+        {Array.from(
+          { length: Math.max(0, WINDOW_ROWS - lines.length) },
+          (_, i) => (
+            <div key={`end-${i}`} className="row end" aria-hidden="true">
+              ~
+            </div>
+          ),
+        )}
       </div>
       <div className="status">
         <span className="mode" data-testid="mode">

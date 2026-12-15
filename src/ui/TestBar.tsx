@@ -1,9 +1,14 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { PRACTICE_GROUPS, group } from "@/skills/catalog";
+import { group } from "@/skills/catalog";
 import { MAX_SECONDS, MAX_TASKS, type Settings } from "@/storage/settings";
-import { GOAL_PRESETS, TIME_PRESETS, type TestConfig } from "@/tasks/session";
+import {
+  GOAL_PRESETS,
+  TIME_PRESETS,
+  type DocumentSize,
+  type TestConfig,
+} from "@/tasks/session";
 
 /** A bar button that leaves keyboard focus on the editor. */
 function Option({
@@ -11,11 +16,13 @@ function Option({
   onPick,
   children,
   label,
+  title,
 }: {
   active: boolean;
   onPick: () => void;
   children: ReactNode;
   label?: string;
+  title?: string;
 }) {
   return (
     <button
@@ -23,12 +30,24 @@ function Option({
       className="bar-option"
       aria-pressed={active}
       aria-label={label}
+      title={title}
       tabIndex={-1}
-      onMouseDown={(event) => event.preventDefault()}
       onClick={onPick}
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * Shows its children when open. Opening and closing animate the width, so
+ * what follows slides instead of jumping.
+ */
+function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <span className="reveal" data-open={open} aria-hidden={!open} inert={!open}>
+      <span className="reveal-inner">{children}</span>
+    </span>
   );
 }
 
@@ -82,13 +101,11 @@ function CustomNumber({
   );
 }
 
-function summary(groups: Settings["groups"]): string {
-  if (groups.length === 0) return "no skills";
-  if (groups.length === PRACTICE_GROUPS.length) return "all movement";
-  return groups.map((g) => group(g).short).join(", ");
-}
-
-/** Test type, its option, the skills and the hints toggle. */
+/**
+ * Test settings. The test types stay in the middle whatever is chosen: the
+ * skills and hints sit to their left, and the chosen type's options open to
+ * their right.
+ */
 export function TestBar({
   settings,
   onChange,
@@ -103,124 +120,132 @@ export function TestBar({
 }) {
   const test = settings.test;
   const setTest = (next: TestConfig): void => onChange({ test: next });
-  const isPreset = (presets: readonly number[], n: number) =>
-    presets.includes(n);
-
-  let options: ReactNode = null;
-  if (test.mode === "time") {
-    options = (
-      <>
-        {TIME_PRESETS.map((s) => (
-          <Option
-            key={s}
-            active={test.seconds === s}
-            onPick={() => setTest({ mode: "time", seconds: s })}
-          >
-            {s}
-          </Option>
-        ))}
-        <CustomNumber
-          value={test.seconds}
-          max={MAX_SECONDS}
-          unit="s"
-          active={!isPreset(TIME_PRESETS, test.seconds)}
-          onApply={(seconds) => setTest({ mode: "time", seconds })}
-          onDone={onDone}
-        />
-      </>
-    );
-  } else if (test.mode === "goal") {
-    const document = test.kind === "document";
-    options = (
-      <>
-        <Option
-          active={!document}
-          onPick={() =>
-            setTest({
-              mode: "goal",
-              kind: "tasks",
-              count: test.count,
-            })
-          }
-        >
-          tasks
-        </Option>
-        <Option
-          active={document}
-          onPick={() =>
-            setTest({
-              mode: "goal",
-              kind: "document",
-              count: isPreset(GOAL_PRESETS, test.count)
-                ? (test.count as (typeof GOAL_PRESETS)[number])
-                : 25,
-            })
-          }
-        >
-          document
-        </Option>
-        <span className="bar-separator" />
-        {GOAL_PRESETS.map((n) => (
-          <Option
-            key={n}
-            active={test.count === n}
-            onPick={() =>
-              setTest(
-                document
-                  ? { mode: "goal", kind: "document", count: n }
-                  : { mode: "goal", kind: "tasks", count: n },
-              )
-            }
-          >
-            {n}
-          </Option>
-        ))}
-        {!document && (
-          <CustomNumber
-            value={test.count}
-            max={MAX_TASKS}
-            unit=""
-            active={!isPreset(GOAL_PRESETS, test.count)}
-            onApply={(count) => setTest({ mode: "goal", kind: "tasks", count })}
-            onDone={onDone}
-          />
-        )}
-      </>
-    );
-  }
+  const time = test.mode === "time";
+  const goal = test.mode === "goal";
+  const document = goal && test.kind === "document";
+  // Each type's options keep showing their default while another is chosen.
+  const count = goal ? test.count : 25;
+  const seconds = time ? test.seconds : 30;
+  const preset = (n: number): n is DocumentSize =>
+    (GOAL_PRESETS as readonly number[]).includes(n);
 
   return (
-    <div className="test-bar" data-testid="test-bar">
-      <Option active={false} onPick={onOpenSkills} label="choose skills">
-        <span className="bar-skills">{summary(settings.groups)}</span>
-      </Option>
-      <Option
-        active={settings.hints}
-        onPick={() => onChange({ hints: !settings.hints })}
-      >
-        hints
-      </Option>
-      <span className="bar-separator" />
-      <Option
-        active={test.mode === "time"}
-        onPick={() => setTest({ mode: "time", seconds: 30 })}
-      >
-        time
-      </Option>
-      <Option
-        active={test.mode === "goal"}
-        onPick={() => setTest({ mode: "goal", kind: "tasks", count: 25 })}
-      >
-        goal
-      </Option>
-      <Option
-        active={test.mode === "unlimited"}
-        onPick={() => setTest({ mode: "unlimited" })}
-      >
-        unlimited
-      </Option>
-      {options && <span className="bar-separator" />}
-      {options}
+    <div
+      className="test-bar"
+      data-testid="test-bar"
+      onMouseDown={(event) => {
+        // Keep focus on the editor; only the custom number box takes it.
+        if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
+      }}
+    >
+      <div className="bar-side bar-left">
+        <div className="bar-group">
+          <Option
+            active={false}
+            onPick={onOpenSkills}
+            label="choose skills"
+            title={settings.groups.map((g) => group(g).name).join(", ")}
+          >
+            skills
+          </Option>
+          <Option
+            active={settings.hints}
+            onPick={() => onChange({ hints: !settings.hints })}
+          >
+            hints
+          </Option>
+        </div>
+      </div>
+      <div className="bar-group bar-modes">
+        <Option active={time} onPick={() => setTest({ mode: "time", seconds })}>
+          time
+        </Option>
+        <Option
+          active={goal}
+          onPick={() => setTest({ mode: "goal", kind: "tasks", count })}
+        >
+          goal
+        </Option>
+        <Option
+          active={test.mode === "unlimited"}
+          onPick={() => setTest({ mode: "unlimited" })}
+        >
+          unlimited
+        </Option>
+      </div>
+      <div className="bar-side bar-right">
+        <div className="bar-group bar-options" data-empty={!time && !goal}>
+          <span className="bar-stack">
+            <Reveal open={time}>
+              {TIME_PRESETS.map((s) => (
+                <Option
+                  key={s}
+                  active={seconds === s}
+                  onPick={() => setTest({ mode: "time", seconds: s })}
+                >
+                  {s}
+                </Option>
+              ))}
+              <CustomNumber
+                value={seconds}
+                max={MAX_SECONDS}
+                unit="s"
+                active={!(TIME_PRESETS as readonly number[]).includes(seconds)}
+                onApply={(s) => setTest({ mode: "time", seconds: s })}
+                onDone={onDone}
+              />
+            </Reveal>
+            <Reveal open={goal}>
+              <Option
+                active={!document}
+                onPick={() => setTest({ mode: "goal", kind: "tasks", count })}
+              >
+                tasks
+              </Option>
+              <Option
+                active={document}
+                onPick={() =>
+                  setTest({
+                    mode: "goal",
+                    kind: "document",
+                    count: preset(count) ? count : 25,
+                  })
+                }
+              >
+                document
+              </Option>
+              <span className="bar-separator" />
+              {GOAL_PRESETS.map((n) => (
+                <Option
+                  key={n}
+                  active={count === n}
+                  onPick={() =>
+                    setTest(
+                      document
+                        ? { mode: "goal", kind: "document", count: n }
+                        : { mode: "goal", kind: "tasks", count: n },
+                    )
+                  }
+                >
+                  {n}
+                </Option>
+              ))}
+              <Reveal open={!document}>
+                <CustomNumber
+                  value={count}
+                  max={MAX_TASKS}
+                  unit=""
+                  active={!preset(count)}
+                  onApply={(n) =>
+                    setTest({ mode: "goal", kind: "tasks", count: n })
+                  }
+                  onDone={onDone}
+                />
+              </Reveal>
+            </Reveal>
+          </span>
+        </div>
+      </div>
     </div>
   );
 }

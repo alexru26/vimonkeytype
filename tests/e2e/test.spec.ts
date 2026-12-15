@@ -17,9 +17,9 @@ test("a first visit practices basic and word motions for 30 seconds with hints",
   page,
 }) => {
   await open(page);
-  await expect(
-    bar(page).getByRole("button", { name: "choose skills" }),
-  ).toHaveText("basic, word");
+  const skills = bar(page).getByRole("button", { name: "choose skills" });
+  await expect(skills).toHaveText("skills");
+  await expect(skills).toHaveAttribute("title", "basic movement, word motions");
   for (const name of ["hints", "time", "30"]) {
     await expect(
       bar(page).getByRole("button", { name, exact: true }),
@@ -188,7 +188,7 @@ test("the skill picker changes and remembers the practiced skills", async ({
   await waitForReady(page);
   await expect(
     bar(page).getByRole("button", { name: "choose skills" }),
-  ).toHaveText("basic, find");
+  ).toHaveAttribute("title", "basic movement, find in line");
 
   // Keys go back to the editor once the picker closes.
   await solveTask(page);
@@ -229,3 +229,52 @@ test("test options pick the type and size, including a custom one", async ({
   await solveTask(page);
   await expect(page.getByTestId("live")).toHaveText("1/7");
 });
+
+test("the test types stay in place whatever options show beside them", async ({
+  page,
+}) => {
+  await open(page);
+  const modes = page.locator(".bar-modes");
+  const left = async () => (await modes.boundingBox())!.x;
+  const start = await left();
+  for (const name of ["goal", "document", "unlimited", "time"]) {
+    await bar(page).getByRole("button", { name, exact: true }).click();
+    // Let the options finish opening or closing.
+    await expect
+      .poll(() =>
+        page
+          .locator(".reveal")
+          .evaluateAll((all) =>
+            all.every((r) => r.getAnimations().length === 0),
+          ),
+      )
+      .toBe(true);
+    expect(await left()).toBeCloseTo(start, 0);
+  }
+});
+
+for (const [width, height] of [
+  [1280, 720],
+  [1440, 900],
+] as const) {
+  test(`fits a ${width}x${height} window without scrolling`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await presetSettings(page, {
+      test: { mode: "goal", kind: "tasks", count: 10 },
+    });
+    await open(page);
+    // Texts differ in length; the page must fit them all.
+    for (let n = 0; n < 4; n++) {
+      expect(
+        await page.evaluate(() => [
+          document.documentElement.scrollHeight <= window.innerHeight,
+          document.documentElement.scrollWidth <= window.innerWidth,
+        ]),
+      ).toEqual([true, true]);
+      await press(page, "Alt+r");
+      await waitForReady(page);
+    }
+  });
+}

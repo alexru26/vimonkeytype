@@ -69,6 +69,8 @@ const ITERATED = new Set<NormalCommand>([
   "j",
   "k",
   "l",
+  "+",
+  "-",
   "w",
   "b",
   "e",
@@ -82,6 +84,7 @@ const ITERATED_INDEX = [...ITERATED];
 const WANT_READERS = new Set<NormalCommand>(["j", "k", "G", "gg"]);
 const FIND_COMMANDS = new Set<NormalCommand>(["f", "F", "t", "T"]);
 const REPEAT_FIND = new Set<NormalCommand>([";", ","]);
+const NO_EDGES: readonly Edge[] = [];
 /** Far beyond any useful count; a guard against endless loops. */
 const MAX_COUNT = 9999;
 const INSERT_COMMANDS = new Set<NormalCommand>(["i", "a", "I", "A", "o", "O"]);
@@ -205,6 +208,7 @@ export class MovementSolver {
   /** Base states: cursor and desired column, no remembered search. */
   private readonly bases: CursorState[] = [];
   private readonly baseIds = new Map<string, number>();
+  private readonly states = new Map<number, CursorState>();
   /** Remembered searches; slot 0 is none. */
   private readonly finds: (LastFind | null)[] = [null];
   private readonly findIds = new Map<string, number>();
@@ -267,10 +271,16 @@ export class MovementSolver {
     return id;
   }
 
+  /** The state for an id, made once and shared by every search. */
   private stateOf(id: number): CursorState {
+    let state = this.states.get(id);
+    if (state) return state;
     const base = this.bases[Math.floor(id / FIND_SLOTS)];
     if (!base) throw new Error(`Unknown state ${id}`);
-    return { ...base, lastFind: this.finds[id % FIND_SLOTS] ?? null };
+    const slot = id % FIND_SLOTS;
+    state = slot === 0 ? base : { ...base, lastFind: this.finds[slot] ?? null };
+    this.states.set(id, state);
+    return state;
   }
 
   /** Runs one command in the engine. */
@@ -458,20 +468,24 @@ export class MovementSolver {
       if (!node) continue;
       const base = Math.floor(id / FIND_SLOTS);
       const slot = id % FIND_SLOTS;
-      const relax = (edge: Edge): void => {
+      const edges = this.baseEdges(base);
+      const repeats = slot === 0 ? NO_EDGES : this.repeatEdges(base, slot);
+      for (let e = 0; e < edges.length + repeats.length; e++) {
+        const edge = e < edges.length ? edges[e] : repeats[e - edges.length];
+        if (!edge) continue;
         const keystrokes = node.keystrokes + edge.step.keys.length;
-        if (keystrokes > maxKeys) return;
+        if (keystrokes > maxKeys) continue;
         const toSlot = edge.find >= 0 ? edge.find : slot;
         if (toSlot !== 0) {
           // Remembering a search is worth at most one key, two for till.
           const without = reached.get(edge.to * FIND_SLOTS);
           const slack = this.finds[toSlot]?.till ? 2 : 1;
-          if (without && without.keystrokes + slack <= keystrokes) return;
+          if (without && without.keystrokes + slack <= keystrokes) continue;
         }
         const toId = edge.to * FIND_SLOTS + toSlot;
         const cost = node.cost + edge.cost;
         const known = reached.get(toId);
-        if (known && known.cost <= cost) return;
+        if (known && known.cost <= cost) continue;
         reached.set(toId, {
           state: this.stateOf(toId),
           cost,
@@ -480,12 +494,7 @@ export class MovementSolver {
           step: edge.step,
         });
         heap.push(cost, toId);
-        // A search remembered for free is never worse than none, so the
-        // plain state reached the same way is a duplicate.
-      };
-      for (const edge of this.baseEdges(base)) relax(edge);
-      if (slot !== 0)
-        for (const edge of this.repeatEdges(base, slot)) relax(edge);
+      }
     }
     return reached;
   }

@@ -31,6 +31,9 @@ export const NORMAL_COMMANDS = [
   "<BS>",
   "<C-h>",
   " ",
+  "+",
+  "-",
+  "<CR>",
   "w",
   "b",
   "e",
@@ -257,6 +260,15 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       break;
     case "k":
       cursorUp(editor, count1);
+      break;
+    // Neovim's `nv_down` and `nv_up` with `cap->arg` set: the line move,
+    // then `beginline(BL_WHITE | BL_FIX)` when it worked.
+    case "+":
+    case "<CR>":
+      if (cursorDown(editor, count1)) editor.beginlineWhite(true);
+      break;
+    case "-":
+      if (cursorUp(editor, count1)) editor.beginlineWhite(true);
       break;
     case "w":
     case "W":

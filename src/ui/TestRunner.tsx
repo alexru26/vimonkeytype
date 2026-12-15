@@ -7,10 +7,11 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { saveResult } from "@/storage/results";
 import type { Settings } from "@/storage/settings";
-import type { MoveTask } from "@/tasks/movement";
+import { TASKS_PER_TEXT, type MoveTask } from "@/tasks/movement";
 import {
   addTasks,
   blockedMessage,
@@ -25,16 +26,17 @@ import {
 } from "@/tasks/session";
 import type { Key } from "@/vim";
 import { Buffer, type MarkKind } from "./Buffer";
-import { FullscreenControl } from "./FullscreenControl";
 import { HintStrip } from "./HintStrip";
 import { ResultsView } from "./ResultsView";
-import { TestBar } from "./TestBar";
 import { toVimKey } from "./keyboard";
 import { isApple } from "./platform";
 import { newSessionId, taskClient } from "./taskClient";
 
-/** Tasks kept ready ahead of the current one. */
-const AHEAD = 3;
+/**
+ * Tasks kept ready ahead of the current one: a whole text, so the slow first
+ * task on the next text is made long before anyone reaches it.
+ */
+const AHEAD = TASKS_PER_TEXT + 1;
 
 interface RunState {
   readonly session: Session;
@@ -99,18 +101,16 @@ function liveText(state: RunState): string {
 /** One practice test, from the first task to the results. */
 export function TestRunner({
   settings,
-  onChange,
+  captureRef,
   onRestart,
-  onOpenSkills,
 }: {
   settings: Settings;
-  onChange: (change: Partial<Settings>) => void;
+  /** The element that holds keyboard focus, shared with the test bar. */
+  captureRef: RefObject<HTMLTextAreaElement | null>;
   onRestart: () => void;
-  onOpenSkills: () => void;
 }) {
   const [state, dispatch] = useReducer(reducer, settings, init);
   const [focused, setFocused] = useState(false);
-  const captureRef = useRef<HTMLTextAreaElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const sessionRef = useRef(0);
   const requestedRef = useRef(0);
@@ -119,7 +119,7 @@ export function TestRunner({
 
   const focus = useCallback(
     () => captureRef.current?.focus({ preventScroll: true }),
-    [],
+    [captureRef],
   );
 
   // Start making tasks for this test.
@@ -225,7 +225,7 @@ export function TestRunner({
     // Keys typed before this point are not seen; tests wait for the flag.
     sectionRef.current?.setAttribute("data-ready", "true");
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focus, onRestart]);
+  }, [focus, onRestart, captureRef]);
 
   const task = currentTask(session);
   const marks = new Map<string, MarkKind>();
@@ -235,6 +235,11 @@ export function TestRunner({
     }
   }
   if (task) marks.set(`${task.target.line}:${task.target.col}`, "target");
+
+  // The text the editor shows: a new one fades in.
+  const textId =
+    session.tasks[Math.min(session.index, session.tasks.length - 1)]
+      ?.snippetId ?? "";
 
   let stage: ReactNode;
   if (state.error) {
@@ -255,19 +260,33 @@ export function TestRunner({
         <div className="live" data-testid="live">
           {liveText(state)}
         </div>
-        {session.editor ? (
-          <Buffer state={session.editor} focused={focused} marks={marks} />
-        ) : (
-          <p className="notice loading">making tasks</p>
-        )}
-        {session.hints && <HintStrip steps={task?.hint ?? null} />}
-        <p
-          className="blocked"
-          data-testid="blocked"
-          key={session.blocked?.serial}
-        >
-          {session.blocked && blockedMessage(session.blocked)}
-        </p>
+        <div className="editor">
+          {session.editor ? (
+            <Buffer
+              state={session.editor}
+              focused={focused}
+              marks={marks}
+              textId={textId}
+            />
+          ) : (
+            <p className="notice loading">making tasks</p>
+          )}
+          <p className="focus-hint" data-visible={!focused}>
+            click or press any key to focus
+          </p>
+        </div>
+        <div className="hint-row">
+          {session.hints && (
+            <HintStrip key={session.index} steps={task?.hint ?? null} />
+          )}
+          <p
+            className="blocked"
+            data-testid="blocked"
+            key={session.blocked?.serial}
+          >
+            {session.blocked && blockedMessage(session.blocked)}
+          </p>
+        </div>
       </>
     );
   }
@@ -297,17 +316,7 @@ export function TestRunner({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
       />
-      <TestBar
-        settings={settings}
-        onChange={onChange}
-        onOpenSkills={onOpenSkills}
-        onDone={focus}
-      />
       <div className="stage">{stage}</div>
-      <p className="focus-hint" data-visible={!focused && !finished}>
-        click or press any key to focus
-      </p>
-      <FullscreenControl />
     </section>
   );
 }
