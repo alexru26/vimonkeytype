@@ -3,7 +3,7 @@
  * every other, using only the allowed commands.
  *
  * It is Dijkstra over cursor states. A state is the cursor plus what later
- * motions remember: the desired column for `j`, `k`, `G`, `gg` and `N%`, and
+ * motions remember: the desired column for `j`, `k`, `G` and `gg`, and
  * the last `f`/`t` search for `;` and `,`. Every edge is one complete command
  * with its count, worked out by running the real engine, so the solver can
  * never disagree with what the keys do.
@@ -79,7 +79,7 @@ const ITERATED = new Set<NormalCommand>([
   "gE",
 ]);
 const ITERATED_INDEX = [...ITERATED];
-const WANT_READERS = new Set<NormalCommand>(["j", "k", "G", "gg", "%"]);
+const WANT_READERS = new Set<NormalCommand>(["j", "k", "G", "gg"]);
 const FIND_COMMANDS = new Set<NormalCommand>(["f", "F", "t", "T"]);
 const REPEAT_FIND = new Set<NormalCommand>([";", ","]);
 /** Far beyond any useful count; a guard against endless loops. */
