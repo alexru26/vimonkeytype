@@ -3,7 +3,7 @@ import { layoutLine, lineNumber, ruler } from "./layout";
 
 describe("layoutLine", () => {
   it("expands tabs to the next tabstop and keeps wide characters two cells", () => {
-    expect(layoutLine("a\t日")).toEqual([
+    expect(layoutLine("a\t日", 8)).toEqual([
       { col: 0, text: "a", width: 1, tab: false },
       { col: 1, text: " ".repeat(7), width: 7, tab: true },
       { col: 2, text: "日", width: 2, tab: false },
@@ -11,7 +11,7 @@ describe("layoutLine", () => {
   });
 
   it("shows control characters in caret notation", () => {
-    expect(layoutLine("\x01")).toEqual([
+    expect(layoutLine("\x01", 8)).toEqual([
       { col: 0, text: "^A", width: 2, tab: false },
     ]);
   });
@@ -27,10 +27,10 @@ describe("lineNumber", () => {
 
 describe("ruler", () => {
   it("shows the byte column and, when different, the screen column", () => {
-    expect(ruler("abc", 0, 1, false)).toBe("1,2");
-    expect(ruler("\tx", 4, 0, false)).toBe("5,1-8");
-    expect(ruler("\tx", 4, 0, true)).toBe("5,1");
-    expect(ruler("日x", 0, 1, false)).toBe("1,4-3");
-    expect(ruler("", 2, 0, false)).toBe("3,0-1");
+    expect(ruler("abc", 0, 1, false, 8)).toBe("1,2");
+    expect(ruler("\tx", 4, 0, false, 8)).toBe("5,1-8");
+    expect(ruler("\tx", 4, 0, true, 8)).toBe("5,1");
+    expect(ruler("日x", 0, 1, false, 8)).toBe("1,4-3");
+    expect(ruler("", 2, 0, false, 8)).toBe("3,0-1");
   });
 });

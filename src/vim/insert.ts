@@ -1,12 +1,13 @@
 /**
  * Insert mode, ported from Neovim's `edit.c` and `change.c` with Neovim's
- * defaults: 'autoindent', 'smarttab', 'backspace' set to `indent,eol,start`,
- * 'tabstop' and 'shiftwidth' 8, no 'expandtab'.
+ * defaults: 'autoindent', 'smarttab', 'backspace' set to `indent,eol,start`
+ * and 'softtabstop' 0. 'tabstop', 'shiftwidth' and 'expandtab' come from the
+ * state's options.
  *
  * Neovim maps `<C-w>` and `<C-u>` to `<C-g>u<C-w>` and `<C-g>u<C-u>`, which
  * start a new undo block first. That is modeled here too.
  */
-import { SHIFTWIDTH, TABSTOP, type Editor } from "./editor";
+import type { Editor } from "./editor";
 import { isPrintable, type Key } from "./keys";
 import type { InsertCommand } from "./state";
 import {
@@ -22,6 +23,7 @@ import {
   makeIndent,
   nextCol,
   prevCol,
+  vcolSpan,
 } from "./text";
 
 /** Starts insert mode with `i`, `a`, `I`, `A`, `o` or `O`. */
@@ -49,7 +51,12 @@ export function startInsert(
       const lnum = editor.cursor.line + 1;
       if (command === "O") editor.uSave(lnum - 1, lnum);
       else editor.uSave(lnum, lnum + 1);
-      const indent = makeIndent(indentWidth(editor.text, TABSTOP), TABSTOP);
+      const { tabstop, expandtab } = editor.options;
+      const indent = makeIndent(
+        indentWidth(editor.text, tabstop),
+        tabstop,
+        expandtab,
+      );
       const at = command === "O" ? editor.cursor.line : editor.cursor.line + 1;
       editor.lines.splice(at, 0, indent);
       editor.cursor.line = at;
@@ -136,14 +143,15 @@ function typeChar(editor: Editor, ch: string): void {
 function newLine(editor: Editor): void {
   beforeChange(editor);
   const s = session(editor);
+  const { tabstop, expandtab } = editor.options;
   const saved = editor.text;
   const col = editor.cursor.col;
   let head = saved.slice(0, col);
   // The indent comes from the text before the cursor only.
-  const indent = indentWidth(head, TABSTOP);
+  const indent = indentWidth(head, tabstop);
   let rest = saved.slice(col);
   rest = rest.slice(indentLength(rest));
-  const newIndent = indent > 0 ? makeIndent(indent, TABSTOP) : "";
+  const newIndent = indent > 0 ? makeIndent(indent, tabstop, expandtab) : "";
   // A line holding only an automatic indent loses its trailing blanks.
   if (s.didAutoindent) head = head.replace(/[ \t]+$/, "");
   editor.setText(head);
@@ -201,6 +209,7 @@ function backspace(editor: Editor, initialMode: BackspaceMode): boolean {
 
 /** `<BS>` in the indent with 'smarttab': back to a 'shiftwidth' multiple. */
 function deleteToShiftwidth(editor: Editor): void {
+  const { tabstop, shiftwidth } = editor.options;
   const cursor = editor.cursor;
   const line = editor.text;
   let vcol = 0;
@@ -214,14 +223,14 @@ function deleteToShiftwidth(editor: Editor): void {
       spaceCol = i;
       spaceVcol = vcol;
     }
-    vcol += charWidth(ch, vcol, TABSTOP);
+    vcol += charWidth(ch, vcol, tabstop);
     i = nextCol(line, i);
     prevSpace = curSpace;
   }
   let wantVcol = vcol > 0 ? vcol - 1 : 0;
-  wantVcol -= wantVcol % SHIFTWIDTH;
+  wantVcol -= wantVcol % shiftwidth;
   for (;;) {
-    const size = charWidth(charAt(line, spaceCol), spaceVcol, TABSTOP);
+    const size = charWidth(charAt(line, spaceCol), spaceVcol, tabstop);
     if (spaceVcol + size > wantVcol || spaceCol >= line.length) break;
     spaceVcol += size;
     spaceCol = nextCol(line, spaceCol);
@@ -269,6 +278,62 @@ function deleteBackward(
     (cursor.line !== s.startOrig.line ||
       cursorBytes(editor).col !== s.startOrig.col)
   );
+}
+
+/**
+ * `<Tab>`: Neovim's `ins_tab`. With 'smarttab' a tab in the indent goes to
+ * the next 'shiftwidth' multiple, elsewhere to the next 'tabstop' multiple.
+ * Spaces make up the gap, and without 'expandtab' they become tabs again.
+ */
+function tab(editor: Editor): void {
+  const { tabstop, shiftwidth, expandtab } = editor.options;
+  const inIndent = editor.inIndent();
+  if (!expandtab && !(inIndent && shiftwidth !== tabstop)) {
+    typeChar(editor, "\t");
+    return;
+  }
+  beforeChange(editor);
+  session(editor).didAutoindent = false;
+  const step = inIndent ? shiftwidth : tabstop;
+  insertText(editor, " ".repeat(step - (editor.virtcol() % step)));
+  if (!expandtab) spacesToTabs(editor);
+}
+
+/**
+ * The end of Neovim's `ins_tab` without 'expandtab': the blanks before the
+ * cursor become as many tabs as fit, then spaces.
+ */
+function spacesToTabs(editor: Editor): void {
+  const s = session(editor);
+  const { tabstop } = editor.options;
+  const cursor = editor.cursor;
+  const line = editor.text;
+  const wantVcol = editor.virtcol();
+  let col = cursor.col;
+  while (col > 0 && isWhite(line.charAt(col - 1))) col--;
+  let vcol = vcolSpan(line, col, tabstop).start;
+  // Blanks are single code units, so the run can be edited as an array.
+  const blanks = line.slice(0, cursor.col).split("");
+  let changed = false;
+  for (; col < cursor.col && isWhite(blanks[col] ?? ""); col++) {
+    // Each blank is measured as the tab it would become.
+    const width = charWidth("\t", vcol, tabstop);
+    if (vcol + width > wantVcol) break;
+    if (blanks[col] !== "\t") {
+      blanks[col] = "\t";
+      if (!changed) {
+        changed = true;
+        const bytes = byteLength(line.slice(0, col));
+        if (cursor.line === s.start.line && bytes < s.start.col)
+          s.start = { line: cursor.line, col: bytes };
+      }
+    }
+    vcol += width;
+  }
+  if (!changed) return;
+  for (; vcol < wantVcol && blanks[col] === " "; col++) vcol++;
+  editor.setText(blanks.slice(0, col).join("") + line.slice(cursor.col));
+  cursor.col = col;
 }
 
 /** `<C-g>u`: close the undo block; the next change starts a new one. */
@@ -361,7 +426,7 @@ export function insertKey(editor: Editor, key: Key): void {
       break;
     case "<Tab>":
       record();
-      typeChar(editor, "\t");
+      tab(editor);
       break;
     default:
       if (!isPrintable(key)) return;

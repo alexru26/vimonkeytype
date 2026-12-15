@@ -44,13 +44,15 @@ function LineText({
   line,
   cursorCol,
   mode,
+  tabstop,
 }: {
   text: string;
   line: number;
   cursorCol: number | null;
   mode: Mode;
+  tabstop: number;
 }): ReactNode {
-  const cells = layoutLine(text);
+  const cells = layoutLine(text, tabstop);
   const parts: ReactNode[] = [];
   let run = "";
   const flush = (): void => {
@@ -113,6 +115,7 @@ export function Buffer({
   focused: boolean;
 }) {
   const { lines, cursor, mode } = state;
+  const { tabstop } = state.options;
   const gutter = Math.max(3, String(lines.length).length);
   const current = lines[cursor.line] ?? "";
   return (
@@ -138,6 +141,7 @@ export function Buffer({
                 line={index}
                 cursorCol={index === cursor.line ? cursor.col : null}
                 mode={mode}
+                tabstop={tabstop}
               />
             </span>
           </div>
@@ -151,7 +155,7 @@ export function Buffer({
           {formatKeys(state.pending)}
         </span>
         <span className="ruler" data-testid="ruler">
-          {ruler(current, cursor.line, cursor.col, mode === "insert")}
+          {ruler(current, cursor.line, cursor.col, mode === "insert", tabstop)}
         </span>
       </div>
     </div>

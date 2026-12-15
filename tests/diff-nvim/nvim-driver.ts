@@ -9,13 +9,16 @@ import type {
 
 /**
  * Loads matchit's autoload script, as in a session where `%` was already
- * used (the first load resets the cursor's desired column), fills the buffer
- * with `undolevels=-1`, so the setup itself cannot be undone by `u`, then
- * places the cursor.
+ * used (the first load resets the cursor's desired column), sets any given
+ * indent options, fills the buffer with `undolevels=-1`, so the setup itself
+ * cannot be undone by `u`, then places the cursor.
  */
 const SETUP_LUA = `
-local lines, row, byte_col = ...
+local lines, row, byte_col, options = ...
 vim.cmd.runtime("autoload/matchit.vim")
+for name, value in pairs(options) do
+  vim.bo[name] = value
+end
 vim.bo.undolevels = -1
 vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
 vim.bo.undolevels = -123456
@@ -64,6 +67,7 @@ async function runInFreshNvim({
   lines,
   cursor,
   keys,
+  options,
 }: EditorCase): Promise<EditorSnapshot> {
   const startLine = lines[cursor.line];
   if (startLine === undefined) {
@@ -87,6 +91,7 @@ async function runInFreshNvim({
       lines,
       cursor.line,
       colToByteCol(startLine, cursor.col),
+      options ?? {},
     ]);
     // Keys go through nvim_input, exactly as if typed, so Neovim's default
     // mappings (such as `Y` and matchit's `%`) apply and a case may end in

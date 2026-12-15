@@ -68,7 +68,18 @@ export interface InsertSession {
   readonly needUndo: boolean;
 }
 
+/** Indent options, named and behaving as in Neovim. */
+export interface EditorOptions {
+  /** Width of a tab character. */
+  readonly tabstop: number;
+  /** Width of one indent level, used by `<Tab>` and `<BS>` in the indent. */
+  readonly shiftwidth: number;
+  /** Indent with spaces only, so `<Tab>` inserts spaces. */
+  readonly expandtab: boolean;
+}
+
 export interface EditorState {
+  readonly options: EditorOptions;
   readonly lines: readonly string[];
   readonly cursor: Position;
   readonly mode: Mode;

@@ -425,8 +425,14 @@ export function indentLength(line: string): number {
 
 /**
  * Whitespace of display width `width`, built the way Neovim's `set_indent`
- * does without `expandtab`: as many tabs as fit, then spaces.
+ * does: spaces only with 'expandtab', otherwise as many tabs as fit and then
+ * spaces.
  */
-export function makeIndent(width: number, tabstop: number): string {
+export function makeIndent(
+  width: number,
+  tabstop: number,
+  expandtab: boolean,
+): string {
+  if (expandtab) return " ".repeat(width);
   return "\t".repeat(Math.floor(width / tabstop)) + " ".repeat(width % tabstop);
 }

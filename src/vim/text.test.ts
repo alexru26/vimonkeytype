@@ -126,7 +126,11 @@ describe("charClass", () => {
 
 describe("makeIndent", () => {
   it("uses tabs and then spaces, like 'noexpandtab'", () => {
-    expect(makeIndent(19, 8)).toBe("\t\t   ");
-    expect(makeIndent(0, 8)).toBe("");
+    expect(makeIndent(19, 8, false)).toBe("\t\t   ");
+    expect(makeIndent(0, 8, false)).toBe("");
+  });
+
+  it("uses only spaces with 'expandtab'", () => {
+    expect(makeIndent(10, 4, true)).toBe(" ".repeat(10));
   });
 });

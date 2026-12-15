@@ -13,6 +13,24 @@ describe("createState", () => {
       col: 2,
     });
   });
+
+  it("rejects a 'tabstop' or 'shiftwidth' below 1", () => {
+    const options = { tabstop: 4, shiftwidth: 4, expandtab: true };
+    const at = { line: 0, col: 0 };
+    expect(() => createState(["a"], at, { ...options, tabstop: 0 })).toThrow();
+    expect(() =>
+      createState(["a"], at, { ...options, shiftwidth: 2.5 }),
+    ).toThrow();
+  });
+
+  it("indents with spaces under 'expandtab'", () => {
+    const options = { tabstop: 4, shiftwidth: 4, expandtab: true };
+    const state = feedKeys(
+      createState(["    x"], { line: 0, col: 4 }, options),
+      "o<Tab>y<Esc>",
+    );
+    expect(state.lines).toEqual(["    x", "        y"]);
+  });
 });
 
 describe("feed", () => {

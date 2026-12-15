@@ -1,4 +1,3 @@
-import { TABSTOP } from "@/vim/editor";
 import { byteLength, charWidth, cursorVcol, nextCol } from "@/vim/text";
 
 /** One character of a line as it appears on screen. */
@@ -16,13 +15,13 @@ export interface Cell {
 const CONTROL = /^[\x00-\x1f\x7f]$/;
 
 /** Splits a line into cells the way Neovim draws it. */
-export function layoutLine(line: string): Cell[] {
+export function layoutLine(line: string, tabstop: number): Cell[] {
   const cells: Cell[] = [];
   let vcol = 0;
   for (let col = 0; col < line.length;) {
     const next = nextCol(line, col);
     const ch = line.slice(col, next);
-    const width = charWidth(ch, vcol, TABSTOP);
+    const width = charWidth(ch, vcol, tabstop);
     const tab = ch === "\t";
     let text = ch;
     if (tab) text = " ".repeat(width);
@@ -52,10 +51,11 @@ export function ruler(
   lineIndex: number,
   col: number,
   insert: boolean,
+  tabstop: number,
 ): string {
   if (line.length === 0) return `${lineIndex + 1},0-1`;
   const byteCol = byteLength(line.slice(0, col)) + 1;
-  const screenCol = cursorVcol(line, col, TABSTOP, insert) + 1;
+  const screenCol = cursorVcol(line, col, tabstop, insert) + 1;
   return byteCol === screenCol
     ? `${lineIndex + 1},${byteCol}`
     : `${lineIndex + 1},${byteCol}-${screenCol}`;

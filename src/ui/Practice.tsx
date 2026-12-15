@@ -1,33 +1,43 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { createState, feed, type EditorState, type Key } from "@/vim";
+import {
+  createState,
+  feed,
+  type EditorOptions,
+  type EditorState,
+  type Key,
+} from "@/vim";
 import { Buffer } from "./Buffer";
 import { FullscreenControl } from "./FullscreenControl";
 import { toVimKey } from "./keyboard";
 import { isApple } from "./platform";
 
-/** Text for free practice until tasks arrive. Go code, so it has tabs. */
+/** Text for free practice until tasks arrive. */
 const SAMPLE = [
-  "// Package greet says hello. It keeps things small.",
-  "package greet",
+  "# Greetings, kept small on purpose.",
+  "import sys",
   "",
-  'import "fmt"',
   "",
-  "// Hello returns a greeting for name. An empty name",
-  "// greets the whole world instead.",
-  "func Hello(name string) string {",
-  '\tif name == "" {',
-  '\t\tname = "world"',
-  "\t}",
-  '\treturn fmt.Sprintf("hello, %s!", name)',
-  "}",
+  "def hello(name: str) -> str:",
+  '    """Return a greeting for name. An empty',
+  '    name greets the whole world instead."""',
+  '    if name == "":',
+  '        name = "world"',
+  '    return f"hello, {name}!"',
+  "",
+  "",
+  'if __name__ == "__main__":',
+  '    print(hello(" ".join(sys.argv[1:])))',
 ];
+
+/** Indents are four spaces, as most code uses, rather than Neovim's tabs. */
+const OPTIONS: EditorOptions = { tabstop: 4, shiftwidth: 4, expandtab: true };
 
 type Action = { type: "key"; key: Key } | { type: "reset" };
 
 function initialState(): EditorState {
-  return createState(SAMPLE, { line: 0, col: 0 });
+  return createState(SAMPLE, { line: 0, col: 0 }, OPTIONS);
 }
 
 function reducer(state: EditorState, action: Action): EditorState {

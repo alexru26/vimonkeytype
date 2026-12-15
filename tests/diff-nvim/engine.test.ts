@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { TEXTS, text } from "./corpus";
-import type { EditorCase, Position } from "./editor-driver";
+import type { EditorCase, IndentOptions, Position } from "./editor-driver";
 import { createEngineDriver } from "./engine-driver";
 import { createNvimDriver } from "./nvim-driver";
 
@@ -38,13 +38,28 @@ function cursors(lines: readonly string[]): Position[] {
   return picks;
 }
 
+/**
+ * Indent settings besides Neovim's defaults: the practice editor's four
+ * spaces, and a 'shiftwidth' below 'tabstop' that mixes tabs and spaces.
+ */
+const OPTION_SETS: Readonly<Record<string, IndentOptions>> = {
+  "et sw=4": { tabstop: 4, shiftwidth: 4, expandtab: true },
+  "noet sw=4": { tabstop: 8, shiftwidth: 4, expandtab: false },
+};
+
 function casesFor(
   keyLists: readonly string[],
   names = Object.keys(TEXTS),
+  options?: IndentOptions,
 ): EditorCase[] {
   return names.flatMap((name) =>
     cursors(text(name)).flatMap((cursor) =>
-      keyLists.map((keys) => ({ lines: [...text(name)], cursor, keys })),
+      keyLists.map((keys) => ({
+        lines: [...text(name)],
+        cursor,
+        keys,
+        ...(options && { options }),
+      })),
     ),
   );
 }
@@ -53,7 +68,10 @@ function caseName(c: EditorCase): string {
   const name = Object.entries(TEXTS).find(
     ([, lines]) => lines.join("\n") === c.lines.join("\n"),
   )?.[0];
-  return `${name ?? "text"} @${c.cursor.line}:${c.cursor.col} ${JSON.stringify(c.keys)}`;
+  const options = Object.entries(OPTION_SETS).find(
+    ([, o]) => o === c.options,
+  )?.[0];
+  return `${name ?? "text"}${options ? ` (${options})` : ""} @${c.cursor.line}:${c.cursor.col} ${JSON.stringify(c.keys)}`;
 }
 
 const MOTIONS: Record<string, string[]> = {
@@ -227,6 +245,19 @@ const INSERTS = [
   // Insert start is a byte offset, so a wide character can hide it.
   "jjjjI<BS>日  <C-u><Esc>",
   "I<BS>日  <C-w><C-u><Esc>",
+  // <Tab> in the indent, after it and in the middle of text.
+  "I<Tab>x<Esc>",
+  "I<Tab><Tab><BS>x<Esc>",
+  "0i <Tab>x<Esc>",
+  "0i   <Tab><Tab><Esc>",
+  "i<Tab>x<Esc>",
+  "a<Tab><Tab><BS><BS>x<Esc>",
+  "A<Tab> <Tab>x<Esc>",
+  "jjI<Tab><C-w>x<Esc>",
+  "o<Tab><CR>x<Esc>",
+  "O<Tab><Tab><Esc>",
+  "3I<Tab><Esc>",
+  "jI <Tab><C-u>x<Esc>",
 ];
 
 const UNDO = [
@@ -284,6 +315,19 @@ describe("engine matches Neovim", () => {
       },
     );
   });
+
+  for (const [name, options] of Object.entries(OPTION_SETS)) {
+    describe(`with ${name}`, () => {
+      const keys = [...(MOTIONS["basic movement"] ?? []), ...INSERTS];
+      it.concurrent.each(
+        casesFor(keys, undefined, options).map(
+          (c) => [caseName(c), c] as const,
+        ),
+      )("%s", async (_, c) => {
+        await expectSameAsNvim(c);
+      });
+    });
+  }
 
   describe("undo and redo", () => {
     it.concurrent.each(casesFor(UNDO).map((c) => [caseName(c), c] as const))(
@@ -382,10 +426,14 @@ describe("engine matches Neovim on random input", () => {
     const col = chars
       .slice(0, Math.floor(next() * Math.max(chars.length, 1)))
       .join("").length;
+    const options = [undefined, ...Object.values(OPTION_SETS)][
+      Math.floor(next() * 3)
+    ];
     cases.push({
       lines: [...lines],
       cursor: { line, col },
       keys: randomKeys(next, lines),
+      ...(options && { options }),
     });
   }
   it.concurrent.each(cases.map((c, n) => [`#${n} ${caseName(c)}`, c] as const))(

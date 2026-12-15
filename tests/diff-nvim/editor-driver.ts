@@ -20,6 +20,13 @@ export interface Position {
   col: number;
 }
 
+/** Indent options set before the keys run. */
+export interface IndentOptions {
+  tabstop: number;
+  shiftwidth: number;
+  expandtab: boolean;
+}
+
 export interface EditorCase {
   /** Initial buffer contents, one entry per line. Must not be empty. */
   lines: string[];
@@ -30,6 +37,8 @@ export interface EditorCase {
    * A literal `<` is written `<lt>`.
    */
   keys: string;
+  /** Indent options. Neovim's defaults when left out. */
+  options?: IndentOptions;
 }
 
 export interface EditorSnapshot {

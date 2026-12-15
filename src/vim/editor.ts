@@ -6,6 +6,7 @@
 import type { Key } from "./keys";
 import type { LastFind, Pos } from "./motions";
 import type {
+  EditorOptions,
   EditorState,
   InsertSession,
   Mode,
@@ -24,13 +25,17 @@ import {
   lastCol,
 } from "./text";
 
-/** Neovim's default 'tabstop' and 'shiftwidth'. */
-export const TABSTOP = 8;
-export const SHIFTWIDTH = 8;
+/** Neovim's defaults: 'tabstop' and 'shiftwidth' 8, no 'expandtab'. */
+export const NEOVIM_OPTIONS: EditorOptions = {
+  tabstop: 8,
+  shiftwidth: 8,
+  expandtab: false,
+};
 
 type MutableInsert = { -readonly [K in keyof InsertSession]: InsertSession[K] };
 
 export class Editor {
+  readonly options: EditorOptions;
   lines: string[];
   cursor: Pos;
   mode: Mode;
@@ -44,6 +49,7 @@ export class Editor {
   open: UndoHeader | null;
 
   constructor(state: EditorState) {
+    this.options = state.options;
     this.lines = [...state.lines];
     this.cursor = { ...state.cursor };
     this.mode = state.mode;
@@ -59,6 +65,7 @@ export class Editor {
 
   toState(): EditorState {
     return {
+      options: this.options,
       lines: this.lines,
       cursor: { line: this.cursor.line, col: this.cursor.col },
       mode: this.mode,
@@ -94,7 +101,7 @@ export class Editor {
     return cursorVcol(
       this.text,
       this.cursor.col,
-      TABSTOP,
+      this.options.tabstop,
       this.mode === "insert",
     );
   }
@@ -112,7 +119,7 @@ export class Editor {
     this.cursor.col = colForVcol(
       this.text,
       wcol,
-      TABSTOP,
+      this.options.tabstop,
       this.mode === "insert",
     );
   }
@@ -248,9 +255,16 @@ export class Editor {
 export function createState(
   lines: readonly string[],
   cursor: Position,
+  options: EditorOptions = NEOVIM_OPTIONS,
 ): EditorState {
   if (lines.length === 0) throw new Error("A buffer has at least one line");
+  for (const name of ["tabstop", "shiftwidth"] as const) {
+    const value = options[name];
+    if (!Number.isInteger(value) || value < 1)
+      throw new Error(`'${name}' must be a positive integer, not ${value}`);
+  }
   const editor = new Editor({
+    options: { ...options },
     lines,
     cursor,
     mode: "normal",
