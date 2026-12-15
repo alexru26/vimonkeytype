@@ -116,7 +116,8 @@ const GROUP_SETS: readonly (readonly GroupId[])[] = [
   ["sentences-paragraphs", "basic-movement"],
 ];
 
-describe("MovementSolver", () => {
+// Each test explores whole texts; the performance bound has its own test.
+describe("MovementSolver", { timeout: 60_000 }, () => {
   for (const [t, lines] of SMALL_TEXTS.entries()) {
     for (const groups of GROUP_SETS) {
       it(`matches a key-by-key brute force on text ${t} with ${groups.join(", ")}`, () => {
