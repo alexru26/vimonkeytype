@@ -1,0 +1,366 @@
+/**
+ * Insert mode, ported from Neovim's `edit.c` and `change.c` with Neovim's
+ * defaults: 'autoindent', 'smarttab', 'backspace' set to `indent,eol,start`,
+ * 'tabstop' and 'shiftwidth' 8, no 'expandtab'.
+ *
+ * Neovim maps `<C-w>` and `<C-u>` to `<C-g>u<C-w>` and `<C-g>u<C-u>`, which
+ * start a new undo block first. That is modeled here too.
+ */
+import { SHIFTWIDTH, TABSTOP, type Editor } from "./editor";
+import { isPrintable, type Key } from "./keys";
+import type { InsertCommand } from "./state";
+import {
+  byteLength,
+  charAt,
+  charClass,
+  charWidth,
+  indentLength,
+  indentWidth,
+  isSpace,
+  isWhite,
+  isWordChar,
+  makeIndent,
+  nextCol,
+  prevCol,
+} from "./text";
+
+/** Starts insert mode with `i`, `a`, `I`, `A`, `o` or `O`. */
+export function startInsert(
+  editor: Editor,
+  command: InsertCommand,
+  count: number,
+): void {
+  let didAutoindent = false;
+  switch (command) {
+    case "A":
+      editor.cursor.col = editor.text.length;
+      break;
+    case "I":
+      editor.beginlineWhite(false);
+      break;
+    case "a":
+      if (editor.gchar() !== "")
+        editor.cursor.col = nextCol(editor.text, editor.cursor.col);
+      break;
+    case "i":
+      break;
+    case "o":
+    case "O": {
+      const lnum = editor.cursor.line + 1;
+      if (command === "O") editor.uSave(lnum - 1, lnum);
+      else editor.uSave(lnum, lnum + 1);
+      const indent = makeIndent(indentWidth(editor.text, TABSTOP), TABSTOP);
+      const at = command === "O" ? editor.cursor.line : editor.cursor.line + 1;
+      editor.lines.splice(at, 0, indent);
+      editor.cursor.line = at;
+      editor.cursor.col = indent.length;
+      didAutoindent = true;
+      break;
+    }
+  }
+  editor.mode = "insert";
+  const start = {
+    line: editor.cursor.line,
+    col:
+      command === "o" || command === "O"
+        ? 0
+        : byteLength(editor.text.slice(0, editor.cursor.col)),
+  };
+  editor.insert = {
+    command,
+    repeat: count - 1,
+    typed: [],
+    replaying: false,
+    start,
+    startOrig: start,
+    updateStartOrig: true,
+    didAutoindent,
+    needUndo: true,
+  };
+  editor.curswant = editor.virtcol();
+  editor.setCurswant = false;
+}
+
+/** The cursor with a UTF-8 byte column, for comparing with `Insstart`. */
+function cursorBytes(editor: Editor): { line: number; col: number } {
+  return {
+    line: editor.cursor.line,
+    col: byteLength(editor.text.slice(0, editor.cursor.col)),
+  };
+}
+
+/** Neovim's `Insstart_orig` follows a deletion before it. */
+function followDeletion(editor: Editor): void {
+  const s = session(editor);
+  const cur = cursorBytes(editor);
+  if (cur.line === s.startOrig.line && cur.col < s.startOrig.col)
+    s.startOrig = cur;
+}
+
+function session(editor: Editor): NonNullable<Editor["insert"]> {
+  if (!editor.insert) throw new Error("Not in insert mode");
+  return editor.insert;
+}
+
+/** Neovim's `stop_arrow`: start an undo block before the first change. */
+function beforeChange(editor: Editor): void {
+  const s = session(editor);
+  if (s.needUndo) {
+    editor.uSaveCursor();
+    s.needUndo = false;
+  }
+}
+
+/** Inserts `text` at the cursor and moves the cursor after it. */
+function insertText(editor: Editor, text: string): void {
+  const line = editor.text;
+  const col = editor.cursor.col;
+  editor.setText(line.slice(0, col) + text + line.slice(col));
+  editor.cursor.col = col + text.length;
+}
+
+/** Deletes the character under the cursor (Neovim's `del_char(false)`). */
+function deleteChar(editor: Editor): void {
+  const line = editor.text;
+  const col = editor.cursor.col;
+  editor.setText(line.slice(0, col) + line.slice(nextCol(line, col)));
+}
+
+function typeChar(editor: Editor, ch: string): void {
+  beforeChange(editor);
+  insertText(editor, ch);
+  session(editor).didAutoindent = false;
+}
+
+/** `<CR>`: Neovim's `ins_eol` and `open_line` in insert mode. */
+function newLine(editor: Editor): void {
+  beforeChange(editor);
+  const s = session(editor);
+  const saved = editor.text;
+  const col = editor.cursor.col;
+  let head = saved.slice(0, col);
+  // The indent comes from the text before the cursor only.
+  const indent = indentWidth(head, TABSTOP);
+  let rest = saved.slice(col);
+  rest = rest.slice(indentLength(rest));
+  const newIndent = indent > 0 ? makeIndent(indent, TABSTOP) : "";
+  // A line holding only an automatic indent loses its trailing blanks.
+  if (s.didAutoindent) head = head.replace(/[ \t]+$/, "");
+  editor.setText(head);
+  editor.lines.splice(editor.cursor.line + 1, 0, newIndent + rest);
+  editor.cursor.line++;
+  editor.cursor.col = newIndent.length;
+  s.didAutoindent = true;
+}
+
+type BackspaceMode = "char" | "word" | "line";
+
+/**
+ * `<BS>`, `<C-w>` and `<C-u>`: Neovim's `ins_bs`. Returns false when there is
+ * nothing before the cursor to delete.
+ */
+function backspace(editor: Editor, initialMode: BackspaceMode): boolean {
+  const s = session(editor);
+  const cursor = editor.cursor;
+  if (cursor.line === 0 && cursor.col === 0) return false;
+  beforeChange(editor);
+  const inIndent = editor.inIndent();
+
+  if (cursor.col === 0) {
+    // Join with the previous line.
+    if (cursor.line === s.start.line) {
+      const lnum = cursor.line + 1;
+      editor.uSave(lnum - 2, lnum + 1);
+      s.start = {
+        line: s.start.line - 1,
+        col: byteLength(editor.lines[s.start.line - 1] ?? ""),
+      };
+    }
+    const prev = editor.lines[cursor.line - 1] ?? "";
+    editor.lines.splice(cursor.line - 1, 2, prev + editor.text);
+    cursor.line--;
+    cursor.col = prev.length;
+    s.didAutoindent = false;
+  } else {
+    let mincol = 0;
+    if (initialMode === "line") {
+      const firstNonBlank = indentLength(editor.text);
+      if (firstNonBlank < cursor.col) mincol = firstNonBlank;
+    }
+    if (initialMode === "char" && inIndent) {
+      deleteToShiftwidth(editor);
+    } else {
+      deleteBackward(editor, initialMode, mincol);
+    }
+  }
+
+  if (cursorBytes(editor).col <= 1) s.didAutoindent = false;
+  followDeletion(editor);
+  return true;
+}
+
+/** `<BS>` in the indent with 'smarttab': back to a 'shiftwidth' multiple. */
+function deleteToShiftwidth(editor: Editor): void {
+  const cursor = editor.cursor;
+  const line = editor.text;
+  let vcol = 0;
+  let spaceCol = 0;
+  let spaceVcol = 0;
+  let prevSpace = false;
+  for (let i = 0; i < cursor.col;) {
+    const ch = charAt(line, i);
+    const curSpace = isWhite(ch);
+    if (!prevSpace && curSpace) {
+      spaceCol = i;
+      spaceVcol = vcol;
+    }
+    vcol += charWidth(ch, vcol, TABSTOP);
+    i = nextCol(line, i);
+    prevSpace = curSpace;
+  }
+  let wantVcol = vcol > 0 ? vcol - 1 : 0;
+  wantVcol -= wantVcol % SHIFTWIDTH;
+  for (;;) {
+    const size = charWidth(charAt(line, spaceCol), spaceVcol, TABSTOP);
+    if (spaceVcol + size > wantVcol || spaceCol >= line.length) break;
+    spaceVcol += size;
+    spaceCol = nextCol(line, spaceCol);
+  }
+  while (cursor.col > spaceCol) {
+    cursor.col = prevCol(editor.text, cursor.col);
+    deleteChar(editor);
+  }
+  for (; spaceVcol < wantVcol; spaceVcol++) {
+    followDeletion(editor);
+    insertText(editor, " ");
+  }
+}
+
+/** Deletes one character, a word, or up to the line start. */
+function deleteBackward(
+  editor: Editor,
+  initialMode: BackspaceMode,
+  mincol: number,
+): void {
+  const s = session(editor);
+  const cursor = editor.cursor;
+  let mode: BackspaceMode | "word-not-space" = initialMode;
+  let wordChar = false;
+  let cclass = charClass(editor.gchar());
+  do {
+    cursor.col = prevCol(editor.text, cursor.col);
+    const cc = editor.gchar();
+    const prevClass = cclass;
+    cclass = charClass(cc);
+    if (mode === "word" && !isSpace(cc)) {
+      mode = "word-not-space";
+      wordChar = isWordChar(cc);
+    } else if (
+      mode === "word-not-space" &&
+      (isSpace(cc) || isWordChar(cc) !== wordChar || prevClass !== cclass)
+    ) {
+      cursor.col = nextCol(editor.text, cursor.col);
+      break;
+    }
+    deleteChar(editor);
+    if (mode === "char") break;
+  } while (
+    cursor.col > mincol &&
+    (cursor.line !== s.startOrig.line ||
+      cursorBytes(editor).col !== s.startOrig.col)
+  );
+}
+
+/** `<C-g>u`: close the undo block; the next change starts a new one. */
+function breakUndo(editor: Editor): void {
+  const s = session(editor);
+  editor.uSync();
+  s.needUndo = true;
+  s.updateStartOrig = false;
+  s.start = cursorBytes(editor);
+}
+
+/** `<Esc>`: Neovim's `ins_esc` and `stop_insert`. */
+function escape(editor: Editor): void {
+  const s = session(editor);
+  if (s.repeat > 0) {
+    s.repeat--;
+    s.replaying = true;
+    const keys: Key[] = s.command === "o" || s.command === "O" ? ["<NL>"] : [];
+    for (const key of [...keys, ...s.typed, "<Esc>"]) insertKey(editor, key);
+    return;
+  }
+  const cursor = editor.cursor;
+  const colBefore = cursor.col;
+  if (s.didAutoindent) removeAutoindent(editor);
+  if (colBefore === cursor.col) editor.setCurswant = true;
+  if (cursor.col !== 0) cursor.col = prevCol(editor.text, cursor.col);
+  editor.mode = "normal";
+  editor.insert = null;
+  editor.uSync();
+}
+
+/** Leaving a line that holds only an automatic indent removes the indent. */
+function removeAutoindent(editor: Editor): void {
+  const cursor = editor.cursor;
+  const prevCol_ = cursor.col;
+  let cc = "";
+  for (;;) {
+    if (editor.gchar() === "" && cursor.col > 0) cursor.col--;
+    cc = editor.gchar();
+    if (!isWhite(cc)) break;
+    deleteChar(editor);
+    // Deleting the last character keeps the cursor off the end of the line.
+    if (cursor.col > 0 && cursor.col >= editor.text.length) cursor.col--;
+  }
+  if (
+    cursor.col < prevCol_ &&
+    cc !== "" &&
+    cursor.col + 1 >= editor.text.length
+  ) {
+    cursor.col++;
+  }
+}
+
+/** Handles one key in insert mode. */
+export function insertKey(editor: Editor, key: Key): void {
+  const s = session(editor);
+  if (s.updateStartOrig) s.startOrig = s.start;
+  // Keys are kept for a count to replay, except a backspace that did
+  // nothing, which Neovim leaves out of its redo buffer too.
+  const record = (): void => {
+    if (!s.replaying) s.typed = [...s.typed, key];
+  };
+  switch (key) {
+    case "<Esc>":
+      escape(editor);
+      return;
+    case "<CR>":
+    case "<NL>":
+      record();
+      newLine(editor);
+      break;
+    case "<BS>":
+    case "<C-h>":
+      if (backspace(editor, "char")) record();
+      break;
+    case "<C-w>":
+      if (!s.replaying) breakUndo(editor);
+      if (backspace(editor, "word")) record();
+      break;
+    case "<C-u>":
+      if (!s.replaying) breakUndo(editor);
+      if (backspace(editor, "line")) record();
+      break;
+    case "<Tab>":
+      record();
+      typeChar(editor, "\t");
+      break;
+    default:
+      if (!isPrintable(key)) return;
+      record();
+      typeChar(editor, key);
+  }
+  editor.curswant = editor.virtcol();
+  editor.setCurswant = false;
+}

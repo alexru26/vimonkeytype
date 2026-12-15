@@ -1,0 +1,28 @@
+/**
+ * A vim engine that follows Neovim's default behavior. States are immutable:
+ * `feed` returns a new state and never changes the one it was given.
+ */
+import { Editor, createState } from "./editor";
+import { insertKey } from "./insert";
+import { parseKeys, type Key } from "./keys";
+import { normalKey } from "./normal";
+import type { EditorState } from "./state";
+
+/** Applies one key. */
+export function feed(state: EditorState, key: Key): EditorState {
+  const editor = new Editor(state);
+  if (editor.mode === "insert") insertKey(editor, key);
+  else normalKey(editor, key);
+  return editor.toState();
+}
+
+/** Applies keys written in vim notation, such as `3wihello<Esc>`. */
+export function feedKeys(state: EditorState, notation: string): EditorState {
+  return parseKeys(notation).reduce(feed, state);
+}
+
+export { createState };
+export { formatKeys, isPrintable, parseKeys, type Key } from "./keys";
+export { NORMAL_COMMANDS, parseNormal, type NormalCommand } from "./normal";
+export type { EditorState, Mode, Position } from "./state";
+export { MAXCOL } from "./text";

@@ -1,0 +1,104 @@
+"use client";
+
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { createState, feed, type EditorState, type Key } from "@/vim";
+import { Buffer } from "./Buffer";
+import { toVimKey } from "./keyboard";
+
+/** Text for free practice until tasks arrive. Go code, so it has tabs. */
+const SAMPLE = [
+  "// Package greet says hello. It keeps things small.",
+  "package greet",
+  "",
+  'import "fmt"',
+  "",
+  "// Hello returns a greeting for name. An empty name",
+  "// greets the whole world instead.",
+  "func Hello(name string) string {",
+  '\tif name == "" {',
+  '\t\tname = "world"',
+  "\t}",
+  '\treturn fmt.Sprintf("hello, %s!", name)',
+  "}",
+];
+
+type Action = { type: "key"; key: Key } | { type: "reset" };
+
+function initialState(): EditorState {
+  return createState(SAMPLE, { line: 0, col: 0 });
+}
+
+function reducer(state: EditorState, action: Action): EditorState {
+  return action.type === "reset" ? initialState() : feed(state, action.key);
+}
+
+/** A free-practice editor that takes vim keys from the keyboard. */
+export function Practice() {
+  const [state, dispatch] = useReducer(reducer, undefined, initialState);
+  const [focused, setFocused] = useState(false);
+  const captureRef = useRef<HTMLTextAreaElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+
+  const focus = useCallback(
+    () => captureRef.current?.focus({ preventScroll: true }),
+    [],
+  );
+
+  useEffect(() => {
+    focus();
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const active = document.activeElement;
+      // Leave keys alone while another control, such as a button, has focus.
+      if (active && active !== document.body && active !== captureRef.current)
+        return;
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.code === "KeyR"
+      ) {
+        event.preventDefault();
+        dispatch({ type: "reset" });
+        return;
+      }
+      const key = toVimKey(event);
+      if (key === null) return;
+      event.preventDefault();
+      if (active !== captureRef.current) focus();
+      dispatch({ type: "key", key });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    // Keys typed before this point are not seen; tests wait for the flag.
+    sectionRef.current?.setAttribute("data-ready", "true");
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [focus]);
+
+  return (
+    <section
+      ref={sectionRef}
+      className="practice"
+      onMouseDown={(event) => {
+        event.preventDefault();
+        focus();
+      }}
+    >
+      <textarea
+        ref={captureRef}
+        className="key-capture"
+        aria-label="Vim editor. Type vim commands."
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        readOnly
+        value=""
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+      />
+      <Buffer state={state} focused={focused} />
+      <p className="focus-hint" data-visible={!focused}>
+        click or press any key to focus
+      </p>
+    </section>
+  );
+}

@@ -10,6 +10,7 @@
   --link: light-dark(#195174, #5fb950);
   --accent: light-dark(#000, #61ff00);
   --border: light-dark(#658fac, #1174b1);
+  --muted: color-mix(in oklab, var(--fg) 45%, var(--bg));
   --font-mono:
     ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo,
     Consolas, monospace;
@@ -42,21 +43,172 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
+  gap: 2rem;
   padding: 2rem;
-  text-align: center;
+}
+
+.topbar {
+  width: min(100%, 72rem);
 }
 
 .title {
   margin: 0;
-  font-size: 2.5rem;
+  font-size: 1.75rem;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--link);
 }
 
-.tagline {
-  margin: 0;
+.footnote {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+kbd {
+  font-family: inherit;
+  padding: 0 0.35em;
+  border: 1px solid var(--muted);
+  border-radius: 0.25em;
+}
+
+/* Practice editor */
+
+.practice {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  width: 100%;
+  cursor: text;
+}
+
+/* Holds keyboard focus without showing anything. */
+.key-capture {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  resize: none;
+}
+
+.buffer {
+  display: flex;
+  flex-direction: column;
+  min-width: min(100%, 64ch);
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+
+.row {
+  display: flex;
+  white-space: pre;
+}
+
+.number {
+  flex: none;
+  padding-right: 1ch;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+
+/* Like Neovim with 'number' and 'relativenumber': the absolute number of the
+   cursor line is aligned left. */
+.row.current .number {
+  text-align: left;
+  color: var(--link);
+}
+
+.wide {
+  display: inline-block;
+  text-align: center;
+}
+
+.cursor {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.cursor .wide {
+  color: var(--bg);
+}
+
+.buffer[data-focused="false"] .cursor {
+  background: transparent;
+  color: inherit;
+  outline: 1px solid var(--fg);
+  outline-offset: -1px;
+}
+
+/* Insert mode: a bar between characters, as in Neovim's default 'guicursor'. */
+.buffer[data-mode="insert"] .cursor {
+  display: inline-block;
+  width: 0;
+  height: 1lh;
+  vertical-align: top;
+  position: relative;
+  background: transparent;
+  outline: none;
+}
+
+.buffer[data-mode="insert"] .cursor::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 0.15lh;
+  bottom: 0.15lh;
+  width: 2px;
+  background: var(--fg);
+}
+
+.buffer[data-mode="insert"][data-focused="false"] .cursor::before {
+  opacity: 0.5;
+}
+
+.status {
+  display: flex;
+  gap: 2ch;
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid color-mix(in oklab, var(--border) 50%, transparent);
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.mode {
+  padding: 0 1ch;
+  font-weight: 600;
+  color: var(--bg);
+  background: var(--link);
+}
+
+.buffer[data-mode="insert"] .mode {
+  background: var(--border);
+}
+
+.showcmd {
+  margin-left: auto;
   color: var(--fg);
+}
+
+.ruler {
+  min-width: 10ch;
+  text-align: right;
+}
+
+.focus-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+  visibility: hidden;
+}
+
+.focus-hint[data-visible="true"] {
+  visibility: visible;
 }

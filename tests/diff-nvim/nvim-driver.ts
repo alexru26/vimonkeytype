@@ -8,11 +8,14 @@ import type {
 } from "./editor-driver";
 
 /**
- * Fills the buffer with `undolevels=-1`, so the setup itself cannot be undone
- * by `u`, then places the cursor.
+ * Loads matchit's autoload script, as in a session where `%` was already
+ * used (the first load resets the cursor's desired column), fills the buffer
+ * with `undolevels=-1`, so the setup itself cannot be undone by `u`, then
+ * places the cursor.
  */
 const SETUP_LUA = `
 local lines, row, byte_col = ...
+vim.cmd.runtime("autoload/matchit.vim")
 vim.bo.undolevels = -1
 vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
 vim.bo.undolevels = -123456
@@ -86,9 +89,17 @@ async function runInFreshNvim({
       colToByteCol(startLine, cursor.col),
     ]);
     // Keys go through nvim_input, exactly as if typed, so Neovim's default
-    // mappings (such as `Y`) apply and a case may end in any mode. Neovim
-    // handles non-fast requests like nvim_exec_lua only once it is waiting
-    // for input, so the state is read after all queued keys are processed.
+    // mappings (such as `Y` and matchit's `%`) apply and a case may end in
+    // any mode. Neovim handles non-fast requests like nvim_exec_lua only once
+    // it is waiting for input, so the state is read after all queued keys
+    // are processed.
+    //
+    // All keys arrive at once, as if typed faster than Neovim can process
+    // them. That differs from a person typing in one known case: after
+    // `f{char}` (also `F`, `t`, `T`) Neovim peeks at the next key with
+    // mappings enabled, and if the find fails, the beep flushes the
+    // expanded mapping. So `fx%` with no `x` on the line drops the `%`,
+    // while a person typing it sees `%` run. Cases avoid that sequence.
     await nvim.input(keys);
     const raw = (await nvim.lua(READ_STATE_LUA)) as RawResult;
     const endLine = raw.lines[raw.row] ?? "";

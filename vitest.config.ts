@@ -5,8 +5,6 @@ const alias = { "@": fileURLToPath(new URL("./src", import.meta.url)) };
 
 export default defineConfig({
   test: {
-    // The unit project has no tests until the engine lands in M1.
-    passWithNoTests: true,
     projects: [
       {
         resolve: { alias },
@@ -25,6 +23,8 @@ export default defineConfig({
           include: ["tests/diff-nvim/**/*.test.ts"],
           testTimeout: 20_000,
           hookTimeout: 20_000,
+          // Each case starts its own Neovim process, so run many at once.
+          maxConcurrency: 16,
         },
       },
     ],
