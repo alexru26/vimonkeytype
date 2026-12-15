@@ -283,12 +283,18 @@ function breakUndo(editor: Editor): void {
 /** `<Esc>`: Neovim's `ins_esc` and `stop_insert`. */
 function escape(editor: Editor): void {
   const s = session(editor);
-  if (s.repeat > 0) {
-    s.repeat--;
+  // A count replays the typed keys in a loop, not by recursion, so a large
+  // count cannot overflow the stack.
+  if (s.repeat > 0 && !s.replaying) {
     s.replaying = true;
-    const keys: Key[] = s.command === "o" || s.command === "O" ? ["<NL>"] : [];
-    for (const key of [...keys, ...s.typed, "<Esc>"]) insertKey(editor, key);
-    return;
+    const prefix: Key[] =
+      s.command === "o" || s.command === "O" ? ["<NL>"] : [];
+    const keys = [...prefix, ...s.typed];
+    while (s.repeat > 0) {
+      s.repeat--;
+      for (const key of keys) insertKey(editor, key);
+      if (s.updateStartOrig) s.startOrig = s.start;
+    }
   }
   const cursor = editor.cursor;
   const colBefore = cursor.col;
