@@ -50,13 +50,6 @@ export const cursor = (page: Page) => page.getByTestId("cursor");
 export const rows = (page: Page) => page.getByTestId("row");
 export const target = (page: Page) => page.getByTestId("target");
 
-/** The current target as `line:col`, or null between tasks. */
-export async function targetCell(page: Page): Promise<string | null> {
-  const mark = target(page);
-  if ((await mark.count()) === 0) return null;
-  return `${await mark.getAttribute("data-line")}:${await mark.getAttribute("data-col")}`;
-}
-
 /** The hint's keys, as Playwright key names. */
 export async function hintKeys(page: Page): Promise<string[]> {
   const keys = await page
@@ -72,20 +65,14 @@ export async function hintKeys(page: Page): Promise<string[]> {
  */
 export async function solveTask(page: Page): Promise<number> {
   await expect(target(page)).toHaveCount(1, { timeout: 20_000 });
-  const before = await targetCell(page);
+  const before = await page.locator(".practice").getAttribute("data-task");
   const keys = await hintKeys(page);
   expect(keys.length).toBeGreaterThanOrEqual(2);
   await press(page, ...keys);
   await page.waitForFunction(
-    (was) => {
-      if (document.querySelector('[data-testid="results"]')) return true;
-      const mark = document.querySelector<HTMLElement>(
-        '[data-testid="target"]',
-      );
-      return (
-        mark !== null && `${mark.dataset.line}:${mark.dataset.col}` !== was
-      );
-    },
+    (was) =>
+      document.querySelector('[data-testid="results"]') !== null ||
+      document.querySelector<HTMLElement>(".practice")?.dataset.task !== was,
     before,
     { timeout: 20_000 },
   );

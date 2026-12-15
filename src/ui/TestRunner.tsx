@@ -277,6 +277,7 @@ export function TestRunner({
       ref={sectionRef}
       className="practice"
       data-phase={state.error ? "error" : session.phase}
+      data-task={session.index}
       onMouseDown={(event) => {
         if (event.target instanceof HTMLInputElement) return;
         event.preventDefault();

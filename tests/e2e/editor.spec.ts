@@ -6,7 +6,6 @@ import {
   press,
   rows,
   solveTask,
-  targetCell,
   waitForReady,
 } from "./practice";
 
@@ -90,9 +89,7 @@ test("keeps keys away from the page and refocuses after a click", async ({
   const ruler = await page.getByTestId("ruler").textContent();
   await press(page, "Tab");
   await expect(page.getByTestId("ruler")).toHaveText(ruler ?? "");
-  const before = await targetCell(page);
   await solveTask(page);
-  expect(await targetCell(page)).not.toBe(before);
 });
 
 test("0 goes to the first column of an indented line", async ({ page }) => {

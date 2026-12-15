@@ -8,7 +8,6 @@ import {
   solveTask,
   storedResults,
   target,
-  targetCell,
   waitForReady,
 } from "./practice";
 
@@ -204,8 +203,6 @@ test("test options pick the type and size, including a custom one", async ({
   await waitForReady(page);
   await expect(page.getByTestId("live")).toHaveText("0/7");
   // Keys reach the editor again after typing in the box.
-  const before = await targetCell(page);
   await solveTask(page);
-  expect(await targetCell(page)).not.toBe(before);
   await expect(page.getByTestId("live")).toHaveText("1/7");
 });

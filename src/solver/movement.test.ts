@@ -174,6 +174,22 @@ describe("MovementSolver", () => {
     }
   });
 
+  it("never hints a counted %", () => {
+    const groups: GroupId[] = ["basic-movement", "matching-pair"];
+    for (const snippet of CORPUS) {
+      const lines = snippet.lines;
+      const solver = new MovementSolver(lines, allowedCommands(groups));
+      for (const line of [0, Math.floor(lines.length / 2)]) {
+        const reached = solver.explore(placedCursor(line, 0), 6);
+        for (const key of bestByPosition(reached).values()) {
+          for (const s of planTo(reached, key).steps) {
+            if (s.keys.at(-1) === "%") expect(s.keys).toEqual(["%"]);
+          }
+        }
+      }
+    }
+  });
+
   it("prefers one counted command over repeating a key", () => {
     const solver = new MovementSolver(
       ["a", "b", "c"],

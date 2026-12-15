@@ -172,9 +172,13 @@ export interface CommandInfo {
  */
 export const MAX_SIGHTED_COUNT = 9;
 
-/** The largest count hints use with `command`. */
+/**
+ * The largest count hints use with `command`. A percentage cannot be read off
+ * the screen, so hints never count `%`.
+ */
 export function hintCountLimit(command: NormalCommand): number {
   const info = COMMANDS[command];
+  if (info.count === "percent") return 0;
   return info.count === "repeat" && !info.countsLines
     ? MAX_SIGHTED_COUNT
     : Infinity;

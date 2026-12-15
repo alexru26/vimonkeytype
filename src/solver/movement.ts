@@ -21,7 +21,7 @@
 import { COMMANDS, hintCountLimit, type GroupId } from "@/skills/catalog";
 import type { EditorOptions, Key, NormalCommand } from "@/vim";
 import { Editor, createState } from "@/vim/editor";
-import { percentLine, type LastFind } from "@/vim/motions";
+import type { LastFind } from "@/vim/motions";
 import { runNormal, type ParsedCommand } from "@/vim/normal";
 import { charAt, nextCol } from "@/vim/text";
 
@@ -349,18 +349,10 @@ export class MovementSolver {
         { count0: 0, command },
         false,
       );
-      if (kind === "none") continue;
-      if (kind === "line" || kind === "percent") {
-        // Only one count per resulting line is worth trying: the smallest.
-        const lines = new Set<number>();
-        const max = kind === "line" ? this.lines.length : 100;
-        for (let count = 1; count <= max; count++) {
-          const line =
-            kind === "line"
-              ? Math.min(count, this.lines.length) - 1
-              : percentLine(this.lines.length, count);
-          if (lines.has(line)) continue;
-          lines.add(line);
+      if (kind === "none" || limit === 0) continue;
+      if (kind === "line") {
+        // A count past the last line lands on it too, so stop there.
+        for (let count = 1; count <= this.lines.length; count++) {
           add(
             this.run(state, { count0: count, command }),
             { count0: count, command },
