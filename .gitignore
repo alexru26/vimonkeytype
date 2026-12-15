@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+
+# Next.js build output
+.next/
+out/
+
+# testing
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# env and local files
+.env*
+*.local
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+
+# local-only planning docs and AI tooling (never tracked)
+AGENTS.md
+CLAUDE.md
+PLAN.md
+.lavish/
+.agents/
+.claude/
+skills-lock.json

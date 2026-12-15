@@ -1,0 +1,45 @@
+/**
+ * Shared contract for the differential tests. The vim engine (M1+) and a real
+ * headless Neovim both implement `EditorDriver`, the same cases run through
+ * both, and their snapshots must be equal.
+ */
+
+export type Mode =
+  | "normal"
+  | "insert"
+  | "replace"
+  | "visual"
+  | "visual-line"
+  | "visual-block"
+  | "operator-pending"
+  | "cmdline";
+
+/** A zero-based position. `col` is a JavaScript string index into the line. */
+export interface Position {
+  line: number;
+  col: number;
+}
+
+export interface EditorCase {
+  /** Initial buffer contents, one entry per line. Must not be empty. */
+  lines: string[];
+  /** Initial cursor position. */
+  cursor: Position;
+  /**
+   * Keys to type, in vim key notation (e.g. `dw`, `ihello<Esc>`, `<C-v>j`).
+   * A literal `<` is written `<lt>`.
+   */
+  keys: string;
+}
+
+export interface EditorSnapshot {
+  lines: string[];
+  cursor: Position;
+  mode: Mode;
+}
+
+export interface EditorDriver {
+  /** Runs one case from a clean state (fresh buffer, no undo history). */
+  run(testCase: EditorCase): Promise<EditorSnapshot>;
+  close(): Promise<void>;
+}

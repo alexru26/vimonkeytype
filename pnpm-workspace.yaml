@@ -1,0 +1,11 @@
+allowBuilds:
+  sharp: false
+  unrs-resolver: false
+
+# eslint-config-next 16 ships with ESLint 10 (the version create-next-app installs),
+# but these plugins have not widened their declared peer ranges yet. ESLint 9 is
+# end-of-life, so their peer ranges are widened to include ESLint 10.
+overrides:
+  "eslint-plugin-import>eslint:peer": "^9 || ^10"
+  "eslint-plugin-jsx-a11y>eslint:peer": "^9 || ^10"
+  "eslint-plugin-react>eslint:peer": "^9.7 || ^10"
