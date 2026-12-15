@@ -39,7 +39,11 @@ export interface EditorSnapshot {
 }
 
 export interface EditorDriver {
-  /** Runs one case from a clean state (fresh buffer, no undo history). */
+  /**
+   * Runs one case in isolation. No editor state (registers, recordings,
+   * search, repeat, options) carries over from earlier cases, and the initial
+   * lines are not undoable.
+   */
   run(testCase: EditorCase): Promise<EditorSnapshot>;
   close(): Promise<void>;
 }

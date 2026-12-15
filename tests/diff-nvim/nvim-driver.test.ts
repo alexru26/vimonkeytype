@@ -1,13 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { EditorDriver } from "./editor-driver";
-import { startNvim, toMode } from "./nvim-driver";
+import { afterAll, describe, expect, it } from "vitest";
+import { createNvimDriver, toMode } from "./nvim-driver";
 
 describe("Neovim driver", () => {
-  let nvim: EditorDriver;
-
-  beforeAll(async () => {
-    nvim = await startNvim();
-  });
+  const nvim = createNvimDriver();
 
   afterAll(async () => {
     await nvim.close();
@@ -70,6 +65,38 @@ describe("Neovim driver", () => {
     });
     expect(result).toEqual({
       lines: ["econd"],
+      cursor: { line: 0, col: 0 },
+      mode: "normal",
+    });
+  });
+
+  it("does not carry registers over from an earlier case", async () => {
+    await nvim.run({
+      lines: ["abc"],
+      cursor: { line: 0, col: 0 },
+      keys: "yiw",
+    });
+    const result = await nvim.run({
+      lines: ["x"],
+      cursor: { line: 0, col: 0 },
+      keys: "P",
+    });
+    expect(result).toEqual({
+      lines: ["x"],
+      cursor: { line: 0, col: 0 },
+      mode: "normal",
+    });
+  });
+
+  it("does not carry a q recording over from an earlier case", async () => {
+    await nvim.run({ lines: ["abc"], cursor: { line: 0, col: 0 }, keys: "qa" });
+    const result = await nvim.run({
+      lines: ["abcd"],
+      cursor: { line: 0, col: 0 },
+      keys: "qbxq@b",
+    });
+    expect(result).toEqual({
+      lines: ["cd"],
       cursor: { line: 0, col: 0 },
       mode: "normal",
     });
