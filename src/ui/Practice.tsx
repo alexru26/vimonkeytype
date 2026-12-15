@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { createState, feed, type EditorState, type Key } from "@/vim";
 import { Buffer } from "./Buffer";
+import { FullscreenControl } from "./FullscreenControl";
 import { toVimKey } from "./keyboard";
 
 /** Text for free practice until tasks arrive. Go code, so it has tabs. */
@@ -99,6 +100,7 @@ export function Practice() {
       <p className="focus-hint" data-visible={!focused}>
         click or press any key to focus
       </p>
+      <FullscreenControl />
     </section>
   );
 }

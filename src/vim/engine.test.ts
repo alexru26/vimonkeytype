@@ -58,6 +58,29 @@ describe("feed", () => {
   });
 });
 
+describe("counted inserts", () => {
+  // Each repeat used to recurse and re-measure the whole line, so a large
+  // count overflowed the stack or took minutes.
+  it("handles a large count on a line with wide characters", () => {
+    const state = feedKeys(
+      createState(["é日"], { line: 0, col: 0 }),
+      "20000ix<Esc>",
+    );
+    expect(state.lines).toEqual(["x".repeat(20000) + "é日"]);
+    expect(state.cursor).toEqual({ line: 0, col: 19999 });
+    expect(state.mode).toBe("normal");
+  });
+
+  it("handles a large count of opened lines", () => {
+    const state = feedKeys(
+      createState(["a"], { line: 0, col: 0 }),
+      "5000oé<Esc>",
+    );
+    expect(state.lines).toEqual(["a", ...Array<string>(5000).fill("é")]);
+    expect(state.cursor).toEqual({ line: 5000, col: 0 });
+  });
+});
+
 describe("parseNormal", () => {
   it("reads counts, multi-key commands and arguments", () => {
     expect(parseNormal(["1", "2", "g", "g"])).toEqual({

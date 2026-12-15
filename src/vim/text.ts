@@ -12,43 +12,105 @@
 /** Stands for "the end of the line" in a desired column, like Neovim's MAXCOL. */
 export const MAXCOL = Number.MAX_SAFE_INTEGER;
 
+/** Printable ASCII only: every character is one index and one cell wide. */
 const ASCII = /^[\x20-\x7e]*$/;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const boundaryCache = new Map<string, readonly number[]>();
+const boundaryCache = new Map<string, readonly number[] | null>();
 const BOUNDARY_CACHE_LIMIT = 512;
 
-/** Start indices of every character in `line`, followed by `line.length`. */
-function boundaries(line: string): readonly number[] {
+/**
+ * Start indices of every character in `line`, followed by `line.length`, or
+ * null when the line is printable ASCII and every index starts a character.
+ * Cached, since motions and insert mode ask about the same line many times.
+ */
+function boundaries(line: string): readonly number[] | null {
   const cached = boundaryCache.get(line);
-  if (cached) return cached;
-  const starts: number[] = [];
-  for (const { index } of segmenter.segment(line)) starts.push(index);
-  starts.push(line.length);
+  if (cached !== undefined) return cached;
+  const starts = ASCII.test(line) ? null : segment(line);
   if (boundaryCache.size >= BOUNDARY_CACHE_LIMIT) boundaryCache.clear();
   boundaryCache.set(line, starts);
   return starts;
 }
 
+const isAscii = (code: number): boolean => code < 0x80;
+
+/**
+ * Character starts of a line with some non-ASCII text. Grapheme rules never
+ * join two ASCII characters except CR LF, so only the stretches around
+ * non-ASCII text go through the (slow) segmenter.
+ */
+function segment(line: string): number[] {
+  const starts: number[] = [];
+  const n = line.length;
+  let i = 0;
+  while (i < n) {
+    const code = line.charCodeAt(i);
+    if (isAscii(code)) {
+      if (code === 13 && line.charCodeAt(i + 1) === 10) {
+        starts.push(i);
+        i += 2;
+        continue;
+      }
+      // An ASCII character followed by a combining mark is part of a cluster.
+      if (i + 1 >= n || isAscii(line.charCodeAt(i + 1))) {
+        starts.push(i);
+        i++;
+        continue;
+      }
+    }
+    // The stretch from here to the first ASCII character not followed by
+    // non-ASCII text, plus that character for context.
+    let end = i + 1;
+    while (
+      end < n &&
+      !(
+        isAscii(line.charCodeAt(end)) &&
+        (end + 1 >= n || isAscii(line.charCodeAt(end + 1)))
+      )
+    ) {
+      end++;
+    }
+    let next = end;
+    for (const { index, segment: text } of segmenter.segment(
+      line.slice(i, Math.min(n, end + 1)),
+    )) {
+      if (i + index >= end) break;
+      starts.push(i + index);
+      next = i + index + text.length;
+    }
+    i = Math.max(next, end);
+  }
+  starts.push(n);
+  return starts;
+}
+
+/** Index in `starts` of the first start greater than `col`. */
+function firstAfter(starts: readonly number[], col: number): number {
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((starts[mid] ?? 0) > col) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
 /** Index just after the character that starts at `col`. */
 export function nextCol(line: string, col: number): number {
   if (col >= line.length) return line.length;
-  if (ASCII.test(line)) return col + 1;
   const starts = boundaries(line);
-  for (const start of starts) if (start > col) return start;
-  return line.length;
+  if (starts === null) return col + 1;
+  return starts[firstAfter(starts, col)] ?? line.length;
 }
 
 /** Start of the character before `col`, or 0. */
 export function prevCol(line: string, col: number): number {
   if (col <= 0) return 0;
-  if (ASCII.test(line)) return Math.min(col, line.length) - 1;
   const starts = boundaries(line);
-  let result = 0;
-  for (const start of starts) {
-    if (start >= col) break;
-    result = start;
-  }
-  return result;
+  if (starts === null) return Math.min(col, line.length) - 1;
+  // The last start below `col`.
+  return starts[firstAfter(starts, col - 1) - 1] ?? 0;
 }
 
 /** Start of the character that contains `col`. */
@@ -253,6 +315,21 @@ function cells(ch: string): number {
   return 1;
 }
 
+/** Width of the character between `start` and `end`, without slicing ASCII. */
+function widthAt(
+  line: string,
+  start: number,
+  end: number,
+  vcol: number,
+  tabstop: number,
+): number {
+  if (end === start + 1) {
+    const code = line.charCodeAt(start);
+    if (code >= 0x20 && code < 0x7f) return 1;
+  }
+  return charWidth(line.slice(start, end), vcol, tabstop);
+}
+
 /** Display width of `ch` when it starts at virtual column `vcol`. */
 export function charWidth(ch: string, vcol: number, tabstop: number): number {
   if (ch === "\t") return tabstop - (vcol % tabstop);
@@ -265,12 +342,15 @@ export function vcolSpan(
   col: number,
   tabstop: number,
 ): { start: number; end: number } {
+  const starts = boundaries(line);
+  if (starts === null) {
+    const start = Math.min(col, line.length);
+    return { start, end: start };
+  }
   let vcol = 0;
-  let i = 0;
-  while (i < line.length && i < col) {
-    const next = nextCol(line, i);
-    vcol += charWidth(line.slice(i, next), vcol, tabstop);
-    i = next;
+  let k = 0;
+  for (; k < starts.length - 1 && (starts[k] ?? 0) < col; k++) {
+    vcol += widthAt(line, starts[k] ?? 0, starts[k + 1] ?? 0, vcol, tabstop);
   }
   const ch = charAt(line, col);
   const width = ch === "" ? 1 : charWidth(ch, vcol, tabstop);
@@ -308,17 +388,21 @@ export function colForVcol(
   oneMore: boolean,
 ): number {
   if (wcol >= MAXCOL) return oneMore ? line.length : lastCol(line);
+  const starts = boundaries(line);
+  if (starts === null) {
+    if (wcol < line.length) return Math.max(wcol, 0);
+    return oneMore ? line.length : Math.max(line.length - 1, 0);
+  }
   let vcol = 0;
-  let i = 0;
+  let k = 0;
   let prev = -1;
-  while (vcol <= wcol && i < line.length) {
-    const next = nextCol(line, i);
-    vcol += charWidth(line.slice(i, next), vcol, tabstop);
-    prev = i;
-    i = next;
+  while (vcol <= wcol && k < starts.length - 1) {
+    vcol += widthAt(line, starts[k] ?? 0, starts[k + 1] ?? 0, vcol, tabstop);
+    prev = starts[k] ?? 0;
+    k++;
   }
   if (vcol > wcol || !oneMore) return Math.max(prev, 0);
-  return i;
+  return starts[k] ?? line.length;
 }
 
 /** Display width of the leading whitespace (Neovim's `indent_size_ts`). */

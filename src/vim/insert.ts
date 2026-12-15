@@ -295,6 +295,7 @@ function escape(editor: Editor): void {
       for (const key of keys) insertKey(editor, key);
       if (s.updateStartOrig) s.startOrig = s.start;
     }
+    updateInsertCurswant(editor);
   }
   const cursor = editor.cursor;
   const colBefore = cursor.col;
@@ -367,6 +368,12 @@ export function insertKey(editor: Editor, key: Key): void {
       record();
       typeChar(editor, key);
   }
+  // A replay only needs the column after its last key (see `escape`).
+  if (!s.replaying) updateInsertCurswant(editor);
+}
+
+/** In insert mode the wanted column follows the cursor after every key. */
+function updateInsertCurswant(editor: Editor): void {
   editor.curswant = editor.virtcol();
   editor.setCurswant = false;
 }

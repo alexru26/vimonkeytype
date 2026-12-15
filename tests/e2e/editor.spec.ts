@@ -135,3 +135,46 @@ test("draws the insert cursor as a bar and the normal cursor on a tab's last cel
   expect(insertBox!.x - textLeft!).toBeCloseTo(0, 0);
   expect(insertBox!.width).toBe(0);
 });
+
+test.describe("browser-reserved shortcuts", () => {
+  test("Chromium offers a fullscreen mode that locks the keyboard", async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "Keyboard Lock is Chromium-only");
+    await open(page);
+    const capture = page.getByTestId("capture");
+    await expect(capture).toContainText("browser shortcuts reach vim");
+
+    await page.getByRole("button", { name: "fullscreen" }).click();
+    await expect
+      .poll(() => page.evaluate(() => document.fullscreenElement !== null))
+      .toBe(true);
+    await expect(capture).toHaveText("hold esc to exit fullscreen");
+
+    // The editor keeps keyboard focus after the click.
+    await press(page, "j", "A", "Control+w", "Escape");
+    await expect(rows(page).nth(1)).toHaveText(/^\s*\d+package $/);
+    await expect(page.getByTestId("mode")).toHaveText("NORMAL");
+
+    await page.evaluate(() => document.exitFullscreen());
+    await expect(
+      page.getByRole("button", { name: "fullscreen" }),
+    ).toBeVisible();
+  });
+
+  test("other browsers on Windows and Linux explain the reserved shortcuts", async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName === "chromium", "Chromium can lock the keyboard");
+    test.skip(process.platform === "darwin", "macOS does not reserve them");
+    await open(page);
+    await expect(page.getByRole("button", { name: "fullscreen" })).toHaveCount(
+      0,
+    );
+    await expect(page.getByTestId("capture")).toContainText(
+      "this browser keeps ctrl+w, ctrl+n and ctrl+t.",
+    );
+  });
+});

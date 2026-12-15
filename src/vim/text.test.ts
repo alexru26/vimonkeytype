@@ -22,6 +22,61 @@ describe("grapheme stepping", () => {
   });
 });
 
+describe("character boundaries", () => {
+  // Only non-ASCII stretches go through Intl.Segmenter, so check the shortcut
+  // against the segmenter on lines mixing ASCII with clusters that join it.
+  const PIECES = [
+    "a",
+    " ",
+    "\t",
+    "\r\n",
+    "\r",
+    "\n",
+    "e\u0301",
+    "\u0301",
+    "\u200d",
+    "é",
+    "日",
+    "👍🏽",
+    "👨‍👩‍👧",
+    "🇫🇷",
+    "\u{1F1E6}",
+    "\u0600",
+    "한",
+    "\u1100\u1161",
+    "क्षि",
+    "#\ufe0f\u20e3",
+  ];
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+  it("match Intl.Segmenter", () => {
+    let seed = 7;
+    const random = (): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    for (let run = 0; run < 3000; run++) {
+      let line = "";
+      const length = Math.floor(random() * 12);
+      for (let i = 0; i < length; i++) {
+        line += PIECES[Math.floor(random() * PIECES.length)] ?? "";
+      }
+      const expected = Array.from(segmenter.segment(line), (s) => s.index);
+      const forward: number[] = [];
+      for (let col = 0; col < line.length; col = nextCol(line, col)) {
+        forward.push(col);
+      }
+      const backward: number[] = [];
+      for (let col = line.length; col > 0;) {
+        col = prevCol(line, col);
+        backward.unshift(col);
+      }
+      expect(forward, JSON.stringify(line)).toEqual(expected);
+      expect(backward, JSON.stringify(line)).toEqual(expected);
+    }
+  });
+});
+
 describe("byteLength", () => {
   it("counts UTF-8 bytes, which Neovim columns are", () => {
     expect(byteLength("a")).toBe(1);
