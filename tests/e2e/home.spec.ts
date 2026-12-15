@@ -96,6 +96,35 @@ test.describe("theme toggle", () => {
     );
   });
 
+  test("switches the theme for the page when site data is blocked", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    // Browsers that block site data throw from the `localStorage` getter.
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "localStorage", {
+        get() {
+          throw new DOMException("The operation is insecure.", "SecurityError");
+        },
+      });
+    });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+    await expect(page.locator(".practice[data-ready=true]")).toBeAttached();
+    await expect(option(page, "system")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    await option(page, "dark").click();
+    await expect(option(page, "dark")).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("body")).toHaveCSS("background-color", DARK);
+    await page.keyboard.press("j");
+    await expect(page.getByTestId("ruler")).toHaveText("2,1");
+    expect(errors).toEqual([]);
+  });
+
   test("shows a saved theme before any script bundle loads", async ({
     page,
   }) => {

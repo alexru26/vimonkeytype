@@ -12,10 +12,19 @@ function isTheme(value: unknown): value is Theme {
   return THEMES.includes(value as Theme);
 }
 
-/** The saved theme, or "system" when none is saved or storage is blocked. */
-export function readTheme(storage: Pick<Storage, "getItem">): Theme {
+/** `localStorage`, or null where the browser blocks site data. */
+export function localStore(): Storage | null {
   try {
-    const value = storage.getItem(THEME_KEY);
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** The saved theme, or "system" when none is saved or storage is blocked. */
+export function readTheme(storage: Pick<Storage, "getItem"> | null): Theme {
+  try {
+    const value = storage?.getItem(THEME_KEY);
     return isTheme(value) ? value : "system";
   } catch {
     return "system";
@@ -24,12 +33,12 @@ export function readTheme(storage: Pick<Storage, "getItem">): Theme {
 
 /** Saves the theme. "system" clears the saved value. */
 export function saveTheme(
-  storage: Pick<Storage, "setItem" | "removeItem">,
+  storage: Pick<Storage, "setItem" | "removeItem"> | null,
   theme: Theme,
 ): void {
   try {
-    if (theme === "system") storage.removeItem(THEME_KEY);
-    else storage.setItem(THEME_KEY, theme);
+    if (theme === "system") storage?.removeItem(THEME_KEY);
+    else storage?.setItem(THEME_KEY, theme);
   } catch {
     // Storage can be blocked; the theme still applies to this page.
   }
@@ -38,6 +47,12 @@ export function saveTheme(
 export function applyTheme(root: HTMLElement, theme: Theme): void {
   if (theme === "system") delete root.dataset.theme;
   else root.dataset.theme = theme;
+}
+
+/** The theme applied to the page, which may differ from the saved one. */
+export function appliedTheme(root: HTMLElement): Theme {
+  const value = root.dataset.theme;
+  return isTheme(value) ? value : "system";
 }
 
 /**

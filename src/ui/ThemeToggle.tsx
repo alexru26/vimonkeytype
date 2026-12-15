@@ -1,7 +1,15 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { THEMES, applyTheme, readTheme, saveTheme, type Theme } from "./theme";
+import {
+  THEMES,
+  appliedTheme,
+  applyTheme,
+  localStore,
+  readTheme,
+  saveTheme,
+  type Theme,
+} from "./theme";
 
 const listeners = new Set<() => void>();
 
@@ -9,7 +17,7 @@ function subscribe(onChange: () => void): () => void {
   listeners.add(onChange);
   // Another tab changed the theme.
   const onStorage = (): void => {
-    applyTheme(document.documentElement, readTheme(localStorage));
+    applyTheme(document.documentElement, readTheme(localStore()));
     onChange();
   };
   window.addEventListener("storage", onStorage);
@@ -20,7 +28,7 @@ function subscribe(onChange: () => void): () => void {
 }
 
 function setTheme(theme: Theme): void {
-  saveTheme(localStorage, theme);
+  saveTheme(localStore(), theme);
   applyTheme(document.documentElement, theme);
   for (const listener of listeners) listener();
 }
@@ -29,7 +37,7 @@ function setTheme(theme: Theme): void {
 export function ThemeToggle() {
   const current = useSyncExternalStore(
     subscribe,
-    () => readTheme(localStorage),
+    () => appliedTheme(document.documentElement),
     // Unknown while prerendering; CSS marks the choice from `data-theme`.
     () => null,
   );

@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   THEME_KEY,
   THEME_SCRIPT,
+  appliedTheme,
   applyTheme,
+  localStore,
   readTheme,
   saveTheme,
 } from "./theme";
@@ -28,6 +30,30 @@ const blocked = {
     throw new Error("SecurityError");
   },
 };
+
+describe("localStore", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is null when the browser blocks site data", () => {
+    // Blocking site data makes the `localStorage` getter itself throw.
+    vi.stubGlobal("window", {
+      get localStorage(): Storage {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+    });
+    const storage = localStore();
+    expect(storage).toBeNull();
+    expect(readTheme(storage)).toBe("system");
+    expect(() => saveTheme(storage, "dark")).not.toThrow();
+  });
+
+  it("is the page's localStorage otherwise", () => {
+    const storage = memoryStorage();
+    vi.stubGlobal("window", { localStorage: storage });
+    saveTheme(localStore(), "dark");
+    expect(readTheme(localStore())).toBe("dark");
+  });
+});
 
 describe("readTheme", () => {
   it("reads a saved theme and falls back to the system one", () => {
@@ -56,6 +82,17 @@ describe("applyTheme", () => {
     expect(root.dataset.theme).toBe("dark");
     applyTheme(root, "system");
     expect(root.dataset.theme).toBeUndefined();
+  });
+});
+
+describe("appliedTheme", () => {
+  it("reports the theme applied to the page", () => {
+    const root = { dataset: {} as DOMStringMap } as HTMLElement;
+    expect(appliedTheme(root)).toBe("system");
+    applyTheme(root, "light");
+    expect(appliedTheme(root)).toBe("light");
+    applyTheme(root, "system");
+    expect(appliedTheme(root)).toBe("system");
   });
 });
 
