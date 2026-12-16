@@ -744,6 +744,9 @@ kbd {
   opacity: 1;
   visibility: visible;
   transform: translate(-50%, 0);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
 }
 
 .picker-body {

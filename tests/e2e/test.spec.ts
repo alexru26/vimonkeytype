@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   SETTINGS_KEY,
+  cursor,
   hintKeys,
   open,
   presetSettings,
@@ -218,6 +219,41 @@ test("the skill picker changes and remembers the practiced skills", async ({
   await expect(page.getByTestId("notice")).toHaveText(
     "choose at least one skill to practice",
   );
+});
+
+test("keys in the skill picker never reach vim, even after a switch", async ({
+  page,
+}) => {
+  await open(page);
+  const practice = page.locator(".practice");
+  const start = await cursor(page).boundingBox();
+  const movement = bar(page).getByRole("button", { name: "movement" });
+  await movement.click();
+  const find = page
+    .getByRole("dialog", { name: "movement skills" })
+    .getByRole("checkbox", { name: /find in line/ });
+  await find.check();
+  await find.uncheck();
+  // The switch drops the focused checkbox, and the panel keeps the keys.
+  await bar(page).getByRole("button", { name: "editing" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "editing skills" }),
+  ).toBeVisible();
+  await press(page, "j", "w");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(practice).toHaveAttribute("data-phase", "ready");
+  expect(await cursor(page).boundingBox()).toEqual(start);
+
+  // The Escape that closes the panel is not typed into the editor.
+  await movement.click();
+  await expect(
+    page.getByRole("dialog", { name: "movement skills" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(practice).toHaveAttribute("data-phase", "ready");
+  expect(await cursor(page).boundingBox()).toEqual(start);
 });
 
 test("categories without tasks yet say so, and a click outside closes them", async ({

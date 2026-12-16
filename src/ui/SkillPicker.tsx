@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CATEGORIES,
   PRACTICE_GROUPS,
@@ -40,10 +40,13 @@ export function SkillPicker({
   const panelRef = useRef<HTMLDivElement>(null);
   const open = category !== null;
 
+  // Take focus from the editor, so keys work the panel rather than vim.
+  useEffect(() => {
+    if (category !== null) panelRef.current?.focus({ preventScroll: true });
+  }, [category]);
+
   useEffect(() => {
     if (!open) return;
-    // Take focus from the editor, so keys work the panel rather than vim.
-    panelRef.current?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent): void => {
       const target = event.target as Node;
       if (panelRef.current?.contains(target)) return;
@@ -57,7 +60,9 @@ export function SkillPicker({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open, onClose]);
 
-  const shown = CATEGORIES.find((c) => c.id === category);
+  const [last, setLast] = useState(category);
+  if (category !== null && category !== last) setLast(category);
+  const shown = CATEGORIES.find((c) => c.id === (category ?? last));
   const groups = shown ? practiceGroups(shown.id) : [];
   const chosen = new Set(selected);
   const ordered = (ids: Set<GroupId>): GroupId[] =>
@@ -73,6 +78,7 @@ export function SkillPicker({
       inert={!open}
       tabIndex={-1}
       onKeyDown={(event) => {
+        event.stopPropagation();
         if (event.key !== "Escape") return;
         event.preventDefault();
         onClose();
