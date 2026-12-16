@@ -47,17 +47,19 @@ export function SkillPicker({
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: PointerEvent): void => {
+    const onMouseDown = (event: MouseEvent): void => {
       const target = event.target as Node;
       if (panelRef.current?.contains(target)) return;
       // The category buttons switch or close the panel themselves.
       if (target instanceof Element && target.closest(".bar-categories")) {
         return;
       }
+      // Focus goes back to the editor, not to whatever was clicked.
+      if (!(target instanceof HTMLInputElement)) event.preventDefault();
       onClose();
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
   }, [open, onClose]);
 
   const [last, setLast] = useState(category);

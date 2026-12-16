@@ -278,9 +278,21 @@ test("categories without tasks yet say so, and a click outside closes them", asy
   await expect(
     page.getByRole("dialog", { name: "movement skills" }),
   ).toBeVisible();
+  const hint = page.locator(".focus-hint");
   await page.getByRole("heading", { level: 1 }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   // The editor has the keys again.
+  await expect(hint).toHaveAttribute("data-visible", "false");
+
+  // So it does after a click on the dimmed test behind the panel.
+  await bar(page).getByRole("button", { name: "movement" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "movement skills" }),
+  ).toBeVisible();
+  const runner = (await page.locator(".runner").boundingBox())!;
+  await page.mouse.click(runner.x + 16, runner.y + runner.height / 2);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(hint).toHaveAttribute("data-visible", "false");
   await solveTask(page);
 });
 
