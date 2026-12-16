@@ -22,26 +22,48 @@ describe("CORPUS", () => {
     },
   );
 
-  it("offers prose with paragraphs and code with brackets", () => {
+  it("offers prose with paragraphs and programs with brackets", () => {
     const prose = CORPUS.filter((s) => s.kind === "prose");
     const code = CORPUS.filter((s) => s.kind === "code");
     expect(prose.every((s) => features(s.lines).paragraphs)).toBe(true);
     expect(prose.every((s) => features(s.lines).sentences)).toBe(true);
-    expect(code.every((s) => features(s.lines).brackets)).toBe(true);
+    // Markup has tags to match instead.
+    const programs = code.filter((s) => s.language !== "html");
+    expect(programs.every((s) => features(s.lines).brackets)).toBe(true);
+  });
+
+  it("offers markup with tags, and quotes and numbers to edit", () => {
+    expect(
+      CORPUS.filter((s) => features(s.lines).tags).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      CORPUS.filter((s) => features(s.lines).quotes).length,
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      CORPUS.filter((s) => features(s.lines).numbers).length,
+    ).toBeGreaterThanOrEqual(4);
   });
 });
 
 describe("features", () => {
-  it("finds brackets, paragraphs and sentences", () => {
+  it("finds brackets, paragraphs, sentences, quotes, tags and numbers", () => {
     expect(features(["a b", "c"])).toEqual({
       brackets: false,
       paragraphs: false,
       sentences: false,
+      quotes: false,
+      tags: false,
+      numbers: false,
     });
-    expect(features(["f(x)", "", "One. Two! Three?"])).toEqual({
+    expect(
+      features(['f("x", 2)', "", "One. Two! Three?", "<b>", "bold</b>"]),
+    ).toEqual({
       brackets: true,
       paragraphs: true,
       sentences: true,
+      quotes: true,
+      tags: true,
+      numbers: true,
     });
   });
 });

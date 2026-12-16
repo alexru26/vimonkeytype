@@ -6,8 +6,16 @@
 import { Editor, NEOVIM_OPTIONS, createState } from "./editor";
 import { insertKey } from "./insert";
 import { parseKeys, type Key } from "./keys";
-import { normalKey, type CommandFilter, type NormalCommand } from "./normal";
+import {
+  INSERT_KEYS,
+  normalKey,
+  parseNormal,
+  type CommandFilter,
+  type NormalCommand,
+} from "./normal";
 import type { EditorState } from "./state";
+
+const INSERT_KEY_SET = new Set<string>(INSERT_KEYS);
 
 export interface StepResult {
   readonly state: EditorState;
@@ -16,8 +24,10 @@ export interface StepResult {
 }
 
 /**
- * Applies one key, running only the normal-mode commands `allows` accepts.
- * Counts, `<Esc>` and typing in insert mode are never filtered.
+ * Applies one key, running only the commands `allows` accepts: normal-mode
+ * commands, text objects, and the insert-mode keys in `INSERT_KEYS`.
+ * Counts, `<Esc>`, typing and `<BS>` in insert mode are never filtered, and
+ * neither are the keys `.` replays.
  */
 export function step(
   state: EditorState,
@@ -26,9 +36,26 @@ export function step(
 ): StepResult {
   const editor = new Editor(state);
   let blocked: NormalCommand | null = null;
-  if (editor.mode === "insert") insertKey(editor, key);
-  else blocked = normalKey(editor, key, allows);
+  if (editor.mode !== "normal") {
+    const insertCommand = `i_${key}`;
+    if (
+      allows &&
+      INSERT_KEY_SET.has(insertCommand) &&
+      !allows(insertCommand as NormalCommand)
+    )
+      blocked = insertCommand as NormalCommand;
+    else insertKey(editor, key);
+  } else {
+    blocked = normalKey(editor, key, allows);
+  }
   return { state: editor.toState(), blocked };
+}
+
+/** True while an operator waits for its motion, as after `d` or `c2`. */
+export function operatorPending(state: EditorState): boolean {
+  if (state.mode !== "normal" || state.pending.length === 0) return false;
+  const result = parseNormal(state.pending);
+  return result.status === "incomplete" && result.operator;
 }
 
 /** Applies one key. */
@@ -44,11 +71,27 @@ export function feedKeys(state: EditorState, notation: string): EditorState {
 export { NEOVIM_OPTIONS, createState };
 export { formatKeys, isPrintable, parseKeys, type Key } from "./keys";
 export {
+  INSERT_KEYS,
+  MOTIONS,
   NORMAL_COMMANDS,
+  OPERATORS,
+  TEXT_OBJECTS,
+  commandKeys,
+  commandParts,
   parseNormal,
   type CommandFilter,
+  type MotionCommand,
   type NormalCommand,
   type ParsedCommand,
+  type ParsedMotion,
+  type TextObject,
 } from "./normal";
-export type { EditorOptions, EditorState, Mode, Position } from "./state";
+export type {
+  EditorOptions,
+  EditorState,
+  Mode,
+  Position,
+  Register,
+  RegisterName,
+} from "./state";
 export { MAXCOL } from "./text";

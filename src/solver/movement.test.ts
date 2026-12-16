@@ -246,8 +246,9 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
     const reached = solver.explore(placedCursor(5, 10), 8);
     const elapsed = performance.now() - t0;
     expect(bestByPosition(reached).size).toBeGreaterThan(500);
-    // A generous bound for slow CI machines; locally it is far lower.
-    expect(elapsed).toBeLessThan(5000);
+    // Catches a search gone exponential, not a slow machine: this takes a
+    // few seconds on a fast one and over ten on a slow laptop.
+    expect(elapsed).toBeLessThan(30_000);
     console.log(`explore: ${reached.size} states in ${elapsed.toFixed(0)}ms`);
   });
 });

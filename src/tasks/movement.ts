@@ -3,22 +3,22 @@
  * cell, chosen so that its fewest-keystroke solution takes 2 to 8 keys and
  * uses the skill group whose turn it is.
  *
- * Tasks run on the same text, each starting where the last one's target
- * was, and the text changes every few tasks. Every task starts from a placed
- * cursor (no remembered column or search), so tasks can be made ahead of
- * time and the hint is right whatever path the user took.
+ * Every task starts from a placed cursor (no remembered column or search),
+ * so tasks can be made ahead of time and the hint is right whatever path
+ * the user took.
  */
 import { CORPUS, features, type Snippet } from "@/content/corpus";
-import { allowedCommands, group, type GroupId } from "@/skills/catalog";
+import type { GroupId } from "@/skills/catalog";
+import { moveStep } from "@/solver/edit";
 import {
-  MovementSolver,
   bestByPosition,
+  type MovementSolver,
   placedCursor,
   planTo,
-  type MoveStep,
 } from "@/solver/movement";
 import type { EditorOptions, Position } from "@/vim";
 import { pick, pickWeighted, shuffle, type Random } from "./random";
+import type { MoveTask } from "./task";
 
 /** Indent settings of the practice editor: four spaces. */
 export const PRACTICE_OPTIONS: EditorOptions = {
@@ -28,6 +28,7 @@ export const PRACTICE_OPTIONS: EditorOptions = {
 };
 
 export const MIN_KEYS = 2;
+/** The longest move task. */
 export const MAX_KEYS = 8;
 /** Tasks on one text before the stream moves to another. */
 export const TASKS_PER_TEXT = 5;
@@ -43,33 +44,22 @@ const LENGTH_WEIGHTS = new Map<number, number>([
   [8, 6],
 ]);
 
-export interface MoveTask {
-  readonly snippetId: string;
-  readonly lines: readonly string[];
-  readonly start: Position;
-  readonly target: Position;
-  /** The fewest-keystroke solution, shown as the hint. */
-  readonly hint: readonly MoveStep[];
-  readonly optimal: number;
-  /** The groups the hint uses, for the per-skill breakdown. */
-  readonly groups: readonly GroupId[];
-}
-
-export class NoTaskError extends Error {
-  constructor() {
-    super("The selected skills cannot make movement tasks on any text");
-    this.name = "NoTaskError";
-  }
-}
-
 /** What a group needs from a text to have something to practice. */
 function suits(groupId: GroupId, snippet: Snippet): boolean {
   const f = features(snippet.lines);
   switch (groupId) {
     case "sentences-paragraphs":
+    case "sentence-objects":
       return f.paragraphs || f.sentences;
     case "matching-pair":
+    case "bracket-objects":
       return f.brackets;
+    case "quote-objects":
+      return f.quotes;
+    case "tag-objects":
+      return f.tags;
+    case "increment":
+      return f.numbers;
     default:
       return true;
   }
@@ -85,27 +75,23 @@ export function fittingSnippets(
   return corpus.filter((s) => score(s) === top);
 }
 
-interface Candidate {
-  readonly target: Position;
-  readonly hint: readonly MoveStep[];
-  readonly optimal: number;
-  readonly groups: readonly GroupId[];
-}
+/** A move task, apart from the text it is on. */
+export type MoveCandidate = Omit<MoveTask, "snippetId" | "lines" | "start">;
 
 /**
  * Picks a target from `start` on one text, or null when no cell is 2 to 8
  * keys away with these skills.
  */
-function pickTarget(
+export function pickTarget(
   solver: MovementSolver,
   lines: readonly string[],
   start: Position,
   focusOrder: readonly GroupId[],
   exclude: ReadonlySet<string>,
   random: Random,
-): Candidate | null {
+): MoveCandidate | null {
   const reached = solver.explore(placedCursor(start.line, start.col), MAX_KEYS);
-  const candidates: Candidate[] = [];
+  const candidates: MoveCandidate[] = [];
   for (const [pos, id] of bestByPosition(reached)) {
     const node = reached.get(id);
     if (!node || node.keystrokes < MIN_KEYS || exclude.has(pos)) continue;
@@ -114,8 +100,10 @@ function pickTarget(
     if ((lines[line] ?? "").charAt(col) === " ") continue;
     const plan = planTo(reached, id);
     candidates.push({
+      kind: "move",
       target: { line, col },
-      hint: plan.steps,
+      end: { line, col },
+      hint: plan.steps.map(moveStep),
       optimal: plan.keystrokes,
       groups: [...new Set(plan.steps.map((s) => s.group))],
     });
@@ -138,7 +126,10 @@ function pickTarget(
 }
 
 /** A random non-blank cell to start a text from. */
-function randomStart(lines: readonly string[], random: Random): Position {
+export function randomStart(
+  lines: readonly string[],
+  random: Random,
+): Position {
   const cells: Position[] = [];
   lines.forEach((text, line) => {
     for (let col = 0; col < text.length; col++) {
@@ -149,7 +140,7 @@ function randomStart(lines: readonly string[], random: Random): Position {
 }
 
 /** Cycles through the selected groups in a shuffled order. */
-class FocusCycle {
+export class FocusCycle {
   private order: GroupId[] = [];
 
   constructor(
@@ -165,115 +156,4 @@ class FocusCycle {
       ? [...this.groups]
       : [first, ...this.groups.filter((g) => g !== first)];
   }
-}
-
-/** An endless stream of movement tasks for the selected groups. */
-export class MovementTaskStream {
-  private readonly allowed;
-  private readonly focus: FocusCycle;
-  private readonly snippets: Snippet[];
-  private snippet: Snippet | null = null;
-  private solver: MovementSolver | null = null;
-  private cursor: Position = { line: 0, col: 0 };
-  private onText = 0;
-
-  constructor(
-    private readonly groups: readonly GroupId[],
-    private readonly random: Random,
-    corpus: readonly Snippet[] = CORPUS,
-  ) {
-    if (groups.length === 0) throw new NoTaskError();
-    for (const g of groups) group(g);
-    this.allowed = allowedCommands(groups);
-    this.focus = new FocusCycle(groups, random);
-    this.snippets = fittingSnippets(groups, corpus);
-  }
-
-  private switchText(): void {
-    const others = this.snippets.filter((s) => s !== this.snippet);
-    this.snippet = pick(
-      this.random,
-      others.length > 0 ? others : this.snippets,
-    );
-    this.solver = new MovementSolver(
-      this.snippet.lines,
-      this.allowed,
-      PRACTICE_OPTIONS,
-    );
-    this.cursor = randomStart(this.snippet.lines, this.random);
-    this.onText = 0;
-  }
-
-  next(): MoveTask {
-    const order = this.focus.next();
-    for (let attempt = 0; attempt < this.snippets.length * 3; attempt++) {
-      if (!this.snippet || !this.solver || this.onText >= TASKS_PER_TEXT) {
-        this.switchText();
-      }
-      const snippet = this.snippet;
-      const solver = this.solver;
-      if (!snippet || !solver) break;
-      const start = this.cursor;
-      const found = pickTarget(
-        solver,
-        snippet.lines,
-        start,
-        order,
-        new Set(),
-        this.random,
-      );
-      if (!found) {
-        // Nothing reachable from here: try another text.
-        this.onText = TASKS_PER_TEXT;
-        continue;
-      }
-      this.cursor = found.target;
-      this.onText++;
-      return { snippetId: snippet.id, lines: snippet.lines, start, ...found };
-    }
-    throw new NoTaskError();
-  }
-}
-
-/**
- * A document for the "clear a document" goal: one text with `count` tasks in
- * a fixed order, each target a different cell.
- */
-export function movementDocument(
-  groups: readonly GroupId[],
-  count: number,
-  random: Random,
-  corpus: readonly Snippet[] = CORPUS,
-): MoveTask[] {
-  if (groups.length === 0) throw new NoTaskError();
-  const allowed = allowedCommands(groups);
-  const focus = new FocusCycle(groups, random);
-  const snippets = shuffle(random, fittingSnippets(groups, corpus));
-  for (const snippet of snippets) {
-    const solver = new MovementSolver(snippet.lines, allowed, PRACTICE_OPTIONS);
-    let start = randomStart(snippet.lines, random);
-    const used = new Set<string>([`${start.line}:${start.col}`]);
-    const tasks: MoveTask[] = [];
-    while (tasks.length < count) {
-      const found = pickTarget(
-        solver,
-        snippet.lines,
-        start,
-        focus.next(),
-        used,
-        random,
-      );
-      if (!found) break;
-      tasks.push({
-        snippetId: snippet.id,
-        lines: snippet.lines,
-        start,
-        ...found,
-      });
-      used.add(`${found.target.line}:${found.target.col}`);
-      start = found.target;
-    }
-    if (tasks.length === count) return tasks;
-  }
-  throw new NoTaskError();
 }

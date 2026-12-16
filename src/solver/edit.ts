@@ -1,0 +1,1769 @@
+/**
+ * The edit solver: the fewest keystrokes that turn one text into another,
+ * using only the allowed commands.
+ *
+ * A solution is a few segments, each a movement (from the movement solver)
+ * followed by one editing command: an operator with its motion or text
+ * object, a small edit like `x` or `J`, a put, `.`, or an insert or Replace
+ * command with the text typed before `<Esc>`. Segments are searched best
+ * first (Dijkstra) over whole editor states, and every candidate runs in the
+ * real engine, so a solution always does what it claims.
+ *
+ * Two rules keep the search small without losing the solutions tasks need.
+ * A segment that changes the text but is not the last must bring it closer
+ * to the target (edit distance), or keep the distance while moving text into
+ * a register that a later put can use. And edits only start on the lines
+ * around where the text still differs; only yanks may start anywhere.
+ *
+ * Ties between solutions of the same length go to the one with fewer
+ * commands, then to the lower total preference rank, as for movement.
+ */
+import { COMMANDS, hintCountLimit, type GroupId } from "@/skills/catalog";
+import {
+  MOTIONS,
+  OPERATORS,
+  TEXT_OBJECTS,
+  commandParts,
+  parseNormal,
+  type EditorOptions,
+  type EditorState,
+  type Key,
+  type NormalCommand,
+} from "@/vim";
+import { Editor, createState } from "@/vim/editor";
+import { insertKey } from "@/vim/insert";
+import { normalKey, runNormal } from "@/vim/normal";
+import type { Registers } from "@/vim/state";
+import {
+  commonPrefix,
+  commonSuffix,
+  diffText,
+  flatText,
+  hunks,
+  linesDistance,
+  occurrences,
+  type Hunk,
+} from "./diff";
+import {
+  MovementSolver,
+  bestByPosition,
+  planTo,
+  type CursorState,
+  type MoveStep,
+} from "./movement";
+
+/** One command of a plan, as the keys that type it. */
+export interface PlanStep {
+  readonly keys: readonly Key[];
+  /** The skill groups the command uses, for hints and the breakdown. */
+  readonly groups: readonly GroupId[];
+}
+
+/** An editor state between commands, as the solver tracks it. */
+export interface EditState {
+  readonly lines: readonly string[];
+  readonly cursor: CursorState;
+  readonly registers: Registers;
+  readonly redo: readonly Key[] | null;
+}
+
+export interface EditPlan {
+  readonly keystrokes: number;
+  readonly steps: readonly PlanStep[];
+  /** The cursor the plan ends with. */
+  readonly end: CursorState;
+}
+
+/**
+ * The shape of plans searched: one editing command; one repeated with `.`;
+ * or a yank or delete then a put.
+ */
+export type PlanShape = "single" | "repeat" | "put";
+
+export interface SolveLimits {
+  /** No plan longer than this is searched for. */
+  readonly maxKeys: number;
+  readonly shape: PlanShape;
+  /** For "repeat", the most edits: the first and its repeats. */
+  readonly maxEdits?: number;
+  /**
+   * A group to practice: among plans of the fewest keys, one using it wins
+   * over one with fewer commands or a lower rank.
+   */
+  readonly prefer?: GroupId;
+  /**
+   * The most commands the search may run before it gives up, for callers
+   * that would rather drop a hard edit than wait for it. At most the
+   * solver's own cap.
+   */
+  readonly maxRuns?: number;
+}
+
+/**
+ * Taken off the cost of a segment that uses the preferred group: more than
+ * any command count and rank, less than a key.
+ */
+const PREFER_BONUS = 100_000;
+
+/** The most edits each shape allows. */
+function editLimit(limits: SolveLimits): number {
+  switch (limits.shape) {
+    case "single":
+      return 1;
+    case "put":
+      return 2;
+    case "repeat":
+      return limits.maxEdits ?? 4;
+  }
+}
+
+/** Keystrokes dominate, then command count, then rank (each below 1000). */
+const KEY_WEIGHT = 1_000_000;
+const COMMAND_WEIGHT = 1_000;
+/** The longest text typed in one insert. */
+const MAX_TYPED = 12;
+/** The most keys of `<BS>`, `<C-w>` and `<C-u>` before typing. */
+const MAX_ERASE_KEYS = 6;
+/** Characters of context that place typed text in the target. */
+const CONTEXT = 6;
+const FIND_MOTIONS = new Set<string>(["f", "F", "t", "T"]);
+const INSERTS = new Set<string>(["i", "a", "I", "A", "o", "O", "R"]);
+
+/** A move step as a plan step. */
+export function moveStep(step: MoveStep): PlanStep {
+  return { keys: step.keys, groups: [step.group] };
+}
+
+/** The keys of a two-key command such as `gu`, or of a single key. */
+function commandKeyList(command: string): Key[] {
+  if (command.startsWith("<") || command.length === 1) return [command];
+  return Array.from(command);
+}
+
+/** Groups and rank of the commands a normal-mode key sequence types. */
+function describe(keys: readonly Key[]): { groups: GroupId[]; rank: number } {
+  const result = parseNormal(keys);
+  if (result.status !== "complete") return { groups: [], rank: 0 };
+  const groups: GroupId[] = [];
+  let rank = 0;
+  for (const part of commandParts(result.parsed)) {
+    const info = COMMANDS[part];
+    rank += info.rank;
+    if (info.group !== null && !groups.includes(info.group)) {
+      groups.push(info.group);
+    }
+  }
+  return { groups, rank };
+}
+
+/** Groups of keys typed in Insert or Replace mode. */
+function typedGroups(keys: readonly Key[]): GroupId[] {
+  return keys.some((k) => k === "<C-w>" || k === "<C-u>" || k === "<C-h>")
+    ? ["insert-editing"]
+    : [];
+}
+
+function registerText(registers: Registers): string | null {
+  const name = registers.previous;
+  if (name === null) return null;
+  const register = registers.values[name];
+  if (!register) return null;
+  const text = register.lines.join("\n");
+  return text === "" ? null : text;
+}
+
+function sameLines(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((line, i) => line === b[i]);
+}
+
+function digits(count: number): Key[] {
+  return count > 0 ? Array.from(String(count)) : [];
+}
+
+/** A typed character as a key; null when it cannot be typed as itself. */
+function typedKey(ch: string): Key | null {
+  if (ch === "\n" || ch === "\t") return null;
+  return ch;
+}
+
+function typedKeys(text: string): Key[] | null {
+  const keys: Key[] = [];
+  for (const ch of text) {
+    const key = typedKey(ch);
+    if (key === null) return null;
+    keys.push(key);
+  }
+  return keys;
+}
+
+/** The largest `n` with `text` equal to some string repeated `n` times. */
+function repeats(text: string): { unit: string; count: number }[] {
+  const found: { unit: string; count: number }[] = [];
+  const chars = Array.from(text);
+  for (let size = 1; size <= chars.length / 2; size++) {
+    if (chars.length % size !== 0) continue;
+    const unit = chars.slice(0, size).join("");
+    if (unit.repeat(chars.length / size) === text) {
+      found.push({ unit, count: chars.length / size });
+    }
+  }
+  return found;
+}
+
+interface SearchNode {
+  readonly kind: "node";
+  readonly state: EditState;
+  readonly cost: number;
+  readonly keystrokes: number;
+  readonly edits: number;
+  readonly steps: readonly PlanStep[];
+  readonly final: boolean;
+}
+
+/**
+ * The commands of one exact length from a node, made only once the search
+ * reaches their cost. So a plan of a few keys never pays for longer ones.
+ */
+interface Batch {
+  readonly kind: "batch";
+  readonly node: SearchNode;
+  readonly expansion: Expansion;
+  readonly length: number;
+  readonly cost: number;
+}
+
+type HeapItem = SearchNode | Batch;
+
+class Heap {
+  private readonly items: HeapItem[] = [];
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  push(item: HeapItem): void {
+    const items = this.items;
+    items.push(item);
+    let i = items.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      const p = items[parent];
+      if (!p || before(p, item)) break;
+      items[i] = p;
+      i = parent;
+    }
+    items[i] = item;
+  }
+
+  pop(): HeapItem | undefined {
+    const items = this.items;
+    const top = items[0];
+    const last = items.pop();
+    if (!last || items.length === 0) return top;
+    let i = 0;
+    for (;;) {
+      const l = 2 * i + 1;
+      if (l >= items.length) break;
+      const r = l + 1;
+      const left = items[l];
+      const right = items[r];
+      const child = right && left && before(right, left) ? r : l;
+      const c = items[child];
+      if (!c || before(last, c)) break;
+      items[i] = c;
+      i = child;
+    }
+    items[i] = last;
+    return top;
+  }
+}
+
+/** Heap order: by cost, and at equal cost a finished plan first. */
+function before(a: HeapItem, b: HeapItem): boolean {
+  if (a.cost !== b.cost) return a.cost < b.cost;
+  return a.kind === "node" && a.final;
+}
+
+/** Where a segment's command can start: a cursor reached by a movement. */
+interface Spot {
+  readonly cursor: CursorState;
+  readonly steps: readonly PlanStep[];
+  readonly keys: number;
+  readonly cost: number;
+  /** Edits may start here; otherwise only yanks. */
+  readonly near: boolean;
+}
+
+/** A finished segment: the state after it and how it was typed. */
+interface Segment {
+  readonly state: EditState;
+  readonly steps: readonly PlanStep[];
+  readonly keys: number;
+  readonly cost: number;
+  readonly final: boolean;
+}
+
+/**
+ * What a command does to the text, which rules out many commands as the
+ * last edit: a case change cannot finish a task that deletes text.
+ */
+type EditKind =
+  | "delete"
+  | "change"
+  | "case"
+  | "indent"
+  | "join"
+  | "replace"
+  | "put"
+  | "open"
+  | "insert"
+  | "number"
+  | "other";
+
+const OPERATOR_KINDS: Readonly<Record<string, EditKind>> = {
+  d: "delete",
+  c: "change",
+  y: "other",
+  "g~": "case",
+  gu: "case",
+  gU: "case",
+  ">": "indent",
+  "<": "indent",
+};
+
+const SINGLE_KINDS: Readonly<Record<string, EditKind>> = {
+  x: "delete",
+  X: "delete",
+  D: "delete",
+  C: "change",
+  s: "change",
+  S: "change",
+  Y: "other",
+  J: "join",
+  gJ: "join",
+  p: "put",
+  P: "put",
+  "~": "case",
+  ".": "other",
+  "<C-a>": "number",
+  "<C-x>": "number",
+  r: "replace",
+  i: "insert",
+  a: "insert",
+  I: "insert",
+  A: "insert",
+  o: "open",
+  O: "open",
+  R: "change",
+};
+
+/** A flat-text range `[start, end)` a command may change. */
+type Region = readonly [
+  start: number,
+  end: number,
+  /** Bounds on how many characters a delete over it removes. */
+  minDeleted: number,
+  maxDeleted: number,
+];
+
+/** Motions an operator always works on whole lines with. */
+const LINEWISE_MOTIONS = new Set(["j", "k", "+", "-", "<CR>", "G", "gg"]);
+
+/**
+ * Whole lines `first` to `last` with a line break: what `dd` deletes, and
+ * at least what `cc` changes (it keeps the indent).
+ */
+function wholeLines(
+  context: SegmentContext,
+  first: number,
+  last: number,
+): Region {
+  const lines = context.state.lines;
+  const top = Math.min(first, lines.length - 1);
+  const bottom = Math.min(last, lines.length - 1);
+  const start = context.starts[top] ?? 0;
+  const end = (context.starts[bottom] ?? 0) + (lines[bottom] ?? "").length + 1;
+  const indent =
+    (lines[top] ?? "").length - (lines[top] ?? "").trimStart().length;
+  return [start, end, Math.max(0, end - start - 1 - indent), end - start];
+}
+
+/**
+ * Whether an edit of `kind` over `region` could turn `[start, end)` of the
+ * text into what the target has there, `grow` characters longer.
+ */
+function fits(
+  region: Region,
+  kind: EditKind,
+  start: number,
+  end: number,
+  grow: number,
+  caseOnly: boolean,
+  typed: number,
+): boolean {
+  const [from, to, minDeleted, maxDeleted] = region;
+  const slack = 2;
+  if (from > start + slack || to < end - slack) return false;
+  switch (kind) {
+    case "delete":
+      return -grow >= minDeleted && -grow <= maxDeleted;
+    case "change":
+      return grow + maxDeleted >= 0 && grow + minDeleted <= typed;
+    case "case":
+      return caseOnly;
+    case "replace":
+      return grow === 0;
+    case "put":
+    case "open":
+      return grow > 0;
+    default:
+      return true;
+  }
+}
+
+/**
+ * A run of text that differs from the target: `[start, end)` of the text,
+ * which the target has `grow` characters longer.
+ */
+interface Place {
+  readonly start: number;
+  readonly end: number;
+  readonly grow: number;
+  readonly caseOnly: boolean;
+}
+
+/** The most neighbouring differences one place may span. */
+const PLACE_SPAN = 6;
+
+/**
+ * The places one edit could finish: each run of up to PLACE_SPAN
+ * neighbouring differences, since one edit may change a word that only
+ * partly differs, or several words.
+ */
+function places(text: string, target: string): Place[] {
+  const parts: Hunk[] = hunks(text, target, false);
+  const out: Place[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i; j < Math.min(parts.length, i + PLACE_SPAN); j++) {
+      const first = parts[i];
+      const last = parts[j];
+      if (!first || !last) continue;
+      const before = text.slice(first.aStart, last.aEnd);
+      const after = target.slice(first.bStart, last.bEnd);
+      out.push({
+        start: first.aStart,
+        end: last.aEnd,
+        grow: after.length - before.length,
+        caseOnly: before.toLowerCase() === after.toLowerCase(),
+      });
+    }
+  }
+  return out;
+}
+
+/** A range with nothing known about how much a delete removes. */
+function span(start: number, end: number): Region {
+  return [start, end, 0, Infinity];
+}
+
+/**
+ * A command template: its keys without a count, the largest count, and
+ * (when known) a range covering everything it can change with a count.
+ */
+interface Template {
+  readonly keys: readonly Key[];
+  readonly maxCount: number;
+  readonly kind: EditKind;
+  /**
+   * Null when the command always runs (a yank, `.`). The function gives
+   * null when the command cannot work here (a text object not found).
+   */
+  readonly region: ((count: number) => Region | null) | null;
+}
+
+/** What expanding one node needs, made on its first batch. */
+interface Expansion {
+  readonly context: SegmentContext;
+  spots: Spot[];
+  /** Spots are known up to this many movement keys. */
+  spotBudget: number;
+  readonly window: { from: number; to: number };
+  readonly remaining: number;
+  /** The fewest keys the edit itself can take, typed text included. */
+  readonly minEdit: number;
+}
+
+/** The most commands one solve may run, so no search can hang a task. */
+const MAX_RUNS = 400_000;
+
+/**
+ * Solves edits with one set of allowed commands. Movement on each text is
+ * solved once and shared by every search on it.
+ */
+export class EditSolver {
+  private readonly options: EditorOptions | undefined;
+  private readonly allowed: ReadonlySet<NormalCommand>;
+  private readonly operators: string[];
+  private readonly motions: string[];
+  private readonly finds: string[];
+  private readonly objects: string[];
+  private readonly singles: string[];
+  private readonly eraseKeys: Key[];
+  private readonly puts: boolean;
+  private readonly movers = new Map<string, MovementSolver>();
+  private readonly emptyRegisters: Registers;
+  private runs = 0;
+  private readonly templateCache = new WeakMap<Spot, Template[]>();
+
+  constructor(allowed: ReadonlySet<NormalCommand>, options?: EditorOptions) {
+    this.allowed = allowed;
+    this.options = options;
+    const usable = (c: string) =>
+      allowed.has(c as NormalCommand) &&
+      COMMANDS[c as NormalCommand].alias !== true;
+    this.operators = OPERATORS.filter(usable);
+    this.motions = MOTIONS.filter(
+      (m) => usable(m) && !FIND_MOTIONS.has(m) && m !== ";" && m !== ",",
+    );
+    this.finds = MOTIONS.filter((m) => usable(m) && FIND_MOTIONS.has(m));
+    this.objects = TEXT_OBJECTS.filter(usable);
+    this.singles = (
+      [
+        "x",
+        "X",
+        "D",
+        "C",
+        "s",
+        "S",
+        "Y",
+        "J",
+        "gJ",
+        "p",
+        "P",
+        "~",
+        ".",
+        "<C-a>",
+        "<C-x>",
+        "r",
+        ...INSERTS,
+      ] as const
+    ).filter(usable);
+    this.eraseKeys = ["<BS>"];
+    if (allowed.has("i_<C-w>")) this.eraseKeys.push("<C-w>");
+    if (allowed.has("i_<C-u>")) this.eraseKeys.push("<C-u>");
+    this.puts = allowed.has("p") || allowed.has("P");
+    this.emptyRegisters = createState([""], { line: 0, col: 0 }).registers;
+  }
+
+  /** The state a task starts in: nothing in the registers, nothing to repeat. */
+  startState(lines: readonly string[], cursor: CursorState): EditState {
+    return { lines, cursor, registers: this.emptyRegisters, redo: null };
+  }
+
+  /**
+   * The movement solver for a text with the same commands, shared with
+   * every solve on that text.
+   */
+  movement(lines: readonly string[]): MovementSolver {
+    const key = flatText(lines);
+    let solver = this.movers.get(key);
+    if (!solver) {
+      if (this.movers.size > 64) this.movers.clear();
+      solver = new MovementSolver(lines, this.allowed, this.options);
+      this.movers.set(key, solver);
+    }
+    return solver;
+  }
+
+  /**
+   * The best plan from `start` to a text equal to `target`, in normal mode,
+   * or null when none fits the limits.
+   */
+  solve(
+    start: EditState,
+    target: readonly string[],
+    limits: SolveLimits,
+  ): EditPlan | null {
+    const targetText = flatText(target);
+    const heap = new Heap();
+    const seen = new Map<string, number>();
+    const bound = { cost: Infinity };
+    // Batch costs are lower bounds on the segments they hold.
+    const slack = limits.prefer ? PREFER_BONUS : 0;
+    this.runs = 0;
+    heap.push({
+      kind: "node",
+      state: start,
+      cost: 0,
+      keystrokes: 0,
+      edits: 0,
+      steps: [],
+      final: sameLines(start.lines, target),
+    });
+    while (heap.size > 0) {
+      const item = heap.pop();
+      if (!item) break;
+      if (item.kind === "node") {
+        if (item.final) {
+          return {
+            keystrokes: item.keystrokes,
+            steps: item.steps,
+            end: item.state.cursor,
+          };
+        }
+        const maxEdits = editLimit(limits);
+        if (item.edits >= maxEdits) continue;
+        const remaining = limits.maxKeys - item.keystrokes;
+        if (remaining < 1) continue;
+        const expansion = this.expansion(
+          item,
+          target,
+          targetText,
+          remaining,
+          item.edits + 1 >= maxEdits,
+          bound,
+          item.edits === 0 ? null : limits.shape === "put" ? "put" : ".",
+          limits.shape === "put",
+          limits.prefer ?? null,
+        );
+        heap.push({
+          kind: "batch",
+          node: item,
+          expansion,
+          length: 1,
+          cost: item.cost + KEY_WEIGHT - slack,
+        });
+        continue;
+      }
+      if (this.runs > Math.min(MAX_RUNS, limits.maxRuns ?? MAX_RUNS)) break;
+      const { node, expansion, length } = item;
+      const out: Segment[] = [];
+      this.batch(expansion, length, out);
+      if (length < expansion.remaining) {
+        heap.push({
+          ...item,
+          length: length + 1,
+          cost: node.cost + (length + 1) * KEY_WEIGHT - slack,
+        });
+      }
+      for (const segment of out) {
+        const cost = node.cost + segment.cost;
+        if (cost >= bound.cost) continue;
+        const key = stateKey(segment.state);
+        const known = seen.get(key);
+        if (known !== undefined && known <= cost) continue;
+        seen.set(key, cost);
+        if (segment.final) bound.cost = cost;
+        heap.push({
+          kind: "node",
+          state: segment.state,
+          cost,
+          keystrokes: node.keystrokes + segment.keys,
+          edits: node.edits + 1,
+          steps: [...node.steps, ...segment.steps],
+          final: segment.final,
+        });
+      }
+    }
+    return null;
+  }
+
+  private expansion(
+    node: SearchNode,
+    target: readonly string[],
+    targetText: string,
+    remaining: number,
+    lastEdit: boolean,
+    bound: { cost: number },
+    followUp: "." | "put" | null,
+    putShape: boolean,
+    prefer: GroupId | null,
+  ): Expansion {
+    const state = node.state;
+    const text = flatText(state.lines);
+    const starts: number[] = [];
+    let offset = 0;
+    for (const line of state.lines) {
+      starts.push(offset);
+      offset += line.length + 1;
+    }
+    const pre = commonPrefix(text, targetText);
+    const shorter = Math.min(text.length, targetText.length);
+    const base = createState(state.lines, state.cursor, this.options);
+    const context: SegmentContext = {
+      state,
+      base,
+      target,
+      targetText,
+      distance: linesDistance(state.lines, target),
+      places: lastEdit ? [] : places(text, targetText),
+      lastEdit,
+      followUp,
+      moves: putShape && !lastEdit,
+      prefer,
+      baseCost: node.cost,
+      bound,
+      text,
+      starts,
+      pre,
+      suffix: commonSuffix(text, targetText),
+      spanEnd: text.length - commonSuffix(text, targetText, shorter - pre),
+      caseOnly:
+        text !== targetText && text.toLowerCase() === targetText.toLowerCase(),
+      indentOnly:
+        state.lines.length === target.length &&
+        state.lines.every(
+          (line, i) => line.trimStart() === (target[i] ?? "").trimStart(),
+        ),
+      motionEditor: new Editor(base),
+      regions: new Map(),
+    };
+    const window = diffWindow(state.lines, target);
+    const expansion: Expansion = {
+      context,
+      spots: [],
+      spotBudget: -1,
+      window,
+      remaining,
+      minEdit: lastEdit && followUp === null ? this.minEdit(context) : 1,
+    };
+    return expansion;
+  }
+
+  /**
+   * A lower bound on the keys of an edit that alone turns the text into the
+   * target. Typing text takes the text, a command to start and `<Esc>`;
+   * only a few commands change text without typing it.
+   */
+  private minEdit(context: SegmentContext): number {
+    if (context.caseOnly || context.indentOnly) return 1;
+    const { registers, redo } = context.state;
+    if (redo !== null && this.singles.includes(".")) return 1;
+    if (this.puts && registers.previous !== null) return 1;
+    // Blanks and line breaks may come free: from `o`, autoindent, `J` or
+    // an indent. Only the rest has to be typed.
+    let inserted = "";
+    for (const part of diffText(context.text, context.targetText)) {
+      if (part.kind === "insert") inserted += part.text.replace(/\s/g, "");
+    }
+    // Deleting, joining, or `<C-a>` and `<C-x>` changing a number.
+    if (inserted === "" || /^[\d-]*$/.test(inserted)) return 1;
+    // `r`, with a count for one character repeated.
+    if (new Set(inserted).size === 1) return 2;
+    return inserted.length + 2;
+  }
+
+  /** Makes sure spots up to `keys` movement keys are known. */
+  private ensureSpots(expansion: Expansion, keys: number): void {
+    const most = expansion.remaining - expansion.minEdit;
+    if (expansion.spotBudget >= Math.min(keys, most)) return;
+    const budget = Math.min(most, Math.max(keys, expansion.spotBudget * 2, 2));
+    expansion.spots = this.spots(
+      expansion.context.state,
+      budget,
+      expansion.window,
+    );
+    expansion.spotBudget = budget;
+  }
+
+  /** Cursors reachable in up to `budget` keys, cheapest first. */
+  private spots(
+    state: EditState,
+    budget: number,
+    window: { from: number; to: number },
+  ): Spot[] {
+    const solver = this.movement(state.lines);
+    const reached = solver.explore(state.cursor, Math.max(0, budget));
+    const spots: Spot[] = [];
+    for (const id of bestByPosition(reached).values()) {
+      const node = reached.get(id);
+      if (!node) continue;
+      const near =
+        node.state.line >= window.from && node.state.line <= window.to;
+      if (!near && !this.puts) continue;
+      const plan = planTo(reached, id);
+      let cost = 0;
+      for (const step of plan.steps) {
+        cost +=
+          step.keys.length * KEY_WEIGHT +
+          COMMAND_WEIGHT +
+          COMMANDS[step.command].rank;
+      }
+      spots.push({
+        cursor: node.state,
+        steps: plan.steps.map(moveStep),
+        keys: plan.keystrokes,
+        cost,
+        near,
+      });
+    }
+    spots.sort((a, b) => a.cost - b.cost);
+    return spots;
+  }
+
+  /** Runs every command whose movement and keys total exactly `length`. */
+  private batch(expansion: Expansion, length: number, out: Segment[]): void {
+    const { context } = expansion;
+    this.ensureSpots(expansion, length - 1);
+    // The edit takes at least `minEdit` keys, typed text included.
+    const most = expansion.remaining - expansion.minEdit;
+    for (const spot of expansion.spots) {
+      if (spot.keys >= length || spot.keys > most) break;
+      if (context.baseCost + spot.cost >= context.bound.cost) continue;
+      const size = length - spot.keys;
+      const left = expansion.remaining - spot.keys;
+      for (const keys of this.commands(context, spot, size, left)) {
+        this.run(context, spot, keys, left, out);
+      }
+    }
+  }
+
+  /** The command templates that may start at a spot. */
+  private templates(context: SegmentContext, spot: Spot): Template[] {
+    const lines = context.state.lines;
+    const row = spot.cursor.line;
+    const line = lines[row] ?? "";
+    const linesBelow = lines.length - row;
+    const at = (context.starts[row] ?? 0) + spot.cursor.col;
+    const lineStart = (n: number) =>
+      context.starts[Math.min(n, lines.length - 1)] ?? 0;
+    const lineEnd = (n: number) => {
+      const r = Math.min(n, lines.length - 1);
+      return lineStart(r) + (lines[r] ?? "").length;
+    };
+    const linesRegion = (from: number, count: number): Region =>
+      wholeLines(context, from, from + count - 1);
+    const out: Template[] = [];
+    if (context.followUp !== null) {
+      if (!spot.near) return out;
+      const follow = context.followUp === "." ? ["."] : ["p", "P"];
+      for (const single of follow) {
+        if (!this.singles.includes(single)) continue;
+        if (single === "." && context.state.redo === null) continue;
+        if (single !== "." && context.state.registers.previous === null) {
+          continue;
+        }
+        out.push({
+          kind: single === "." ? "other" : "put",
+          keys: [single],
+          maxCount: 9,
+          region: single === "." ? null : () => linesRegion(row, 1),
+        });
+      }
+      return out;
+    }
+    const yanks = this.puts && context.moves;
+    for (const op of this.operators) {
+      const yank = op === "y";
+      if (yank && !yanks) continue;
+      if (!yank && !spot.near) continue;
+      const opKeys = commandKeyList(op);
+      const kind = OPERATOR_KINDS[op] ?? "other";
+      // A yank changes no text, so it always runs.
+      const region = (f: (count: number) => Region | null) => (yank ? null : f);
+      // The operator doubled: `dd`, `>>`, `gUU`.
+      out.push({
+        keys: op.length === 2 ? [...opKeys, op.charAt(1)] : [...opKeys, op],
+        maxCount: linesBelow,
+        kind,
+        region: region((count) => linesRegion(row, count)),
+      });
+      for (const motion of this.motions) {
+        const info = COMMANDS[motion as NormalCommand];
+        const maxCount =
+          info.count === "none" || info.count === "percent"
+            ? 1
+            : info.count === "line" || info.countsLines
+              ? lines.length
+              : hintCountLimit(motion as NormalCommand);
+        out.push({
+          keys: [...opKeys, ...commandKeyList(motion)],
+          maxCount,
+          kind,
+          region: region((count) => {
+            const found = this.motionRegion(
+              context,
+              spot,
+              motion,
+              undefined,
+              count,
+            );
+            // `cw` works like `ce`, changing less than `dw` deletes.
+            return found && op === "c" && (motion === "w" || motion === "W")
+              ? ([found[0], found[1], 0, found[3]] as const)
+              : found;
+          }),
+        });
+      }
+      for (const object of this.objects) {
+        const info = COMMANDS[object as NormalCommand];
+        out.push({
+          keys: [...opKeys, ...Array.from(object)],
+          maxCount: info.count === "none" ? 1 : 5,
+          kind,
+          region: region((count) =>
+            this.objectRegion(context, spot, object, count),
+          ),
+        });
+      }
+      for (const find of this.finds) {
+        for (const { char, count } of findTargets(
+          line,
+          spot.cursor.col,
+          find,
+        )) {
+          // The count is fixed: the one that reaches this character.
+          out.push({
+            keys: [...digits(count === 1 ? 0 : count), ...opKeys, find, char],
+            maxCount: 1,
+            kind,
+            region: region(() =>
+              this.motionRegion(context, spot, find, char, count),
+            ),
+          });
+        }
+      }
+    }
+    if (!spot.near) return out;
+    const fromCursor = (count: number): Region =>
+      span(at, Math.min(lineEnd(row), at + 2 * count) + 1);
+    const throughLines = (count: number): Region => {
+      const end = lineEnd(row + count - 1);
+      return [at, end + 1, end - at, end - at];
+    };
+    for (const single of this.singles) {
+      const keys = commandKeyList(single);
+      const kind = SINGLE_KINDS[single] ?? "other";
+      switch (single) {
+        case "x":
+        case "s":
+        case "~":
+          out.push({ kind, keys, maxCount: 9, region: fromCursor });
+          break;
+        case "X":
+          out.push({
+            kind,
+            keys,
+            maxCount: 9,
+            region: (count) =>
+              span(Math.max(lineStart(row), at - 2 * count), at + 1),
+          });
+          break;
+        case "D":
+        case "C":
+          out.push({ kind, keys, maxCount: linesBelow, region: throughLines });
+          break;
+        case "Y":
+          if (yanks)
+            out.push({ kind, keys, maxCount: linesBelow, region: null });
+          break;
+        case "S":
+        case "J":
+        case "gJ":
+          out.push({
+            kind,
+            keys,
+            maxCount: linesBelow,
+            region: (count) => linesRegion(row, Math.max(count, 2)),
+          });
+          break;
+        case "p":
+        case "P":
+          if (context.state.registers.previous === null) break;
+          out.push({
+            kind,
+            keys,
+            maxCount: 9,
+            region: () => linesRegion(row, 1),
+          });
+          break;
+        case ".":
+          if (context.state.redo === null) break;
+          out.push({ kind, keys, maxCount: 9, region: null });
+          break;
+        case "r":
+          for (const ch of replaceChars(context, line)) {
+            out.push({
+              kind,
+              keys: ["r", ch],
+              maxCount: 9,
+              region: fromCursor,
+            });
+          }
+          break;
+        case "<C-a>":
+        case "<C-x>":
+          out.push({
+            kind,
+            keys,
+            maxCount: 1,
+            region: () => linesRegion(row, 1),
+          });
+          for (const count of amounts(context, spot, single)) {
+            if (count > 1) {
+              out.push({
+                kind,
+                keys: [...digits(count), ...keys],
+                maxCount: 1,
+                region: () => linesRegion(row, 1),
+              });
+            }
+          }
+          break;
+        case "o":
+          out.push({
+            kind,
+            keys,
+            maxCount: 1,
+            region: () => span(lineEnd(row), lineEnd(row) + 1),
+          });
+          break;
+        case "O":
+          out.push({
+            kind,
+            keys,
+            maxCount: 1,
+            region: () => span(lineStart(row), lineStart(row) + 1),
+          });
+          break;
+        case "R":
+          out.push({
+            kind,
+            keys,
+            maxCount: 1,
+            region: () => span(at, lineEnd(row) + 1),
+          });
+          break;
+        default:
+          // i, a, I and A: text typed on this line, perhaps after erasing
+          // back to its start. A count repeats the typed text, which typing
+          // works out.
+          out.push({
+            kind,
+            keys,
+            maxCount: 1,
+            region: () => linesRegion(row, 1),
+          });
+      }
+    }
+    return out;
+  }
+
+  /** Whether a command changing at most `region` could be of use. */
+  /** Whether a command of this kind can be the last edit. */
+  private canFinish(context: SegmentContext, kind: EditKind): boolean {
+    if (!context.lastEdit) return true;
+    const length = context.targetText.length - context.text.length;
+    const lines = context.target.length - context.state.lines.length;
+    switch (kind) {
+      case "delete":
+        return length < 0;
+      case "case":
+        return context.caseOnly;
+      case "indent":
+        return context.indentOnly;
+      case "join":
+        return lines < 0;
+      case "replace":
+        return length === 0;
+      case "put":
+        return length > 0;
+      case "open":
+        return lines > 0;
+      case "number":
+        return lines === 0;
+      case "other":
+        // A yank changes nothing; `.` may do anything.
+        return true;
+      default:
+        return true;
+    }
+  }
+
+  private feasible(
+    context: SegmentContext,
+    region: Region,
+    kind: EditKind,
+    typed: number,
+  ): boolean {
+    if (context.lastEdit) {
+      return fits(
+        region,
+        kind,
+        context.pre,
+        context.text.length - context.suffix,
+        context.targetText.length - context.text.length,
+        context.caseOnly,
+        typed,
+      );
+    }
+    // An edit before the last finishes one place that differs, or (with a
+    // put to come) moves text from around one.
+    for (const place of context.places) {
+      if (
+        fits(
+          region,
+          kind,
+          place.start,
+          place.end,
+          place.grow,
+          place.caseOnly,
+          typed,
+        )
+      ) {
+        return true;
+      }
+    }
+    if (!context.moves) return false;
+    const [start, end] = region;
+    return start <= context.spanEnd + 2 && end >= context.pre - 2;
+  }
+
+  /**
+   * A range covering what an operator with `motion` changes: from the
+   * cursor to where the motion alone goes, and whole lines when it leaves
+   * the line.
+   */
+  private motionRegion(
+    context: SegmentContext,
+    spot: Spot,
+    motion: string,
+    char: string | undefined,
+    count: number,
+  ): Region | null {
+    const key = `m${spot.cursor.line}:${spot.cursor.col}:${motion}:${char ?? ""}:${count}`;
+    const cached = context.regions.get(key);
+    if (cached !== undefined) return cached;
+    const editor = context.motionEditor;
+    editor.cursor = { line: spot.cursor.line, col: spot.cursor.col };
+    editor.curswant = spot.cursor.curswant;
+    editor.setCurswant = spot.cursor.setCurswant;
+    editor.lastFind = spot.cursor.lastFind;
+    const parsed =
+      char === undefined
+        ? { count0: count === 1 ? 0 : count, command: motion as NormalCommand }
+        : {
+            count0: count === 1 ? 0 : count,
+            command: motion as NormalCommand,
+            char,
+          };
+    runNormal(editor, parsed);
+    const to = editor.cursor;
+    const from = spot.cursor;
+    const starts = context.starts;
+    let region: Region;
+    if (to.line === from.line) {
+      const a = (starts[from.line] ?? 0) + Math.min(from.col, to.col);
+      const b = (starts[from.line] ?? 0) + Math.max(from.col, to.col);
+      // Exclusive or inclusive of the last character, which may be two
+      // code units.
+      region = [a, b + 2, b - a, b - a + 2];
+    } else {
+      const first = Math.min(from.line, to.line);
+      const last = Math.max(from.line, to.line);
+      if (LINEWISE_MOTIONS.has(motion)) {
+        region = wholeLines(context, first, last);
+      } else {
+        // A charwise motion over lines deletes what it moved over, give or
+        // take its last character and line break, unless it becomes
+        // linewise and takes whole lines.
+        const a = (starts[from.line] ?? 0) + from.col;
+        const b = (starts[to.line] ?? 0) + to.col;
+        const lo = starts[first] ?? 0;
+        const hi =
+          (starts[last] ?? 0) + (context.state.lines[last] ?? "").length + 1;
+        region = [lo, hi, Math.max(0, Math.abs(b - a) - 1), hi - lo];
+      }
+    }
+    context.regions.set(key, region);
+    return region;
+  }
+
+  /** The exact range of a text object, found by yanking it. */
+  private objectRegion(
+    context: SegmentContext,
+    spot: Spot,
+    object: string,
+    count: number,
+  ): Region | null {
+    const key = `o${spot.cursor.line}:${spot.cursor.col}:${object}:${count}`;
+    const cached = context.regions.get(key);
+    if (cached !== undefined) return cached;
+    this.runs++;
+    const editor = this.editorAt(context, spot.cursor);
+    for (const k of [
+      ...digits(count === 1 ? 0 : count),
+      "y",
+      ...Array.from(object),
+    ]) {
+      press(editor, k);
+    }
+    let region: Region | null = null;
+    const register = editor.registers.previous
+      ? editor.registers.values[editor.registers.previous]
+      : undefined;
+    if (editor.registers !== context.state.registers && register) {
+      const length = register.lines.join("\n").length;
+      const row = editor.cursor.line;
+      const start = register.linewise
+        ? (context.starts[row] ?? 0)
+        : (context.starts[row] ?? 0) + editor.cursor.col;
+      region = register.linewise
+        ? [start, start + length + 1, 0, length + 1]
+        : [start, start + length + 1, length, length];
+    }
+    context.regions.set(key, region);
+    return region;
+  }
+
+  /** The commands at a spot that take exactly `size` keys. */
+  private *commands(
+    context: SegmentContext,
+    spot: Spot,
+    size: number,
+    left: number,
+  ): Generator<Key[]> {
+    let templates = this.templateCache.get(spot);
+    if (!templates) {
+      templates = this.templates(context, spot);
+      this.templateCache.set(spot, templates);
+    }
+    for (const { keys, maxCount, region, kind } of templates) {
+      if (!this.canFinish(context, kind)) continue;
+      const extra = size - keys.length;
+      // Typed text and `<Esc>` must fit in what is left.
+      const typed = Math.min(MAX_TYPED, left - size - 1);
+      if (extra < 0) continue;
+      if (extra === 0) {
+        if (this.worth(context, region, kind, 1, typed)) yield [...keys];
+        continue;
+      }
+      if (maxCount < 2 || /^\d/.test(keys[0] ?? "")) continue;
+      const low = Math.max(2, 10 ** (extra - 1));
+      const high = Math.min(maxCount, 10 ** extra - 1);
+      for (let count = low; count <= high; count++) {
+        if (this.worth(context, region, kind, count, typed)) {
+          yield [...digits(count), ...keys];
+        }
+      }
+    }
+  }
+
+  private worth(
+    context: SegmentContext,
+    region: ((count: number) => Region | null) | null,
+    kind: EditKind,
+    count: number,
+    typed: number,
+  ): boolean {
+    if (region === null) return true;
+    // A text object that fails has no range, and never runs.
+    const range = region(count);
+    return range !== null && this.feasible(context, range, kind, typed);
+  }
+
+  /** Runs `keys` from a spot and records any useful segment. */
+  private run(
+    context: SegmentContext,
+    spot: Spot,
+    keys: Key[],
+    left: number,
+    out: Segment[],
+  ): void {
+    this.runs++;
+    const editor = this.editorAt(context, spot.cursor);
+    for (const key of keys) press(editor, key);
+    if (editor.mode !== "normal") {
+      this.typeInto(context, spot, keys, editor, left - keys.length, out);
+      return;
+    }
+    if (editor.pending.length > 0) return;
+    if (
+      sameLines(editor.lines, context.state.lines) &&
+      editor.registers === context.state.registers
+    ) {
+      return;
+    }
+    this.record(context, spot, editor, [keys], out);
+  }
+
+  /**
+   * Finishes an insert or Replace command: erases, types and leaves with
+   * `<Esc>`, for every typed text that could reach or approach the target.
+   */
+  private typeInto(
+    context: SegmentContext,
+    spot: Spot,
+    command: Key[],
+    entered: Editor,
+    left: number,
+    out: Segment[],
+  ): void {
+    if (left < 1) return;
+    const replace = entered.mode === "replace";
+    // Erasing before typing, as few keys as each result takes.
+    const erased: { keys: Key[]; editor: Editor }[] = [
+      { keys: [], editor: entered },
+    ];
+    // Erasing only pays when what is before the cursor must go: then erase
+    // back to where the line matches the target, in as few keys as each
+    // stopping point takes. Retyping erased text never beats keeping it.
+    const keep = replace ? null : keptColumn(entered, context.target);
+    if (keep !== null && keep < entered.cursor.col) {
+      const row = entered.cursor.line;
+      const seenErase = new Set<string>([eraseKey(entered)]);
+      for (let i = 0; i < erased.length; i++) {
+        const from = erased[i];
+        if (!from || from.keys.length >= Math.min(MAX_ERASE_KEYS, left - 1)) {
+          continue;
+        }
+        if (from.keys.length > 0 && from.editor.cursor.col <= keep) continue;
+        for (const key of this.eraseKeys) {
+          const editor = new Editor(from.editor.toState());
+          press(editor, key);
+          if (editor.cursor.line !== row) continue;
+          const id = eraseKey(editor);
+          if (seenErase.has(id)) continue;
+          seenErase.add(id);
+          erased.push({ keys: [...from.keys, key], editor });
+        }
+      }
+    }
+    for (const { keys: eraseKeys, editor } of erased) {
+      const budget = left - eraseKeys.length - 1;
+      if (budget < 0) continue;
+      const texts = new Set(exactTyped(editor, context.target, replace));
+      if (!context.lastEdit) {
+        for (const text of contextTyped(editor, context.targetText, replace)) {
+          texts.add(text);
+        }
+      }
+      for (const text of texts) {
+        const typed = typedKeys(text);
+        if (!typed || typed.length > budget) continue;
+        const done = new Editor(editor.toState());
+        for (const key of [...typed, "<Esc>"]) press(done, key);
+        this.record(
+          context,
+          spot,
+          done,
+          [command, [...eraseKeys, ...typed, "<Esc>"]],
+          out,
+        );
+        // A count repeats what was typed: `3ix<Esc>` for "xxx".
+        if (eraseKeys.length > 0 || /^\d/.test(command[0] ?? "")) continue;
+        for (const { unit, count } of repeats(text)) {
+          const unitKeys = typedKeys(unit);
+          if (!unitKeys) continue;
+          const counted = [...digits(count), ...command];
+          if (counted.length + unitKeys.length + 1 > left + command.length) {
+            continue;
+          }
+          const again = this.editorAt(context, spot.cursor);
+          for (const key of [...counted, ...unitKeys, "<Esc>"])
+            press(again, key);
+          this.record(
+            context,
+            spot,
+            again,
+            [counted, [...unitKeys, "<Esc>"]],
+            out,
+          );
+        }
+      }
+    }
+  }
+
+  private editorAt(context: SegmentContext, cursor: CursorState): Editor {
+    const editor = new Editor({
+      ...context.base,
+      cursor: { line: cursor.line, col: cursor.col },
+    });
+    editor.curswant = cursor.curswant;
+    editor.setCurswant = cursor.setCurswant;
+    editor.lastFind = cursor.lastFind;
+    editor.registers = context.state.registers;
+    editor.redo = context.state.redo;
+    return editor;
+  }
+
+  /** Keeps a finished segment if it reaches or approaches the target. */
+  private record(
+    context: SegmentContext,
+    spot: Spot,
+    editor: Editor,
+    commands: Key[][],
+    out: Segment[],
+  ): void {
+    if (editor.mode !== "normal" || editor.pending.length > 0) return;
+    const final = sameLines(editor.lines, context.target);
+    if (!final) {
+      if (context.lastEdit) return;
+      const linesChanged = !sameLines(editor.lines, context.state.lines);
+      const after = flatText(editor.lines);
+      // Text in a register helps only if the target has more of it.
+      const usefulRegister =
+        context.moves &&
+        editor.registers !== context.state.registers &&
+        neededInRegister(editor.registers, after, context.targetText);
+      if (linesChanged) {
+        // An edit before the last must finish one place that differs, as
+        // a change repeated with `.` does, or move text a put can use.
+        const distance = linesDistance(
+          editor.lines,
+          context.target,
+          context.distance,
+        );
+        const finishesOne =
+          distance < context.distance &&
+          finishesPlace(context.text, after, context.targetText);
+        if (distance > context.distance || (!finishesOne && !usefulRegister)) {
+          return;
+        }
+      } else if (!usefulRegister) {
+        return;
+      }
+    }
+    const steps: PlanStep[] = [...spot.steps];
+    let cost = spot.cost;
+    const [command, typed] = commands;
+    if (command) {
+      const { groups, rank } = describe(command);
+      steps.push({ keys: command, groups });
+      cost += command.length * KEY_WEIGHT + COMMAND_WEIGHT + rank;
+    }
+    if (typed) {
+      steps.push({ keys: typed, groups: typedGroups(typed) });
+      cost += typed.length * KEY_WEIGHT;
+    }
+    const prefer = context.prefer;
+    if (prefer && steps.some((s) => s.groups.includes(prefer))) {
+      cost -= PREFER_BONUS;
+    }
+    if (context.baseCost + cost >= context.bound.cost) return;
+    out.push({
+      state: {
+        lines: editor.lines,
+        cursor: {
+          line: editor.cursor.line,
+          col: editor.cursor.col,
+          curswant: editor.curswant,
+          setCurswant: editor.setCurswant,
+          lastFind: editor.lastFind,
+        },
+        registers: editor.registers,
+        redo: editor.redo,
+      },
+      steps,
+      keys: steps.reduce((n, s) => n + s.keys.length, 0),
+      cost,
+      final,
+    });
+  }
+}
+
+interface SegmentContext {
+  readonly state: EditState;
+  readonly base: EditorState;
+  readonly target: readonly string[];
+  readonly targetText: string;
+  readonly distance: number;
+  /** The places that still differ from the target, for an edit to finish. */
+  readonly places: readonly Place[];
+
+  /**
+   * After a plan's first edit, only its follow-up may come: `.` for a
+   * repeated change, a put after a yank or delete.
+   */
+  readonly followUp: "." | "put" | null;
+  /** The edit may move text into a register for a put to come. */
+  readonly moves: boolean;
+  readonly prefer: GroupId | null;
+  /** No edit may follow, so only one that reaches the target counts. */
+  readonly lastEdit: boolean;
+  /** The cost of reaching `state`. */
+  readonly baseCost: number;
+  /** The cost of the best plan found so far. */
+  readonly bound: { cost: number };
+  /** The text as one string, and where each line starts in it. */
+  readonly text: string;
+  readonly starts: readonly number[];
+  /** How much of the text already matches the target at each end. */
+  readonly pre: number;
+  readonly suffix: number;
+  /** Where the differing part ends, with the ends not overlapping. */
+  readonly spanEnd: number;
+  /** Whether the text differs from the target only in case, or in indent. */
+  readonly caseOnly: boolean;
+  readonly indentOnly: boolean;
+  /** Runs motions alone, to bound what an operator with them changes. */
+  readonly motionEditor: Editor;
+  readonly regions: Map<string, Region | null>;
+}
+
+function press(editor: Editor, key: Key): void {
+  if (editor.mode === "normal") normalKey(editor, key);
+  else insertKey(editor, key);
+}
+
+function eraseKey(editor: Editor): string {
+  return `${editor.cursor.line}:${editor.cursor.col}:${editor.text}`;
+}
+
+function stateKey(state: EditState): string {
+  const register = registerText(state.registers) ?? "";
+  return `${flatText(state.lines)}\u0000${state.cursor.line}:${state.cursor.col}\u0000${register}\u0000${state.redo?.join("") ?? ""}`;
+}
+
+/**
+ * Whether the target has more copies of the register's text than `text`
+ * does, so a put could supply one.
+ */
+function neededInRegister(
+  registers: Registers,
+  text: string,
+  target: string,
+): boolean {
+  const name = registers.previous;
+  const register = name === null ? undefined : registers.values[name];
+  if (!register) return false;
+  const content = register.lines.join("\n");
+  if (content === "") return false;
+  if (register.linewise) {
+    const whole = `\n${content}\n`;
+    return (
+      occurrences(`\n${target}\n`, whole) > occurrences(`\n${text}\n`, whole)
+    );
+  }
+  return occurrences(target, content) > occurrences(text, content);
+}
+
+/**
+ * Whether the change from `before` to `after` took text out for a put to
+ * bring back: the register holds text it removed where the target differs,
+ * and the target has more copies of that text than `after` does.
+ */
+export function takenForPut(
+  registers: Registers,
+  before: string,
+  after: string,
+  target: string,
+): boolean {
+  if (!neededInRegister(registers, after, before)) return false;
+  if (!neededInRegister(registers, after, target)) return false;
+  const start = commonPrefix(before, after);
+  const end =
+    before.length -
+    commonSuffix(before, after, Math.min(before.length, after.length) - start);
+  return hunks(before, target, false).some(
+    (hunk) => hunk.aStart < end && hunk.aEnd > start,
+  );
+}
+
+/**
+ * Whether the edit from `before` to `after` left what it changed matching
+ * the target, as finishing one of several places that differ does.
+ */
+function finishesPlace(before: string, after: string, target: string): boolean {
+  const start = commonPrefix(before, after);
+  const end =
+    after.length -
+    commonSuffix(before, after, Math.min(before.length, after.length) - start);
+  return hunks(after, target, false).every(
+    (hunk) => hunk.aEnd < start || hunk.aStart > end,
+  );
+}
+
+/** The lines around where `lines` still differs from `target`. */
+function diffWindow(
+  lines: readonly string[],
+  target: readonly string[],
+): { from: number; to: number } {
+  let first = 0;
+  while (
+    first < lines.length &&
+    first < target.length &&
+    lines[first] === target[first]
+  ) {
+    first++;
+  }
+  let last = lines.length - 1;
+  let t = target.length - 1;
+  while (last >= first && t >= first && lines[last] === target[t]) {
+    last--;
+    t--;
+  }
+  return {
+    from: Math.max(0, first - 1),
+    to: Math.min(lines.length - 1, Math.max(first, last) + 1),
+  };
+}
+
+/**
+ * `f`/`t` arguments worth trying on a line: every character after (or for
+ * `F` and `T` before) the cursor, with the count that reaches it.
+ */
+function findTargets(
+  line: string,
+  col: number,
+  find: string,
+): { char: string; count: number }[] {
+  const chars = Array.from(line);
+  // Columns of each character, as string indices.
+  const starts: number[] = [];
+  let at = 0;
+  for (const ch of chars) {
+    starts.push(at);
+    at += ch.length;
+  }
+  const index = starts.findIndex((s) => s >= col);
+  const cursor = index === -1 ? chars.length : index;
+  const forward = find === "f" || find === "t";
+  const seen = new Map<string, number>();
+  const out: { char: string; count: number }[] = [];
+  const order = forward
+    ? chars.slice(cursor + 1)
+    : chars.slice(0, cursor).reverse();
+  for (const ch of order) {
+    if (ch === "\t") continue;
+    const count = (seen.get(ch) ?? 0) + 1;
+    seen.set(ch, count);
+    if (count > 9) continue;
+    out.push({ char: ch, count });
+  }
+  return out;
+}
+
+/** Characters `r` may put: those of the target where the text differs. */
+function replaceChars(context: SegmentContext, line: string): Key[] {
+  const text = flatText(context.state.lines);
+  const pre = commonPrefix(text, context.targetText);
+  const window = context.targetText.slice(
+    Math.max(0, pre - 2),
+    pre + Math.max(12, line.length),
+  );
+  const chars = new Set<Key>();
+  for (const ch of window) {
+    if (ch === "\n") chars.add("<CR>");
+    else if (ch !== "\t") chars.add(ch);
+    if (chars.size >= 12) break;
+  }
+  return [...chars];
+}
+
+/** Counts for `<C-a>` or `<C-x>` that turn the number here into the target's. */
+function amounts(
+  context: SegmentContext,
+  spot: Spot,
+  command: string,
+): number[] {
+  const line = context.state.lines[spot.cursor.line] ?? "";
+  const targetLine = context.target[spot.cursor.line];
+  if (targetLine === undefined || targetLine === line) return [];
+  let start = commonPrefix(line, targetLine);
+  while (start > 0 && /[0-9-]/.test(line.charAt(start - 1))) start--;
+  const number = /^-?\d+/;
+  const from = number.exec(line.slice(start));
+  const to = number.exec(targetLine.slice(start));
+  if (!from || !to) return [];
+  const delta = Number(to[0]) - Number(from[0]);
+  if (!Number.isSafeInteger(delta) || delta === 0) return [];
+  if (command === "<C-a>" && delta > 0) return [delta];
+  if (command === "<C-x>" && delta < 0) return [-delta];
+  return [];
+}
+
+/**
+ * How much of the cursor line before the cursor can stay for the target, or
+ * null when no typing on this line can reach the target.
+ */
+function keptColumn(editor: Editor, target: readonly string[]): number | null {
+  const lines = editor.lines;
+  if (lines.length !== target.length) return null;
+  const row = editor.cursor.line;
+  for (let i = 0; i < lines.length; i++) {
+    if (i !== row && lines[i] !== target[i]) return null;
+  }
+  const before = (lines[row] ?? "").slice(0, editor.cursor.col);
+  return commonPrefix(before, target[row] ?? "");
+}
+
+/**
+ * Texts that, typed at the cursor of `editor` and followed by `<Esc>`,
+ * could leave exactly `target`.
+ */
+function exactTyped(
+  editor: Editor,
+  target: readonly string[],
+  replace: boolean,
+): string[] {
+  const lines = editor.lines;
+  if (lines.length !== target.length) return [];
+  const row = editor.cursor.line;
+  for (let i = 0; i < lines.length; i++) {
+    if (i !== row && lines[i] !== target[i]) return [];
+  }
+  const line = lines[row] ?? "";
+  const goal = target[row] ?? "";
+  const col = editor.cursor.col;
+  const pre = line.slice(0, col);
+  if (!goal.startsWith(pre)) return [];
+  if (!replace) {
+    const post = line.slice(col);
+    if (goal.length < line.length || !goal.endsWith(post)) return [];
+    return [goal.slice(col, goal.length - post.length)];
+  }
+  const out: string[] = [];
+  for (let n = 1; n <= MAX_TYPED && col + n <= goal.length; n++) {
+    const typed = goal.slice(col, col + n);
+    const rest = line.slice(Math.min(line.length, col + n));
+    if (pre + typed + rest === goal) out.push(typed);
+  }
+  return out;
+}
+
+/**
+ * Texts that, typed at the cursor of `editor`, match the target around the
+ * same context: for a change repeated later with `.`.
+ */
+function contextTyped(
+  editor: Editor,
+  targetText: string,
+  replace: boolean,
+): string[] {
+  const text = flatText(editor.lines);
+  let offset = 0;
+  for (let i = 0; i < editor.cursor.line; i++) {
+    offset += (editor.lines[i] ?? "").length + 1;
+  }
+  offset += editor.cursor.col;
+  const before = text.slice(Math.max(0, offset - CONTEXT), offset);
+  const out = new Set<string>();
+  // Where the same context is in the target. At the very start of the text
+  // (no context) that is the start of the target.
+  const places: number[] = [];
+  if (before === "") places.push(0);
+  for (
+    let at = before === "" ? -1 : targetText.indexOf(before);
+    at !== -1 && places.length < 64;
+    at = targetText.indexOf(before, at + 1)
+  ) {
+    places.push(at);
+  }
+  for (const at of places) {
+    if (out.size >= 6) break;
+    const start = at + before.length;
+    for (let n = 1; n <= MAX_TYPED && start + n <= targetText.length; n++) {
+      const typed = targetText.slice(start, start + n);
+      if (typed.includes("\n")) break;
+      // One character after: the next place that differs may follow it.
+      const after = replace
+        ? text.slice(offset + n, offset + n + 1)
+        : text.slice(offset, offset + 1);
+      if (after === "" || targetText.startsWith(after, start + n)) {
+        out.add(typed);
+      }
+    }
+  }
+  return [...out];
+}

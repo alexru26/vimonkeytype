@@ -19,9 +19,14 @@
  * does), so remembering never pays off by more than that.
  */
 import { COMMANDS, hintCountLimit, type GroupId } from "@/skills/catalog";
-import type { EditorOptions, Key, NormalCommand } from "@/vim";
+import {
+  MOTIONS,
+  type EditorOptions,
+  type Key,
+  type NormalCommand,
+} from "@/vim";
 import { Editor, createState } from "@/vim/editor";
-import type { LastFind } from "@/vim/motions";
+import { searchChar, type LastFind } from "@/vim/motions";
 import { runNormal, type ParsedCommand } from "@/vim/normal";
 import { charAt, nextCol } from "@/vim/text";
 
@@ -87,18 +92,28 @@ const REPEAT_FIND = new Set<NormalCommand>([";", ","]);
 const NO_EDGES: readonly Edge[] = [];
 /** Far beyond any useful count; a guard against endless loops. */
 const MAX_COUNT = 9999;
-const INSERT_COMMANDS = new Set<NormalCommand>(["i", "a", "I", "A", "o", "O"]);
+const MOTION_SET = new Set<NormalCommand>(MOTIONS);
 
 /** Keystrokes dominate, then command count, then rank (each below 1000). */
 const KEY_WEIGHT = 1_000_000;
 const COMMAND_WEIGHT = 1_000;
 /** Bits of a state id that hold the remembered search. */
 const FIND_SLOTS = 4096;
+/** Room for each of a column and a desired column in a base state's key. */
+const WANT_SLOTS = 8192;
 
 function commandKeys(command: NormalCommand): Key[] {
   return command.length === 2 && command.startsWith("g")
     ? ["g", command.charAt(1)]
     : [command];
+}
+
+/**
+ * The largest count whose digits fit in `keys` keys. A count of one is
+ * typed as no count at all.
+ */
+function countFits(keys: number): number {
+  return keys <= 0 ? 1 : 10 ** keys - 1;
 }
 
 function stepFor(parsed: ParsedCommand): MoveStep {
@@ -134,6 +149,8 @@ interface Edge {
   readonly find: number;
   readonly step: MoveStep;
   readonly cost: number;
+  /** The step's keystrokes. */
+  readonly keys: number;
 }
 
 class MinHeap {
@@ -207,12 +224,18 @@ export class MovementSolver {
   private readonly keepFind: boolean;
   /** Base states: cursor and desired column, no remembered search. */
   private readonly bases: CursorState[] = [];
-  private readonly baseIds = new Map<string, number>();
+  private readonly baseIds = new Map<number, number>();
+  /** Each line's characters, with how often each occurs. */
+  private readonly lineChars = new Map<number, Map<string, number>>();
   private readonly states = new Map<number, CursorState>();
   /** Remembered searches; slot 0 is none. */
   private readonly finds: (LastFind | null)[] = [null];
   private readonly findIds = new Map<string, number>();
-  private readonly edgeCache = new Map<number, readonly Edge[]>();
+  /** Edges of each base, known for steps up to `most` keys. */
+  private readonly edgeCache = new Map<
+    number,
+    { edges: readonly Edge[]; most: number }
+  >();
   /** Single steps of the iterated commands, keyed by base and command. */
   private readonly stepCache = new Map<number, number>();
 
@@ -222,14 +245,12 @@ export class MovementSolver {
     options?: EditorOptions,
   ) {
     this.editor = new Editor(createState(lines, { line: 0, col: 0 }, options));
-    const movement = [...allowed].filter((command) => {
-      const info = COMMANDS[command];
-      return (
-        info.group !== null &&
-        info.alias !== true &&
-        !INSERT_COMMANDS.has(command)
-      );
-    });
+    const movement = [...allowed].filter(
+      (command) =>
+        MOTION_SET.has(command) &&
+        COMMANDS[command].group !== null &&
+        COMMANDS[command].alias !== true,
+    );
     this.findCommands = movement.filter((c) => FIND_COMMANDS.has(c));
     this.repeats = movement.filter((c) => REPEAT_FIND.has(c));
     this.plain = movement.filter(
@@ -241,8 +262,10 @@ export class MovementSolver {
 
   private baseId(state: CursorState): number {
     const setCurswant = state.setCurswant || !this.keepWant;
-    const want = setCurswant ? "s" : String(state.curswant);
-    const key = `${state.line}:${state.col}:${want}`;
+    // Columns stay far below WANT_SLOTS in snippets; a larger desired
+    // column (as `$` sets) means "the end of the line".
+    const want = setCurswant ? 0 : Math.min(state.curswant, WANT_SLOTS - 2) + 1;
+    const key = (state.line * WANT_SLOTS + state.col) * WANT_SLOTS + want;
     let id = this.baseIds.get(key);
     if (id === undefined) {
       id = this.bases.length;
@@ -313,10 +336,14 @@ export class MovementSolver {
     return to;
   }
 
-  /** Edges out of a base state for everything but `;` and `,`, cached. */
-  private baseEdges(base: number): readonly Edge[] {
+  /**
+   * Edges out of a base state for everything but `;` and `,`, cached: at
+   * least those of up to `most` keys. Searches with little budget left
+   * never pay for the long counts.
+   */
+  private baseEdges(base: number, most: number): readonly Edge[] {
     const cached = this.edgeCache.get(base);
-    if (cached) return cached;
+    if (cached && cached.most >= most) return cached.edges;
     const state = this.bases[base];
     if (!state) throw new Error(`Unknown base ${base}`);
     // The cheapest edge to each resulting state. Steps are built only for
@@ -340,7 +367,9 @@ export class MovementSolver {
 
     for (const command of this.plain) {
       const kind = COMMANDS[command].count;
-      const limit = hintCountLimit(command);
+      const length = command.length === 2 ? 2 : 1;
+      if (length > most) continue;
+      const limit = Math.min(hintCountLimit(command), countFits(most - length));
       if (ITERATED.has(command)) {
         // `{count}cmd` is `cmd` from where `{count-1}cmd` ended.
         const seen = new Set<number>([base]);
@@ -362,7 +391,8 @@ export class MovementSolver {
       if (kind === "none" || limit === 0) continue;
       if (kind === "line") {
         // A count past the last line lands on it too, so stop there.
-        for (let count = 1; count <= this.lines.length; count++) {
+        const lines = Math.min(this.lines.length, 10 ** (most - length) - 1);
+        for (let count = 1; count <= lines; count++) {
           add(
             this.run(state, { count0: count, command }),
             { count0: count, command },
@@ -386,33 +416,51 @@ export class MovementSolver {
 
     if (this.findCommands.length > 0) {
       const text = this.lines[state.line] ?? "";
-      const chars = new Map<string, number>();
-      for (let col = 0; col < text.length; col = nextCol(text, col)) {
-        const ch = charAt(text, col);
-        chars.set(ch, (chars.get(ch) ?? 0) + 1);
+      let chars = this.lineChars.get(state.line);
+      if (!chars) {
+        chars = new Map<string, number>();
+        for (let col = 0; col < text.length; col = nextCol(text, col)) {
+          const ch = charAt(text, col);
+          chars.set(ch, (chars.get(ch) ?? 0) + 1);
+        }
+        this.lineChars.set(state.line, chars);
       }
       for (const command of this.findCommands) {
-        const limit = hintCountLimit(command);
+        if (most < 2) break;
+        const limit = Math.min(hintCountLimit(command), countFits(most - 2));
+        const forward = command === "f" || command === "t";
+        const till = command === "t" || command === "T";
         for (const [char, occurrences] of chars) {
+          const find: LastFind = { char, forward, till };
           for (let count = 1; count <= Math.min(occurrences, limit); count++) {
-            const parsed = { count0: count === 1 ? 0 : count, command, char };
-            const to = this.run(state, parsed);
+            // The engine's own search, without a whole command around it:
+            // a find only moves the cursor and remembers the search.
+            const col = searchChar(text, state.col, find, count, true);
             // A search that does not move only sets up `;`, which a larger
             // count always matches.
-            if (to.line === state.line && to.col === state.col) continue;
+            if (col === null || col === state.col) continue;
+            const parsed = { count0: count === 1 ? 0 : count, command, char };
+            const to: CursorState = {
+              line: state.line,
+              col,
+              curswant: 0,
+              setCurswant: true,
+              lastFind: find,
+            };
             add(to, parsed, true);
           }
         }
       }
     }
 
-    const edges = [...best.values()].map(({ to, find, parsed, cost }) => ({
-      to,
-      find,
-      step: stepFor(parsed),
-      cost,
-    }));
-    this.edgeCache.set(base, edges);
+    // Shortest first, so a search out of keys stops early.
+    const edges = [...best.values()]
+      .map(({ to, find, parsed, cost }) => {
+        const step = stepFor(parsed);
+        return { to, find, step, cost, keys: step.keys.length };
+      })
+      .sort((a, b) => a.keys - b.keys);
+    this.edgeCache.set(base, { edges, most });
     return edges;
   }
 
@@ -436,7 +484,13 @@ export class MovementSolver {
         if (seen.has(toBase * 2 + (command === ";" ? 0 : 1))) continue;
         seen.add(toBase * 2 + (command === ";" ? 0 : 1));
         const step = stepFor(parsed);
-        out.push({ to: toBase, find: -1, step, cost: stepCost(step) });
+        out.push({
+          to: toBase,
+          find: -1,
+          step,
+          cost: stepCost(step),
+          keys: step.keys.length,
+        });
       }
     }
     return out;
@@ -468,13 +522,17 @@ export class MovementSolver {
       if (!node) continue;
       const base = Math.floor(id / FIND_SLOTS);
       const slot = id % FIND_SLOTS;
-      const edges = this.baseEdges(base);
+      const edges = this.baseEdges(base, maxKeys - node.keystrokes);
       const repeats = slot === 0 ? NO_EDGES : this.repeatEdges(base, slot);
       for (let e = 0; e < edges.length + repeats.length; e++) {
         const edge = e < edges.length ? edges[e] : repeats[e - edges.length];
         if (!edge) continue;
-        const keystrokes = node.keystrokes + edge.step.keys.length;
-        if (keystrokes > maxKeys) continue;
+        const keystrokes = node.keystrokes + edge.keys;
+        if (keystrokes > maxKeys) {
+          // Base edges are shortest first: skip to the repeats.
+          if (e < edges.length) e = edges.length - 1;
+          continue;
+        }
         const toSlot = edge.find >= 0 ? edge.find : slot;
         if (toSlot !== 0) {
           // Remembering a search is worth at most one key, two for till.

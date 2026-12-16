@@ -78,7 +78,7 @@ function isLineEmpty(lines: Lines, line: number): boolean {
 }
 
 /** Word class of the character at `p`; every non-blank is 1 for WORDs. */
-function cls(lines: Lines, p: Pos, bigword: boolean): number {
+export function cls(lines: Lines, p: Pos, bigword: boolean): number {
   const c = gchar(lines, p);
   if (c === " " || c === "\t" || c === "") return 0;
   const cl = charClass(c);
@@ -277,7 +277,7 @@ export function searchChar(
  * True when line `lnum` starts a paragraph or section (Neovim's `startPS`
  * with the default 'paragraphs' and 'sections').
  */
-function startPS(lines: Lines, lnum: number, para: string): boolean {
+export function startPS(lines: Lines, lnum: number, para: string): boolean {
   const s = lineAt(lines, lnum);
   const first = s.charAt(0);
   if (first === para || first === "\f") return true;
@@ -614,6 +614,15 @@ export function matchPair(lines: Lines, cursor: Pos): boolean {
   cursor.line = found.line;
   cursor.col = found.col;
   return true;
+}
+
+/**
+ * The end of the matchit word at `pos` (after `%` found it), such as the
+ * column after a comment end or `#endif`, or after the character there.
+ */
+export function matchTokenEnd(lines: Lines, pos: Pos): number {
+  const line = lineAt(lines, pos.line);
+  return tokenAt(line, pos.col)?.end ?? nextCol(line, pos.col);
 }
 
 /** Vim's `searchpair()` with no skip expression and no wrapping. */

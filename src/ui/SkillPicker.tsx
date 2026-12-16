@@ -9,6 +9,7 @@ import {
   type GroupId,
   type SkillGroup,
 } from "@/skills/catalog";
+import { idleNotice } from "./idle";
 
 /** The groups of a category under their section headings, in catalog order. */
 function sections(groups: readonly SkillGroup[]): [string, SkillGroup[]][] {
@@ -67,6 +68,7 @@ export function SkillPicker({
   const shown = CATEGORIES.find((c) => c.id === (category ?? last));
   const groups = shown ? practiceGroups(shown.id) : [];
   const chosen = new Set(selected);
+  const idle = idleNotice(selected);
   const ordered = (ids: Set<GroupId>): GroupId[] =>
     PRACTICE_GROUPS.map((g) => g.id).filter((id) => ids.has(id));
 
@@ -173,6 +175,11 @@ export function SkillPicker({
                 </ul>
               </section>
             ))
+          )}
+          {idle && (
+            <p className="picker-notice" data-testid="picker-notice">
+              {idle}
+            </p>
           )}
           <footer className="picker-footer">
             counts, <kbd>esc</kbd>, <kbd>u</kbd> and <kbd>ctrl</kbd>+

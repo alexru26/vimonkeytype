@@ -15,6 +15,8 @@
   /* The cell a task asks the cursor to reach. */
   --target: light-dark(#d98e04, #e5a50a);
   --error: light-dark(#b3261e, #ff6b5e);
+  /* Text an edit task still wants added. */
+  --insert: light-dark(#2e7d32, #5fb950);
   --font-mono:
     ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo,
     Consolas, monospace;
@@ -173,6 +175,7 @@ kbd {
 }
 
 .buffer {
+  position: relative;
   display: flex;
   flex-direction: column;
   /* The gutter, 72 columns of text (the corpus limit) and an end-of-line
@@ -255,6 +258,62 @@ kbd {
 
 .buffer[data-mode="insert"][data-focused="false"] .cursor::before {
   opacity: 0.5;
+}
+
+/* Replace mode: an underline, as Neovim's default 'guicursor' has it. */
+.buffer[data-mode="replace"] .cursor {
+  background: transparent;
+  color: inherit;
+  box-shadow: inset 0 -0.2em 0 var(--fg);
+}
+
+.buffer[data-mode="replace"] .mode {
+  background: var(--error);
+}
+
+/* An edit task's diff: what goes is struck out, what comes is ghosted in. */
+.deleted {
+  color: var(--error);
+  text-decoration: line-through 2px;
+  background: color-mix(in oklab, var(--error) 15%, transparent);
+}
+
+.deleted.break {
+  text-decoration: none;
+}
+
+.cursor .deleted {
+  color: var(--bg);
+  background: transparent;
+}
+
+.buffer[data-mode="replace"] .cursor .deleted,
+.buffer[data-focused="false"] .cursor .deleted {
+  color: var(--error);
+}
+
+.ghost {
+  color: var(--insert);
+  background: color-mix(in oklab, var(--insert) 15%, transparent);
+}
+
+/* A mistake: the editor's edge flashes red once. */
+.mistake-flash {
+  position: absolute;
+  inset: -0.6em -1ch;
+  border: 2px solid var(--error);
+  border-radius: 0.4em;
+  pointer-events: none;
+  animation: mistake 0.6s ease-out forwards;
+}
+
+@keyframes mistake {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 /* Rows past the end of the text, like Neovim's EndOfBuffer. */
@@ -573,6 +632,13 @@ kbd {
   border-color: color-mix(in oklab, var(--border) 70%, transparent);
 }
 
+/* Selected skills that make no tasks without another, and what they need. */
+.idle {
+  margin: 0;
+  font-size: 0.8em;
+  color: var(--muted);
+}
+
 .blocked {
   margin: 0 0 0 auto;
   color: var(--error);
@@ -620,7 +686,7 @@ kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.blocked),
+  *:not(.blocked, .mistake-flash),
   *::before,
   *::after {
     animation-duration: 1ms !important;
@@ -907,6 +973,12 @@ kbd {
 .picker-coming {
   margin: 0;
   color: var(--muted);
+}
+
+.picker-notice {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--target);
 }
 
 .picker-footer {

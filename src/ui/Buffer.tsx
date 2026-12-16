@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { formatKeys, type EditorState, type Mode } from "@/vim";
+import { BREAK, type LineDiff } from "./diffView";
 import { layoutLine, lineNumber, ruler, type Cell } from "./layout";
 
 const MODE_NAMES: Record<Mode, string> = {
   normal: "NORMAL",
   insert: "INSERT",
+  replace: "REPLACE",
 };
 
 function CellView({ cell }: { cell: Cell }): ReactNode {
@@ -67,7 +69,28 @@ function Mark({
   );
 }
 
-/** One line of text, with the cursor drawn on it when it is the cursor line. */
+/** Text an edit task still wants added, drawn faintly where it goes. */
+function Ghost({ text }: { text: string }) {
+  return (
+    <span className="ghost" data-testid="ghost">
+      {text}
+    </span>
+  );
+}
+
+/** A character an edit task wants gone. */
+function Deleted({ children }: { children: ReactNode }) {
+  return (
+    <span className="deleted" data-testid="deleted">
+      {children}
+    </span>
+  );
+}
+
+/**
+ * One line of text, with the cursor drawn on it when it is the cursor line,
+ * marked cells, and the differences from an edit task's target.
+ */
 function LineText({
   text,
   line,
@@ -75,6 +98,7 @@ function LineText({
   mode,
   tabstop,
   marks,
+  diff,
 }: {
   text: string;
   line: number;
@@ -82,27 +106,46 @@ function LineText({
   mode: Mode;
   tabstop: number;
   marks: ReadonlyMap<number, MarkKind> | undefined;
+  diff: LineDiff | undefined;
 }): ReactNode {
   const cells = layoutLine(text, tabstop);
   const parts: ReactNode[] = [];
+  const bar = mode !== "normal" && mode !== "replace";
   let run = "";
   const flush = (): void => {
     if (run) parts.push(run);
     run = "";
   };
+  const ghost = (col: number): void => {
+    const inserted = diff?.inserts.get(col);
+    if (inserted === undefined) return;
+    flush();
+    parts.push(<Ghost key={`ghost-${col}`} text={inserted} />);
+  };
   let cursorDrawn = false;
   for (const cell of cells) {
+    const deleted = diff?.deleted.has(cell.col) ?? false;
+    const view = deleted ? (
+      <Deleted>
+        <CellView cell={cell} />
+      </Deleted>
+    ) : (
+      <CellView cell={cell} />
+    );
     if (cursorCol === cell.col) {
       flush();
       cursorDrawn = true;
-      if (mode === "insert") {
+      if (bar) {
+        // Typing goes in at the bar, so text still to come follows it.
         parts.push(
           <Cursor key="cursor" line={line} col={cell.col}>
             {""}
           </Cursor>,
         );
-        parts.push(<CellView key={cell.col} cell={cell} />);
+        ghost(cell.col);
+        parts.push(<span key={cell.col}>{view}</span>);
       } else if (cell.tab) {
+        ghost(cell.col);
         // In normal mode Neovim shows the cursor on the last cell of a tab.
         parts.push(" ".repeat(cell.width - 1));
         parts.push(
@@ -111,29 +154,31 @@ function LineText({
           </Cursor>,
         );
       } else {
+        ghost(cell.col);
         parts.push(
           <Cursor key="cursor" line={line} col={cell.col}>
-            <CellView cell={cell} />
+            {view}
           </Cursor>,
         );
       }
       continue;
     }
+    ghost(cell.col);
     const mark = marks?.get(cell.col);
     if (mark) {
       flush();
       parts.push(
         <Mark key={cell.col} kind={mark} line={line} col={cell.col}>
-          <CellView cell={cell} />
+          {view}
         </Mark>,
       );
       continue;
     }
-    if (cell.width === 1 || cell.tab) {
+    if (!deleted && (cell.width === 1 || cell.tab)) {
       run += cell.text;
     } else {
       flush();
-      parts.push(<CellView key={cell.col} cell={cell} />);
+      parts.push(<span key={cell.col}>{view}</span>);
     }
   }
   flush();
@@ -146,11 +191,21 @@ function LineText({
       </Mark>,
     );
   }
-  if (cursorCol !== null && !cursorDrawn) {
+  const endCursor = cursorCol !== null && !cursorDrawn;
+  if (!(endCursor && bar)) ghost(text.length);
+  if (endCursor) {
     parts.push(
       <Cursor key="cursor" line={line} col={cursorCol}>
-        {mode === "insert" ? "" : " "}
+        {bar ? "" : " "}
       </Cursor>,
+    );
+    if (bar) ghost(text.length);
+  }
+  if (diff?.joinsNext) {
+    parts.push(
+      <span key="break" className="deleted break" data-testid="deleted">
+        {BREAK}
+      </span>,
     );
   }
   return parts;
@@ -167,13 +222,19 @@ export function Buffer({
   state,
   focused,
   marks,
+  diffs,
   textId,
+  flash = 0,
 }: {
   state: EditorState;
   focused: boolean;
   marks?: Marks;
+  /** How the text differs from an edit task's target, by line. */
+  diffs?: ReadonlyMap<number, LineDiff>;
   /** Names the text; a new one fades in. */
   textId?: string;
+  /** Changes on each mistake, which flashes the editor. */
+  flash?: number;
 }) {
   const { lines, cursor, mode } = state;
   const byLine = new Map<number, Map<number, MarkKind>>();
@@ -187,7 +248,15 @@ export function Buffer({
   const gutter = Math.max(3, String(lines.length).length);
   const current = lines[cursor.line] ?? "";
   return (
-    <div className="buffer" data-mode={mode} data-focused={focused}>
+    <div
+      className="buffer"
+      data-mode={mode}
+      data-focused={focused}
+      data-mistakes={flash}
+    >
+      {flash > 0 && (
+        <span key={flash} className="mistake-flash" aria-hidden="true" />
+      )}
       <div className="lines" key={textId}>
         {lines.map((text, index) => (
           <div
@@ -211,6 +280,7 @@ export function Buffer({
                 mode={mode}
                 tabstop={tabstop}
                 marks={byLine.get(index)}
+                diff={diffs?.get(index)}
               />
             </span>
           </div>
@@ -232,7 +302,7 @@ export function Buffer({
           {formatKeys(state.pending)}
         </span>
         <span className="ruler" data-testid="ruler">
-          {ruler(current, cursor.line, cursor.col, mode === "insert", tabstop)}
+          {ruler(current, cursor.line, cursor.col, mode !== "normal", tabstop)}
         </span>
       </div>
     </div>

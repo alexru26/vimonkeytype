@@ -16,7 +16,7 @@ export const MAXCOL = Number.MAX_SAFE_INTEGER;
 const ASCII = /^[\x20-\x7e]*$/;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const boundaryCache = new Map<string, readonly number[] | null>();
-const BOUNDARY_CACHE_LIMIT = 512;
+const BOUNDARY_CACHE_LIMIT = 4096;
 
 /**
  * Start indices of every character in `line`, followed by `line.length`, or
@@ -24,13 +24,21 @@ const BOUNDARY_CACHE_LIMIT = 512;
  * Cached, since motions and insert mode ask about the same line many times.
  */
 function boundaries(line: string): readonly number[] | null {
-  const cached = boundaryCache.get(line);
-  if (cached !== undefined) return cached;
-  const starts = ASCII.test(line) ? null : segment(line);
-  if (boundaryCache.size >= BOUNDARY_CACHE_LIMIT) boundaryCache.clear();
-  boundaryCache.set(line, starts);
+  // Loops over one line ask again and again: answer those without hashing.
+  if (line === lastLine) return lastStarts;
+  let starts = boundaryCache.get(line);
+  if (starts === undefined) {
+    starts = ASCII.test(line) ? null : segment(line);
+    if (boundaryCache.size >= BOUNDARY_CACHE_LIMIT) boundaryCache.clear();
+    boundaryCache.set(line, starts);
+  }
+  lastLine = line;
+  lastStarts = starts;
   return starts;
 }
+
+let lastLine = "";
+let lastStarts: readonly number[] | null = null;
 
 const isAscii = (code: number): boolean => code < 0x80;
 

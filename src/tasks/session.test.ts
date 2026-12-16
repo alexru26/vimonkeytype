@@ -1,18 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { GroupId } from "@/skills/catalog";
 import { parseKeys } from "@/vim";
-import type { MoveTask } from "./movement";
 import {
   addTasks,
   blockedMessage,
   currentTask,
   newSession,
   pressKey,
+  resolved,
   results,
+  staleHint,
   tick,
   type Session,
   type TestConfig,
 } from "./session";
+import type { EditTask, MoveTask } from "./task";
 
 const LINES = ["one two three", "four five six"];
 const GROUPS: GroupId[] = ["basic-movement", "word-motions"];
@@ -25,14 +27,38 @@ function task(
   lines: readonly string[] = LINES,
 ): MoveTask {
   return {
+    kind: "move",
     snippetId: lines === LINES ? "t" : "u",
     // Every task gets its own copy, as tasks sent from a worker do.
     lines: [...lines],
     start: { line: start[0], col: start[1] },
     target: { line: target[0], col: target[1] },
+    end: { line: target[0], col: target[1] },
     hint: [],
     optimal: parseKeys(hint).length,
     groups,
+  };
+}
+
+function edit(
+  start: [number, number],
+  target: readonly string[],
+  end: [number, number],
+  hint: string,
+  lines: readonly string[] = LINES,
+): EditTask {
+  return {
+    kind: "edit",
+    snippetId: "t",
+    lines: [...lines],
+    start: { line: start[0], col: start[1] },
+    target: [...target],
+    end: { line: end[0], col: end[1] },
+    hint: [{ keys: parseKeys(hint), groups: ["delete-operator"] }],
+    optimal: parseKeys(hint).length,
+    groups: ["delete-operator"],
+    shape: "single",
+    edits: 1,
   };
 }
 
@@ -70,10 +96,13 @@ describe("session", () => {
     s = type(s, "w", 1500);
     expect(s.records).toHaveLength(1);
     expect(s.records[0]).toEqual({
+      task: 0,
+      kind: "move",
       optimal: 2,
       keystrokes: 2,
       ms: 500,
       groups: ["word-motions"],
+      mistakes: 0,
     });
     expect(currentTask(s)).toBe(s.tasks[1]);
     expect(s.editor?.cursor).toEqual({ line: 0, col: 8 });
@@ -166,6 +195,147 @@ describe("session", () => {
     expect(s.editor?.cursor).toEqual({ line: 0, col: 4 });
     s = type(s, "w", 10);
     expect(s.records).toHaveLength(2);
+  });
+
+  const EDITED = ["one two", "four five six"];
+  const EDITING: GroupId[] = [...GROUPS, "delete-operator", "single-chars"];
+
+  it("finishes an edit task when the text matches, wherever the cursor is", () => {
+    const tasks = [
+      edit([0, 0], EDITED, [0, 6], "wwhD"),
+      task([0, 6], [1, 0], "j0", GROUPS, EDITED),
+    ];
+    let s = addTasks(newSession({ mode: "unlimited" }, EDITING, true), tasks);
+    s = type(s, "wwh", 0);
+    expect(s.index).toBe(0);
+    s = type(s, "D", 100);
+    expect(s.index).toBe(1);
+    expect(s.records[0]).toMatchObject({ kind: "edit", keystrokes: 4 });
+    expect(s.editor?.lines).toEqual(EDITED);
+    expect(s.editor?.cursor).toEqual({ line: 0, col: 6 });
+    expect(s.resolving).toEqual([]);
+  });
+
+  it("counts a change that moves the text away from the target as a mistake", () => {
+    const tasks = [edit([0, 0], EDITED, [0, 6], "wwhD")];
+    let s = addTasks(newSession({ mode: "unlimited" }, EDITING, true), tasks);
+    s = type(s, "x", 0);
+    expect(s.mistakes).toBe(1);
+    expect(s.mistakeSerial).toBe(1);
+    // Undo steps back, which is no mistake.
+    s = type(s, "u", 100);
+    expect(s.mistakes).toBe(1);
+    // A change towards the target is no mistake either.
+    s = type(s, "wwhx", 200);
+    expect(s.mistakes).toBe(1);
+    s = type(s, "D", 300);
+    expect(s.records[0]).toMatchObject({ mistakes: 1 });
+  });
+
+  it("counts no mistake for a change that leaves a task part done", () => {
+    const repeated = ["three", "four five six"];
+    const tasks = [edit([0, 0], repeated, [0, 0], "dw.")];
+    const groups: GroupId[] = [...EDITING, "dot-repeat"];
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), tasks);
+    s = type(s, "dw", 0);
+    expect(s.editor?.lines).toEqual(["two three", "four five six"]);
+    expect(s.mistakes).toBe(0);
+    expect(s.mistakeSerial).toBe(0);
+    s = type(s, ".", 100);
+    expect(s.records[0]).toMatchObject({ mistakes: 0 });
+  });
+
+  it("counts no mistake for text taken out for a put", () => {
+    const lines = [" const a = 1;", " const b = 2;"];
+    const swapped = [" const b = 2;", " const a = 1;"];
+    const tasks = [edit([0, 0], swapped, [1, 1], "ddp", lines)];
+    const groups: GroupId[] = [...EDITING, "yank-put"];
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), tasks);
+    s = type(s, "dd", 0);
+    expect(s.editor?.lines).toEqual([" const b = 2;"]);
+    expect(s.mistakes).toBe(0);
+    s = type(s, "p", 100);
+    expect(s.records[0]).toMatchObject({ mistakes: 0 });
+  });
+
+  it("counts a deletion of text the target keeps where it is", () => {
+    const tasks = [edit([0, 0], EDITED, [0, 6], "wwhD")];
+    const groups: GroupId[] = [...EDITING, "yank-put"];
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), tasks);
+    s = type(s, "jdd", 0);
+    expect(s.editor?.lines).toEqual(["one two three"]);
+    expect(s.mistakes).toBe(1);
+  });
+
+  it("counts any change in a move task as a mistake, once per change", () => {
+    let s = addTasks(newSession({ mode: "unlimited" }, EDITING, true), TASKS);
+    s = type(s, "3x", 0);
+    expect(s.mistakes).toBe(1);
+    s = type(s, "u", 100);
+    expect(s.mistakes).toBe(1);
+  });
+
+  it("starts each task fresh: no undo or registers from the last", () => {
+    const groups: GroupId[] = [...EDITING, "yank-put"];
+    const tasks = [
+      edit([0, 0], EDITED, [0, 6], "wwhD"),
+      task([0, 6], [1, 0], "j0", GROUPS, EDITED),
+    ];
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), tasks);
+    s = type(s, "wwhD", 0);
+    s = type(s, "up", 100);
+    expect(s.editor?.lines).toEqual(EDITED);
+  });
+
+  it("solves a task again when the cursor starts it elsewhere", () => {
+    const tasks = [
+      // Made to end on 0:5, which no way of making the change does.
+      edit([0, 0], EDITED, [0, 5], "wwhD"),
+      task([0, 5], [1, 5], "j", GROUPS, EDITED),
+    ];
+    let s = addTasks(newSession({ mode: "unlimited" }, EDITING, true), tasks);
+    s = type(s, "wwhD", 0);
+    expect(s.index).toBe(1);
+    expect(s.editor?.cursor).toEqual({ line: 0, col: 6 });
+    expect(s.resolving).toEqual([{ index: 1, from: { line: 0, col: 6 } }]);
+    expect(staleHint(s)).toEqual(s.resolving[0]);
+    const result = {
+      hint: [{ keys: parseKeys("jh"), groups: ["basic-movement" as GroupId] }],
+      optimal: 2,
+      groups: ["basic-movement" as GroupId],
+      end: { line: 1, col: 5 },
+    };
+    // An answer for another cursor changes nothing.
+    expect(resolved(s, 1, { line: 0, col: 3 }, result)).toBe(s);
+    // The task finished before the answer came: its record is fixed.
+    s = type(s, "kjh", 100);
+    expect(s.records[1]).toMatchObject({ optimal: 1, keystrokes: 3 });
+    s = resolved(s, 1, { line: 0, col: 6 }, result);
+    expect(s.records[1]).toMatchObject({ optimal: 2, keystrokes: 3 });
+    expect(s.resolving).toEqual([]);
+  });
+
+  it("takes in a task solved again", () => {
+    const tasks = [
+      edit([0, 0], EDITED, [0, 5], "wwhD"),
+      task([0, 5], [1, 5], "j", GROUPS, EDITED),
+    ];
+    let s = addTasks(newSession({ mode: "unlimited" }, EDITING, true), tasks);
+    s = type(s, "wwhD", 0);
+    const result = {
+      hint: [{ keys: parseKeys("jh"), groups: ["basic-movement" as GroupId] }],
+      optimal: 2,
+      groups: ["basic-movement" as GroupId],
+      end: { line: 1, col: 5 },
+    };
+    s = resolved(s, 1, { line: 0, col: 6 }, result);
+    expect(staleHint(s)).toBeNull();
+    expect(currentTask(s)).toMatchObject({
+      start: { line: 0, col: 6 },
+      optimal: 2,
+    });
+    s = type(s, "jh", 100);
+    expect(s.records[1]).toMatchObject({ optimal: 2, keystrokes: 2 });
   });
 
   it("names the group of a blocked command", () => {

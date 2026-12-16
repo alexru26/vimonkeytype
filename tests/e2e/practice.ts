@@ -53,13 +53,28 @@ export const cursor = (page: Page) => page.getByTestId("cursor");
 export const rows = (page: Page) => page.getByTestId("row");
 export const target = (page: Page) => page.getByTestId("target");
 
+/** Playwright's names for the special keys a hint may show. */
+const PLAYWRIGHT_KEYS: Readonly<Record<string, string>> = {
+  "<Esc>": "Escape",
+  "<CR>": "Enter",
+  "<BS>": "Backspace",
+};
+
+/** A vim key as Playwright names it: `<C-w>` as `Control+w`. */
+export function playwrightKey(key: string): string {
+  const named = PLAYWRIGHT_KEYS[key];
+  if (named) return named;
+  const ctrl = /^<C-(.)>$/.exec(key);
+  return ctrl ? `Control+${ctrl[1]?.toLowerCase()}` : key;
+}
+
 /** The hint's keys, as Playwright key names. */
 export async function hintKeys(page: Page): Promise<string[]> {
   const keys = await page
     .getByTestId("hint-step")
     .locator("kbd")
-    .allTextContents();
-  return keys.map((k) => (k === "space" ? " " : k));
+    .evaluateAll((kbds) => kbds.map((k) => k.getAttribute("data-key") ?? ""));
+  return keys.map(playwrightKey);
 }
 
 /**
@@ -67,7 +82,9 @@ export async function hintKeys(page: Page): Promise<string[]> {
  * (or the results). Returns the number of keys typed.
  */
 export async function solveTask(page: Page): Promise<number> {
-  await expect(target(page)).toHaveCount(1, { timeout: 20_000 });
+  await expect(page.getByTestId("hint-step").first()).toBeVisible({
+    timeout: 20_000,
+  });
   const before = await page.locator(".practice").getAttribute("data-task");
   const keys = await hintKeys(page);
   expect(keys.length).toBeGreaterThanOrEqual(2);
