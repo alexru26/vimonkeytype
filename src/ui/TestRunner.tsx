@@ -1,0 +1,322 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { saveResult } from "@/storage/results";
+import type { Settings } from "@/storage/settings";
+import { TASKS_PER_TEXT, type MoveTask } from "@/tasks/movement";
+import {
+  addTasks,
+  blockedMessage,
+  currentTask,
+  deadline,
+  goalCount,
+  newSession,
+  pressKey,
+  results,
+  tick,
+  type Session,
+} from "@/tasks/session";
+import type { Key } from "@/vim";
+import { Buffer, type MarkKind } from "./Buffer";
+import { HintStrip } from "./HintStrip";
+import { ResultsView } from "./ResultsView";
+import { toVimKey } from "./keyboard";
+import { isApple } from "./platform";
+import { newSessionId, taskClient } from "./taskClient";
+
+/**
+ * Tasks kept ready ahead of the current one: a whole text, so the slow first
+ * task on the next text is made long before anyone reaches it.
+ */
+const AHEAD = TASKS_PER_TEXT + 1;
+
+interface RunState {
+  readonly session: Session;
+  readonly now: number;
+  readonly error: { readonly noTask: boolean } | null;
+}
+
+type Action =
+  | { type: "tasks"; tasks: readonly MoveTask[] }
+  | { type: "error"; noTask: boolean }
+  | { type: "key"; key: Key; now: number }
+  | { type: "tick"; now: number };
+
+function reducer(state: RunState, action: Action): RunState {
+  switch (action.type) {
+    case "tasks":
+      return { ...state, session: addTasks(state.session, action.tasks) };
+    case "error":
+      return { ...state, error: { noTask: action.noTask } };
+    case "key":
+      return {
+        ...state,
+        now: action.now,
+        session: pressKey(state.session, action.key, action.now),
+      };
+    case "tick":
+      return {
+        ...state,
+        now: action.now,
+        session: tick(state.session, action.now),
+      };
+  }
+}
+
+function init(settings: Settings): RunState {
+  return {
+    session: newSession(settings.test, settings.groups, settings.hints),
+    now: 0,
+    error: settings.groups.length === 0 ? { noTask: true } : null,
+  };
+}
+
+/** The tasks to have made by now: a few past the current one. */
+function wanted(session: Session): number {
+  const goal = goalCount(session.test);
+  const want = session.index + 1 + AHEAD;
+  return goal === null ? want : Math.min(want, goal);
+}
+
+function liveText(state: RunState): string {
+  const { session, now } = state;
+  const test = session.test;
+  if (test.mode === "time") {
+    const end = deadline(session);
+    const left = end === null ? test.seconds * 1000 : Math.max(0, end - now);
+    return String(Math.ceil(left / 1000));
+  }
+  if (test.mode === "goal") return `${session.records.length}/${test.count}`;
+  return "";
+}
+
+/** One practice test, from the first task to the results. */
+export function TestRunner({
+  settings,
+  captureRef,
+  onRestart,
+}: {
+  settings: Settings;
+  /** The element that holds keyboard focus, shared with the test bar. */
+  captureRef: RefObject<HTMLTextAreaElement | null>;
+  onRestart: () => void;
+}) {
+  const [state, dispatch] = useReducer(reducer, settings, init);
+  const [focused, setFocused] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
+  const sessionRef = useRef(0);
+  const requestedRef = useRef(0);
+  const savedRef = useRef(false);
+  const { session } = state;
+
+  const focus = useCallback(
+    () => captureRef.current?.focus({ preventScroll: true }),
+    [captureRef],
+  );
+
+  // Start making tasks for this test.
+  useEffect(() => {
+    if (settings.groups.length === 0) return;
+    const client = taskClient();
+    const id = newSessionId();
+    sessionRef.current = id;
+    const makeDocument =
+      settings.test.mode === "goal" && settings.test.kind === "document";
+    const count = makeDocument
+      ? settings.test.count
+      : Math.min(AHEAD + 1, goalCount(settings.test) ?? Infinity);
+    requestedRef.current = count;
+    const stop = client.listen((message) => {
+      if (message.session !== id) return;
+      if (message.type === "tasks")
+        dispatch({ type: "tasks", tasks: message.tasks });
+      else dispatch({ type: "error", noTask: message.noTask });
+    });
+    client.send({
+      type: "start",
+      session: id,
+      groups: settings.groups,
+      seed: Math.floor(Math.random() * 2 ** 32),
+      count,
+      document: makeDocument,
+    });
+    return stop;
+  }, [settings]);
+
+  // Keep a few tasks ready ahead of the current one.
+  const want = wanted(session);
+  const isDocument =
+    session.test.mode === "goal" && session.test.kind === "document";
+  useEffect(() => {
+    if (isDocument || sessionRef.current === 0) return;
+    if (requestedRef.current >= want) return;
+    taskClient().send({
+      type: "more",
+      session: sessionRef.current,
+      count: want - requestedRef.current,
+    });
+    requestedRef.current = want;
+  }, [want, isDocument]);
+
+  // Count down a time test.
+  const running = session.phase === "running";
+  useEffect(() => {
+    if (!running || session.test.mode !== "time") return;
+    const timer = setInterval(
+      () => dispatch({ type: "tick", now: performance.now() }),
+      100,
+    );
+    return () => clearInterval(timer);
+  }, [running, session.test.mode]);
+
+  // Keep finished time and goal tests for the history page.
+  const finished = session.phase === "finished";
+  useEffect(() => {
+    if (!finished || savedRef.current || session.test.mode === "unlimited") {
+      return;
+    }
+    savedRef.current = true;
+    const scores = results(session);
+    if (scores.tasks === 0) return;
+    saveResult({
+      schema: 1,
+      date: new Date().toISOString(),
+      test: session.test,
+      groups: session.groups,
+      hints: session.hints,
+      flavor: "neovim",
+      results: scores,
+      tasks: session.records,
+    }).catch((error: unknown) => {
+      console.warn("Could not save the result", error);
+    });
+  }, [finished, session]);
+
+  // Keys from anywhere on the page, unless another control has focus.
+  useEffect(() => {
+    focus();
+    const apple = isApple(navigator);
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== captureRef.current)
+        return;
+      if (event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (event.code === "KeyR" || event.code === "KeyQ") {
+          event.preventDefault();
+          onRestart();
+          return;
+        }
+      }
+      const key = toVimKey(event, apple);
+      if (key === null) return;
+      event.preventDefault();
+      if (active !== captureRef.current) focus();
+      dispatch({ type: "key", key, now: performance.now() });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    // Keys typed before this point are not seen; tests wait for the flag.
+    sectionRef.current?.setAttribute("data-ready", "true");
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [focus, onRestart, captureRef]);
+
+  const task = currentTask(session);
+  const marks = new Map<string, MarkKind>();
+  if (isDocument) {
+    for (const upcoming of session.tasks.slice(session.index + 1)) {
+      marks.set(`${upcoming.target.line}:${upcoming.target.col}`, "upcoming");
+    }
+  }
+  if (task) marks.set(`${task.target.line}:${task.target.col}`, "target");
+
+  // The text the editor shows: a new one fades in.
+  const textId =
+    session.tasks[Math.min(session.index, session.tasks.length - 1)]
+      ?.snippetId ?? "";
+
+  let stage: ReactNode;
+  if (state.error) {
+    stage = (
+      <p className="notice" data-testid="notice">
+        {settings.groups.length === 0
+          ? "choose at least one skill to practice"
+          : state.error.noTask
+            ? "these skills cannot make tasks on their own. add another skill"
+            : "something went wrong making tasks. alt+r tries again"}
+      </p>
+    );
+  } else if (finished) {
+    stage = <ResultsView session={session} results={results(session)} />;
+  } else {
+    stage = (
+      <>
+        <div className="live" data-testid="live">
+          {liveText(state)}
+        </div>
+        <div className="editor">
+          {session.editor ? (
+            <Buffer
+              state={session.editor}
+              focused={focused}
+              marks={marks}
+              textId={textId}
+            />
+          ) : (
+            <p className="notice loading">making tasks</p>
+          )}
+          <p className="focus-hint" data-visible={!focused}>
+            click or press any key to focus
+          </p>
+        </div>
+        <div className="hint-row">
+          {session.hints && (
+            <HintStrip key={session.index} steps={task?.hint ?? null} />
+          )}
+          <p
+            className="blocked"
+            data-testid="blocked"
+            key={session.blocked?.serial}
+          >
+            {session.blocked && blockedMessage(session.blocked)}
+          </p>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <section
+      ref={sectionRef}
+      className="practice"
+      data-phase={state.error ? "error" : session.phase}
+      data-task={session.index}
+      onMouseDown={(event) => {
+        if (event.target instanceof HTMLInputElement) return;
+        event.preventDefault();
+        focus();
+      }}
+    >
+      <textarea
+        ref={captureRef}
+        className="key-capture"
+        aria-label="Vim editor. Type vim commands."
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        readOnly
+        value=""
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+      />
+      <div className="stage">{stage}</div>
+    </section>
+  );
+}

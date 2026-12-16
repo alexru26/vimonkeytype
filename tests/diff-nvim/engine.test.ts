@@ -92,6 +92,19 @@ const MOTIONS: Record<string, string[]> = {
     " ",
     "9 ",
     "99j",
+    "+",
+    "3+",
+    "99+",
+    "-",
+    "2-",
+    "99-",
+    "<CR>",
+    "4<CR>",
+    "$+",
+    "$-j",
+    "+k",
+    "G+",
+    "gg-",
   ],
   "word motions": [
     "w",
@@ -352,7 +365,8 @@ function random(seed: number): () => number {
 }
 
 const NORMAL_KEYS = [
-  ..."hjklwbeWBE0^$;,G%(){}u".split(""),
+  ..."hjkl+-wbeWBE0^$;,G%(){}u".split(""),
+  "<CR>",
   "ge",
   "gE",
   "g_",

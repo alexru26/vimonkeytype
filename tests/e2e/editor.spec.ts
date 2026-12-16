@@ -1,41 +1,89 @@
 import { expect, test, type Page } from "@playwright/test";
+import {
+  cursor,
+  open,
+  presetSettings,
+  press,
+  rows,
+  solveTask,
+  waitForReady,
+} from "./practice";
 
-async function open(page: Page): Promise<void> {
-  await page.goto("/");
-  await expect(page.locator(".practice[data-ready=true]")).toBeAttached();
+/** Line jumps and line positions make every row and column reachable. */
+const EVERYWHERE = [
+  "basic-movement",
+  "word-motions",
+  "line-positions",
+  "line-jumps",
+];
+
+/** Restarts the test until its text has a row that `wanted` accepts. */
+async function openWithRow(
+  page: Page,
+  wanted: (text: string) => boolean,
+): Promise<number> {
+  await open(page);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const texts = await rows(page)
+      .locator(".text")
+      .evaluateAll((nodes) => nodes.map((n) => n.textContent ?? ""));
+    const index = texts.findIndex(wanted);
+    if (index >= 0) return index;
+    await press(page, "Alt+r");
+    await waitForReady(page);
+  }
+  throw new Error("No text with a matching row");
 }
 
-async function press(page: Page, ...keys: string[]): Promise<void> {
-  for (const key of keys) await page.keyboard.press(key);
-}
+test.beforeEach(async ({ page }) => {
+  await presetSettings(page, { groups: EVERYWHERE });
+});
 
-const cursor = (page: Page) => page.getByTestId("cursor");
-const rows = (page: Page) => page.getByTestId("row");
-
-test("starts in normal mode on the first character with hybrid line numbers", async ({
+test("starts in normal mode with hybrid line numbers around the cursor", async ({
   page,
 }) => {
   await open(page);
   await expect(page.getByTestId("mode")).toHaveText("NORMAL");
-  await expect(page.getByTestId("ruler")).toHaveText("1,1");
-  await expect(cursor(page)).toHaveAttribute("data-line", "0");
-  await expect(cursor(page)).toHaveText("#");
-  await expect(page.getByTestId("line-number")).toHaveText([
-    "1",
-    ...Array.from({ length: 13 }, (_, i) => String(i + 1)),
-  ]);
+  const line = Number(await cursor(page).getAttribute("data-line"));
+  await expect(page.getByTestId("ruler")).toHaveText(
+    new RegExp(`^${line + 1},`),
+  );
+  const count = await rows(page).count();
+  await expect(page.getByTestId("line-number")).toHaveText(
+    Array.from({ length: count }, (_, i) =>
+      String(i === line ? line + 1 : Math.abs(i - line)),
+    ),
+  );
 });
 
 test("moves with counts and motions and renumbers relative lines", async ({
   page,
 }) => {
   await open(page);
-  await press(page, "4", "j", "w");
-  await expect(page.getByTestId("ruler")).toHaveText("5,5");
-  await expect(cursor(page)).toHaveText("h");
+  await press(page, "g", "g", "0", "4", "j");
+  await expect(page.getByTestId("ruler")).toHaveText(/^5,/);
   await expect(page.getByTestId("line-number").nth(4)).toHaveText("5");
   await expect(page.getByTestId("line-number").nth(0)).toHaveText("4");
   await expect(page.getByTestId("line-number").nth(6)).toHaveText("2");
+});
+
+test("+ and - move to the first non-blank of the next and previous line", async ({
+  page,
+}) => {
+  const line = await openWithRow(page, (text) => /^ +\S/.test(text));
+  await press(page, ...String(line), "G", "$", "+");
+  const indent = /^ */.exec(
+    (await rows(page).nth(line).locator(".text").textContent()) ?? "",
+  )![0].length;
+  await expect(page.getByTestId("ruler")).toHaveText(
+    `${line + 1},${indent + 1}`,
+  );
+  await press(page, "$", "-");
+  await expect(page.getByTestId("ruler")).toHaveText(new RegExp(`^${line},`));
+  await press(page, "$", "Enter");
+  await expect(page.getByTestId("ruler")).toHaveText(
+    `${line + 1},${indent + 1}`,
+  );
 });
 
 test("shows a partly typed command until it completes", async ({ page }) => {
@@ -44,52 +92,7 @@ test("shows a partly typed command until it completes", async ({ page }) => {
   await expect(page.getByTestId("showcmd")).toHaveText("2g");
   await press(page, "g");
   await expect(page.getByTestId("showcmd")).toHaveText("");
-  await expect(page.getByTestId("ruler")).toHaveText("2,1");
-});
-
-test("inserts text, leaves insert mode and undoes the change", async ({
-  page,
-}) => {
-  await open(page);
-  await press(page, "j", "A");
-  await expect(page.getByTestId("mode")).toHaveText("INSERT");
-  await page.keyboard.type(" demo");
-  await press(page, "Enter");
-  await page.keyboard.type("x");
-  await press(page, "Escape");
-  await expect(page.getByTestId("mode")).toHaveText("NORMAL");
-  await expect(rows(page).nth(1)).toContainText("import sys demo");
-  await expect(rows(page).nth(2)).toContainText("x");
-  await expect(rows(page)).toHaveCount(15);
-
-  await press(page, "u");
-  await expect(rows(page)).toHaveCount(14);
-  await expect(rows(page).nth(1)).toHaveText(/^\s*\d+import sys$/);
-
-  await press(page, "Control+r");
-  await expect(rows(page)).toHaveCount(15);
-});
-
-test("deletes a word in insert mode with Ctrl-w", async ({ page }) => {
-  await open(page);
-  await press(page, "j", "A", "Control+w", "Escape");
-  await expect(rows(page).nth(1)).toHaveText(/^\s*\d+import $/);
-});
-
-test("Ctrl-[ leaves insert mode like Esc", async ({ page }) => {
-  await open(page);
-  await press(page, "i", "Control+BracketLeft");
-  await expect(page.getByTestId("mode")).toHaveText("NORMAL");
-});
-
-test("Alt-r resets the text", async ({ page }) => {
-  await open(page);
-  await press(page, "j", "A");
-  await page.keyboard.type("!");
-  await press(page, "Escape", "Alt+r");
-  await expect(page.getByTestId("mode")).toHaveText("NORMAL");
-  await expect(page.getByTestId("ruler")).toHaveText("1,1");
-  await expect(rows(page).nth(1)).toHaveText(/^\s*\d+import sys$/);
+  await expect(page.getByTestId("ruler")).toHaveText(/^2,/);
 });
 
 test("keeps keys away from the page and refocuses after a click", async ({
@@ -102,16 +105,14 @@ test("keeps keys away from the page and refocuses after a click", async ({
   await expect(page.locator(".focus-hint")).toBeVisible();
   await page.locator(".buffer").click();
   await expect(page.locator(".focus-hint")).toBeHidden();
+  const ruler = await page.getByTestId("ruler").textContent();
   await press(page, "Tab");
-  await expect(page.getByTestId("ruler")).toHaveText("1,1");
-  await press(page, "l");
-  await expect(page.getByTestId("ruler")).toHaveText("1,2");
+  await expect(page.getByTestId("ruler")).toHaveText(ruler ?? "");
+  await solveTask(page);
 });
 
-test("indents with four spaces, so 0 goes to the first column", async ({
-  page,
-}) => {
-  await open(page);
+test("0 goes to the first column of an indented line", async ({ page }) => {
+  const line = await openWithRow(page, (text) => /^ {2,}\S/.test(text));
   const charWidth = await page.evaluate(() => {
     const probe = document.createElement("span");
     probe.textContent = "x";
@@ -120,7 +121,7 @@ test("indents with four spaces, so 0 goes to the first column", async ({
     probe.remove();
     return width;
   });
-  const cursorOffset = async (line: number) => {
+  const cursorOffset = async () => {
     const box = (await cursor(page).boundingBox())!;
     const textLeft = (await rows(page)
       .nth(line)
@@ -129,48 +130,28 @@ test("indents with four spaces, so 0 goes to the first column", async ({
     return { x: (box.x - textLeft) / charWidth, width: box.width / charWidth };
   };
 
-  // `^` goes to the first non-blank, after two levels of indent.
-  await press(page, "9", "G", "^");
-  await expect(page.getByTestId("ruler")).toHaveText("9,9");
-  await expect(cursor(page)).toHaveText("n");
-  expect((await cursorOffset(8)).x).toBeCloseTo(8, 1);
+  await press(page, ...String(line + 1), "G", "^");
+  const indent = /^ */.exec(
+    (await rows(page).nth(line).locator(".text").textContent()) ?? "",
+  )![0].length;
+  await expect(page.getByTestId("ruler")).toHaveText(
+    `${line + 1},${indent + 1}`,
+  );
+  expect((await cursorOffset()).x).toBeCloseTo(indent, 1);
 
   await press(page, "0");
-  await expect(page.getByTestId("ruler")).toHaveText("9,1");
-  const normal = await cursorOffset(8);
-  expect(normal.x).toBeCloseTo(0, 1);
-  expect(normal.width).toBeCloseTo(1, 1);
-
-  await press(page, "i");
-  await expect(page.getByTestId("ruler")).toHaveText("9,1");
-  const insert = await cursorOffset(8);
-  expect(insert.x).toBeCloseTo(0, 1);
-  expect(insert.width).toBe(0);
-
-  // A new line keeps the indent, and <Tab> adds one more level of spaces.
-  await press(page, "Escape", "o", "Tab");
-  await page.keyboard.type("x");
-  await expect(page.getByTestId("ruler")).toHaveText("10,14");
-  await expect(rows(page).nth(9).locator(".text")).toHaveText(
-    " ".repeat(12) + "x",
-    { useInnerText: true },
-  );
-  await press(page, "Escape", "0");
-  await expect(page.getByTestId("ruler")).toHaveText("10,1");
-  expect((await cursorOffset(9)).x).toBeCloseTo(0, 1);
+  await expect(page.getByTestId("ruler")).toHaveText(`${line + 1},1`);
+  const start = await cursorOffset();
+  expect(start.x).toBeCloseTo(0, 1);
+  expect(start.width).toBeCloseTo(1, 1);
 });
 
 test("wraps a line wider than the page, keeping numbers and mode in view", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 800, height: 900 });
-  await open(page);
-  const lineHeight = (await rows(page).nth(1).boundingBox())!.height;
-  await press(page, "A");
-  await page.keyboard.type(
-    " Each greeting is short and friendly, nothing more. It never ends.",
-  );
-  await press(page, "Escape");
+  await page.setViewportSize({ width: 480, height: 900 });
+  // About 34 columns of text fit beside the gutter at this width.
+  const line = await openWithRow(page, (text) => text.length > 40);
 
   const viewport = page.viewportSize()!;
   const inView = async (testId: string, index = 0) => {
@@ -181,13 +162,15 @@ test("wraps a line wider than the page, keeping numbers and mode in view", async
   await inView("line-number");
   await inView("mode");
   await inView("cursor");
-  const first = (await rows(page).nth(0).locator(".text").boundingBox())!;
-  expect(first.x).toBeGreaterThanOrEqual(0);
-  expect(first.x + first.width).toBeLessThanOrEqual(viewport.width);
+  const wide = (await rows(page).nth(line).locator(".text").boundingBox())!;
+  const single = await page
+    .locator(".buffer")
+    .evaluate((buffer) => parseFloat(getComputedStyle(buffer).lineHeight));
+  expect(wide.x).toBeGreaterThanOrEqual(0);
+  expect(wide.x + wide.width).toBeLessThanOrEqual(viewport.width);
   // Like Neovim's 'wrap': the line takes more screen rows instead of
-  // overflowing, and the next line keeps its own number.
-  expect(first.height).toBeGreaterThan(1.5 * lineHeight);
-  await expect(page.getByTestId("line-number").nth(1)).toHaveText("1");
+  // overflowing.
+  expect(wide.height).toBeGreaterThan(1.5 * single);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -213,8 +196,7 @@ test.describe("browser-reserved shortcuts", () => {
     await expect(capture).toHaveText("hold esc to exit fullscreen");
 
     // The editor keeps keyboard focus after the click.
-    await press(page, "j", "A", "Control+w", "Escape");
-    await expect(rows(page).nth(1)).toHaveText(/^\s*\d+import $/);
+    await solveTask(page);
     await expect(page.getByTestId("mode")).toHaveText("NORMAL");
 
     await page.evaluate(() => document.exitFullscreen());

@@ -47,33 +47,35 @@ export function FullscreenControl() {
   if (capture === "keyboard-lock") {
     if (fullscreen) {
       return (
-        <p className="capture" data-testid="capture">
+        <span className="capture" data-testid="capture">
           hold <kbd>esc</kbd> to exit fullscreen
-        </p>
+        </span>
       );
     }
     return (
-      <p className="capture" data-testid="capture">
+      <span className="capture" data-testid="capture">
         <button
           type="button"
           className="fullscreen-button"
           // Keep keyboard focus on the editor.
           tabIndex={-1}
+          // Keep keyboard focus on the editor.
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => void enterLockedFullscreen()}
         >
           fullscreen
         </button>{" "}
         so <kbd>ctrl</kbd>+<kbd>w</kbd> and other browser shortcuts reach vim
-      </p>
+      </span>
     );
   }
   if (capture === "unavailable") {
     return (
-      <p className="capture" data-testid="capture">
+      <span className="capture" data-testid="capture">
         this browser keeps <kbd>ctrl</kbd>+<kbd>w</kbd>, <kbd>ctrl</kbd>+
         <kbd>n</kbd> and <kbd>ctrl</kbd>+<kbd>t</kbd>. chrome and edge pass them
         to vim in fullscreen
-      </p>
+      </span>
     );
   }
   return null;

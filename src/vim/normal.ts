@@ -31,6 +31,9 @@ export const NORMAL_COMMANDS = [
   "<BS>",
   "<C-h>",
   " ",
+  "+",
+  "-",
+  "<CR>",
   "w",
   "b",
   "e",
@@ -258,6 +261,15 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
     case "k":
       cursorUp(editor, count1);
       break;
+    // Neovim's `nv_down` and `nv_up` with `cap->arg` set: the line move,
+    // then `beginline(BL_WHITE | BL_FIX)` when it worked.
+    case "+":
+    case "<CR>":
+      if (cursorDown(editor, count1)) editor.beginlineWhite(true);
+      break;
+    case "-":
+      if (cursorUp(editor, count1)) editor.beginlineWhite(true);
+      break;
     case "w":
     case "W":
     case "e":
@@ -365,11 +377,24 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
   editor.checkCursor();
 }
 
-/** Handles one key in normal mode. */
-export function normalKey(editor: Editor, key: Key): void {
+/** Decides whether a complete command may run. */
+export type CommandFilter = (command: NormalCommand) => boolean;
+
+/**
+ * Handles one key in normal mode. A complete command that `allows` rejects
+ * is dropped, like an unknown one, and returned so the caller can say why.
+ */
+export function normalKey(
+  editor: Editor,
+  key: Key,
+  allows: CommandFilter = () => true,
+): NormalCommand | null {
   editor.pending = [...editor.pending, key];
   const result = parseNormal(editor.pending);
-  if (result.status === "incomplete") return;
+  if (result.status === "incomplete") return null;
   editor.pending = [];
-  if (result.status === "complete") runNormal(editor, result.parsed);
+  if (result.status !== "complete") return null;
+  if (!allows(result.parsed.command)) return result.parsed.command;
+  runNormal(editor, result.parsed);
+  return null;
 }

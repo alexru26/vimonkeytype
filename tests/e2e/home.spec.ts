@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { waitForReady } from "./practice";
 
 test("home page loads from the static export without errors", async ({
   page,
@@ -66,8 +67,9 @@ test.describe("theme toggle", () => {
     await expect(page.locator("body")).toHaveCSS("background-color", DARK);
 
     // The editor keeps keyboard focus after the click.
-    await page.keyboard.press("j");
-    await expect(page.getByTestId("ruler")).toHaveText("2,1");
+    await waitForReady(page);
+    await page.keyboard.press("2");
+    await expect(page.getByTestId("showcmd")).toHaveText("2");
 
     await page.reload();
     await expect(option(page, "dark")).toHaveAttribute("aria-checked", "true");
@@ -120,8 +122,9 @@ test.describe("theme toggle", () => {
     await option(page, "dark").click();
     await expect(option(page, "dark")).toHaveAttribute("aria-checked", "true");
     await expect(page.locator("body")).toHaveCSS("background-color", DARK);
-    await page.keyboard.press("j");
-    await expect(page.getByTestId("ruler")).toHaveText("2,1");
+    await waitForReady(page);
+    await page.keyboard.press("2");
+    await expect(page.getByTestId("showcmd")).toHaveText("2");
     expect(errors).toEqual([]);
   });
 
