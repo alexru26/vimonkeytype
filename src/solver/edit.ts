@@ -1533,6 +1533,28 @@ function neededInRegister(
 }
 
 /**
+ * Whether the change from `before` to `after` took text out for a put to
+ * bring back: the register holds text it removed where the target differs,
+ * and the target has more copies of that text than `after` does.
+ */
+export function takenForPut(
+  registers: Registers,
+  before: string,
+  after: string,
+  target: string,
+): boolean {
+  if (!neededInRegister(registers, after, before)) return false;
+  if (!neededInRegister(registers, after, target)) return false;
+  const start = commonPrefix(before, after);
+  const end =
+    before.length -
+    commonSuffix(before, after, Math.min(before.length, after.length) - start);
+  return hunks(before, target, false).some(
+    (hunk) => hunk.aStart < end && hunk.aEnd > start,
+  );
+}
+
+/**
  * Whether the edit from `before` to `after` left what it changed matching
  * the target, as finishing one of several places that differ does.
  */

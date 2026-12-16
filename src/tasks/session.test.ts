@@ -245,6 +245,28 @@ describe("session", () => {
     expect(s.records[0]).toMatchObject({ mistakes: 0 });
   });
 
+  it("counts no mistake for text taken out for a put", () => {
+    const lines = [" const a = 1;", " const b = 2;"];
+    const swapped = [" const b = 2;", " const a = 1;"];
+    const tasks = [edit([0, 0], swapped, [1, 1], "ddp", lines)];
+    const groups: GroupId[] = [...EDITING, "yank-put"];
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), tasks);
+    s = type(s, "dd", 0);
+    expect(s.editor?.lines).toEqual([" const b = 2;"]);
+    expect(s.mistakes).toBe(0);
+    s = type(s, "p", 100);
+    expect(s.records[0]).toMatchObject({ mistakes: 0 });
+  });
+
+  it("counts a deletion of text the target keeps where it is", () => {
+    const tasks = [edit([0, 0], EDITED, [0, 6], "wwhD")];
+    const groups: GroupId[] = [...EDITING, "yank-put"];
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), tasks);
+    s = type(s, "jdd", 0);
+    expect(s.editor?.lines).toEqual(["one two three"]);
+    expect(s.mistakes).toBe(1);
+  });
+
   it("counts any change in a move task as a mistake, once per change", () => {
     let s = addTasks(newSession({ mode: "unlimited" }, EDITING, true), TASKS);
     s = type(s, "3x", 0);

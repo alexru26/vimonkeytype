@@ -13,7 +13,8 @@ import {
   group,
   type GroupId,
 } from "@/skills/catalog";
-import { linesDistance } from "@/solver/diff";
+import { flatText, linesDistance } from "@/solver/diff";
+import { takenForPut } from "@/solver/edit";
 import {
   createState,
   step,
@@ -316,7 +317,8 @@ export function pressKey(session: Session, key: Key, now: number): Session {
     : running.blocked;
   // A mistake is a complete change that leaves the text further from what
   // the task wants; in a move task, that is any change. Undo and redo only
-  // step back and forth through changes already counted.
+  // step back and forth through changes already counted, and text taken
+  // out for a put to bring back elsewhere is on its way to the target.
   let settled = running.settled ?? startSettled(task);
   let mistake = false;
   if (
@@ -325,7 +327,18 @@ export function pressKey(session: Session, key: Key, now: number): Session {
     !sameLines(editor.lines, settled.lines)
   ) {
     const distance = linesDistance(editor.lines, targetLines(task));
-    mistake = distance > settled.distance && !isUndo(ticked.editor, key);
+    mistake =
+      distance > settled.distance &&
+      !isUndo(ticked.editor, key) &&
+      !(
+        task.kind === "edit" &&
+        takenForPut(
+          editor.registers,
+          flatText(settled.lines),
+          flatText(editor.lines),
+          flatText(task.target),
+        )
+      );
     settled = { lines: editor.lines, distance };
   }
   const after: Session = {
