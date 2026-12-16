@@ -194,6 +194,19 @@ describe("TaskStream with editing", SLOW, () => {
     expect(repeated).toBe(true);
   });
 
+  it("makes a text-object task on each of its turns with only delete", () => {
+    const groups: GroupId[] = ["word-objects", "delete-operator"];
+    const stream = new TaskStream(groups, seededRandom(7));
+    let objects = 0;
+    for (let n = 0; n < 8; n++) {
+      const task = stream.next();
+      checkTask(task, groups);
+      expect(task.kind === "edit" && task.shape).toBe("single");
+      if (task.groups.includes("word-objects")) objects++;
+    }
+    expect(objects).toBeGreaterThanOrEqual(4);
+  });
+
   it("yanks a text object and puts it with only yank and put", () => {
     const groups: GroupId[] = ["word-objects", "yank-put"];
     const stream = new TaskStream(groups, seededRandom(5));
