@@ -316,27 +316,38 @@ test("test options pick the type and size, including a custom one", async ({
   await expect(page.getByTestId("live")).toHaveText("1/7");
 });
 
-test("the test types stay in place whatever options show beside them", async ({
+test("the test types stay in place while hints slides along beside the options", async ({
   page,
 }) => {
   await open(page);
-  const modes = page.locator(".bar-modes");
-  const left = async () => (await modes.boundingBox())!.x;
-  const start = await left();
+  const box = async (selector: string) =>
+    (await page.locator(selector).boundingBox())!;
+  const hints = bar(page)
+    .getByRole("button", { name: "hints", exact: true })
+    .locator("..");
+  const start = (await box(".bar-modes")).x;
+  const gaps: Record<string, number> = {};
   for (const name of ["goal", "document", "unlimited", "time"]) {
     await bar(page).getByRole("button", { name, exact: true }).click();
     // Let the options finish opening or closing.
     await expect
       .poll(() =>
         page
-          .locator(".reveal")
+          .locator(".reveal, .bar-options")
           .evaluateAll((all) =>
             all.every((r) => r.getAnimations().length === 0),
           ),
       )
       .toBe(true);
-    expect(await left()).toBeCloseTo(start, 0);
+    const modes = await box(".bar-modes");
+    expect(modes.x).toBeCloseTo(start, 0);
+    // Hints follows whatever options show, or the types when there are none.
+    const options = await box(".bar-options");
+    const after = name === "unlimited" ? modes : options;
+    gaps[name] = (await hints.boundingBox())!.x - (after.x + after.width);
   }
+  for (const gap of Object.values(gaps)) expect(gap).toBeCloseTo(gaps.time!, 0);
+  expect(gaps.time).toBeGreaterThan(0);
 });
 
 for (const [width, height] of [

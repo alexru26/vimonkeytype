@@ -102,9 +102,9 @@ function CustomNumber({
 }
 
 /**
- * Test settings. The test types stay in the middle whatever is chosen: the
- * skills and hints sit to their left, and the chosen type's options open to
- * their right.
+ * Test settings. The test types stay in the middle whatever is chosen. The
+ * skill categories sit to their left. To their right the chosen type's
+ * options open and close, and the hints toggle slides along beside them.
  */
 export function TestBar({
   settings,
@@ -142,14 +142,6 @@ export function TestBar({
       }}
     >
       <div className="bar-side bar-left">
-        <div className="bar-group">
-          <Option
-            active={settings.hints}
-            onPick={() => onChange({ hints: !settings.hints })}
-          >
-            hints
-          </Option>
-        </div>
         <div className="bar-group bar-categories">
           {CATEGORIES.map((category) => {
             const groups = practiceGroups(category.id);
@@ -265,6 +257,14 @@ export function TestBar({
               </Reveal>
             </Reveal>
           </span>
+        </div>
+        <div className="bar-group">
+          <Option
+            active={settings.hints}
+            onPick={() => onChange({ hints: !settings.hints })}
+          >
+            hints
+          </Option>
         </div>
       </div>
     </div>

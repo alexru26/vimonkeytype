@@ -379,6 +379,7 @@ kbd {
 }
 
 .bar-right {
+  display: flex;
   justify-self: start;
 }
 
@@ -391,14 +392,19 @@ kbd {
   border-radius: 0.5rem;
 }
 
+/* The options' width animates, and the hints pill after them slides along.
+   With no options the gap closes too, so hints sits beside the types. */
 .bar-options {
+  margin-inline-end: 0.5rem;
   transition:
     padding 0.25s ease,
+    margin 0.25s ease,
     opacity 0.2s ease;
 }
 
 .bar-options[data-empty="true"] {
   padding-inline: 0;
+  margin-inline-end: 0;
   opacity: 0;
 }
 
@@ -480,11 +486,17 @@ kbd {
 /* Too narrow for three columns: the groups wrap, centered. */
 @media (max-width: 76rem) {
   .test-bar,
-  .bar-left {
+  .bar-left,
+  .bar-right {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 0.4rem 0.5rem;
+  }
+
+  /* The options' own margin spaces them from hints, so it can close. */
+  .bar-right {
+    column-gap: 0;
   }
 
   .bar-group {
