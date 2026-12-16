@@ -194,6 +194,22 @@ describe("TaskStream with editing", SLOW, () => {
     expect(repeated).toBe(true);
   });
 
+  it("repeats indents on lines not yet changed", () => {
+    // A repeat landing on a line an earlier indent changed has no plan, and
+    // searching for one kept the next task waiting for many seconds.
+    const groups: GroupId[] = ["dot-repeat", "indent", "basic-movement"];
+    let repeats = 0;
+    for (const seed of [1, 2]) {
+      const stream = new TaskStream(groups, seededRandom(seed));
+      for (let n = 0; n < 12; n++) {
+        const task = stream.next();
+        checkTask(task, groups);
+        if (task.hint.some((s) => s.keys.includes("."))) repeats++;
+      }
+    }
+    expect(repeats).toBeGreaterThan(0);
+  });
+
   it("makes a text-object task on each of its turns with only delete", () => {
     const groups: GroupId[] = ["word-objects", "delete-operator"];
     const stream = new TaskStream(groups, seededRandom(7));

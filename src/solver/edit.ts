@@ -91,6 +91,12 @@ export interface SolveLimits {
    * over one with fewer commands or a lower rank.
    */
   readonly prefer?: GroupId;
+  /**
+   * The most commands the search may run before it gives up, for callers
+   * that would rather drop a hard edit than wait for it. At most the
+   * solver's own cap.
+   */
+  readonly maxRuns?: number;
 }
 
 /**
@@ -629,7 +635,7 @@ export class EditSolver {
         });
         continue;
       }
-      if (this.runs > MAX_RUNS) break;
+      if (this.runs > Math.min(MAX_RUNS, limits.maxRuns ?? MAX_RUNS)) break;
       const { node, expansion, length } = item;
       const out: Segment[] = [];
       this.batch(expansion, length, out);

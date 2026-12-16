@@ -13,7 +13,7 @@ import {
   type GroupId,
 } from "@/skills/catalog";
 import type { EditSolver, PlanShape } from "@/solver/edit";
-import { diffText, flatText } from "@/solver/diff";
+import { commonPrefix, commonSuffix, diffText, flatText } from "@/solver/diff";
 import { placedCursor } from "@/solver/movement";
 import {
   MOTIONS,
@@ -31,6 +31,12 @@ import { sameLines, type EditTask } from "./task";
 
 /** The longest edit task. */
 export const MAX_EDIT_KEYS = 12;
+/**
+ * The most commands one solve for a new task may run. Solvable drafts take
+ * a few thousand at most; a draft past this is dropped for another, so the
+ * next task never keeps the user waiting.
+ */
+const MAKE_RUNS = 20_000;
 /** The most characters an edit task asks to type. */
 export const MAX_TYPED = 8;
 
@@ -185,6 +191,7 @@ export class EditMaker {
           shape: draft.shape,
           maxEdits: draft.edits,
           prefer: focus,
+          maxRuns: MAKE_RUNS,
         },
       );
       if (!plan || plan.keystrokes < MIN_KEYS) continue;
@@ -497,10 +504,17 @@ export class EditMaker {
     const edits = pick(this.random, [2, 2, 3, 4]);
     const keys: Key[] = [...reach, ...first];
     let at = typeKeys(state, first);
+    const changed = new Changed();
+    if (!changed.add(state.lines, at.lines)) return null;
     for (let n = 1; n < edits; n++) {
       const move = this.movement ? (this.motionKeys(at, false) ?? []) : [];
+      const moved = typeKeys(at, move);
+      const next = typeKeys(moved, ["."]);
+      // Each repeat changes text no earlier edit touched, as the solver's
+      // plans do: one landing on an earlier change has no plan to find.
+      if (!changed.add(moved.lines, next.lines)) return null;
       keys.push(...move, ".");
-      at = typeKeys(at, [...move, "."]);
+      at = next;
     }
     return { keys, shape: "repeat", edits };
   }
@@ -518,6 +532,38 @@ export class EditMaker {
     const fitting = all.filter((t) => t.length >= length);
     const token = pick(this.random, fitting.length > 0 ? fitting : all);
     return Array.from(token.slice(0, length));
+  }
+}
+
+/**
+ * The stretches of the text that edits changed so far, as offsets into the
+ * text joined by newlines.
+ */
+class Changed {
+  private spans: { from: number; to: number }[] = [];
+
+  /**
+   * Records one edit's change, unless it changed nothing or touches a
+   * stretch an earlier edit changed. Returns whether it was recorded.
+   */
+  add(before: readonly string[], after: readonly string[]): boolean {
+    const a = flatText(before);
+    const b = flatText(after);
+    const pre = commonPrefix(a, b);
+    const suf = commonSuffix(a, b, Math.min(a.length, b.length) - pre);
+    const end = a.length - suf;
+    const grown = b.length - a.length;
+    if (a === b) return false;
+    // A change touching an earlier one, or one character away (a line
+    // break between them, say), joins it into one stretch to change.
+    if (this.spans.some((s) => pre <= s.to + 1 && end + 1 >= s.from)) {
+      return false;
+    }
+    this.spans = this.spans.map((s) =>
+      s.from >= end ? { from: s.from + grown, to: s.to + grown } : s,
+    );
+    this.spans.push({ from: pre, to: end + grown });
+    return true;
   }
 }
 

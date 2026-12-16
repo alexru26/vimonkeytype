@@ -130,6 +130,13 @@ describe("EditSolver", SLOW, () => {
     ).toBeNull();
   });
 
+  it("gives up past its run limit", () => {
+    const limits = { maxKeys: 9, shape: "repeat", maxEdits: 2 } as const;
+    const change = "ciwab<Esc>j.";
+    expect(solveChange(change, [5, 2], limits)).not.toBeNull();
+    expect(solveChange(change, [5, 2], { ...limits, maxRuns: 1 })).toBeNull();
+  });
+
   it("prefers a group among plans of the fewest keys", () => {
     const lines = ["one", "two", "", "three"];
     const groups: GroupId[] = ["delete-operator", "sentence-objects"];
