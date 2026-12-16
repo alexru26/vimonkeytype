@@ -1,5 +1,5 @@
-import { group, type GroupId } from "@/skills/catalog";
-import { idleGroups, partners } from "@/tasks/edit";
+import { CATEGORIES, GROUPS, group, type GroupId } from "@/skills/catalog";
+import { idleGroups, unmetPartners } from "@/tasks/edit";
 
 /**
  * Says which selected groups make no tasks and what they need, or null.
@@ -10,17 +10,31 @@ export function idleNotice(groups: readonly GroupId[]): string | null {
   if (idle.length === 0) return null;
   const byNeed = new Map<string, GroupId[]>();
   for (const g of idle) {
-    const need = (partners(g) ?? []).join(",");
-    byNeed.set(need, [...(byNeed.get(need) ?? []), g]);
+    for (const set of unmetPartners(g, groups)) {
+      const need = needOf(set);
+      byNeed.set(need, [...(byNeed.get(need) ?? []), g]);
+    }
   }
   return [...byNeed]
     .map(([need, list]) => {
       const names = list.map((g) => group(g).name);
-      const options = need.split(",").map((g) => group(g as GroupId).name);
       const verb = list.length > 1 ? "need" : "needs";
-      return `${listOf(names, "and")} ${verb} ${listOf(options, "or")} too`;
+      return `${listOf(names, "and")} ${verb} ${need} too`;
     })
     .join(". ");
+}
+
+/** A set of partners: its category when it is the whole of one. */
+function needOf(set: readonly GroupId[]): string {
+  const whole = CATEGORIES.find((c) => {
+    const ids = GROUPS.filter((g) => g.category === c.id).map((g) => g.id);
+    return ids.length === set.length && ids.every((id) => set.includes(id));
+  });
+  if (whole) return `a ${whole.name} skill`;
+  return listOf(
+    set.map((g) => group(g).name),
+    "or",
+  );
 }
 
 function listOf(items: readonly string[], joiner: string): string {

@@ -9,10 +9,19 @@ describe("idleNotice", () => {
   });
 
   it("does not take yank and put as a change for dot repeat", () => {
-    expect(idleNotice(["dot-repeat", "yank-put"])).toBe(
+    expect(idleNotice(["dot-repeat", "yank-put", "basic-movement"])).toBe(
       "dot repeat needs delete operator, change operator, case operators or indent too",
     );
     expect(idleNotice(["word-objects", "yank-put"])).toBeNull();
+  });
+
+  it("asks for movement for dot repeat", () => {
+    expect(idleNotice(["dot-repeat", "delete-operator"])).toBe(
+      "dot repeat needs a movement skill too",
+    );
+    expect(
+      idleNotice(["dot-repeat", "delete-operator", "find-in-line"]),
+    ).toBeNull();
   });
 
   it("names what groups without their partners need", () => {
@@ -20,7 +29,7 @@ describe("idleNotice", () => {
       "word objects and quote objects need delete operator, change operator, yank and put, case operators or indent too",
     );
     expect(idleNotice(["word-objects", "dot-repeat"])).toBe(
-      "word objects needs delete operator, change operator, yank and put, case operators or indent too. dot repeat needs delete operator, change operator, case operators or indent too",
+      "word objects needs delete operator, change operator, yank and put, case operators or indent too. dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill too",
     );
     expect(idleNotice(["insert-editing", "basic-movement"])).toBe(
       "insert-mode editing needs insert and append, open line or change operator too",

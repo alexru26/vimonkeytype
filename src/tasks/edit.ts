@@ -8,6 +8,7 @@
 import type { Snippet } from "@/content/corpus";
 import {
   COMMANDS,
+  GROUPS,
   allowedCommands,
   group,
   type GroupId,
@@ -56,24 +57,36 @@ const INSERTING_GROUPS: readonly GroupId[] = [
   "change-operator",
 ];
 
+/** The movement groups. */
+const MOVEMENT_GROUPS: readonly GroupId[] = GROUPS.filter(
+  (g) => g.category === "movement",
+).map((g) => g.id);
+
 /**
- * The groups a group needs one of before it can make tasks: text objects
- * follow an operator, `.` repeats a change one makes, and the insert-mode
- * keys need Insert mode. Null for a group that makes tasks on its own.
+ * What a group needs before it can make tasks: one group of each set. Text
+ * objects follow an operator; `.` repeats a change one makes, somewhere a
+ * movement reaches, as at the cursor a plan without `.` is as short; and
+ * the insert-mode keys need Insert mode. Empty for a group that makes tasks
+ * on its own.
  */
-export function partners(id: GroupId): readonly GroupId[] | null {
-  if (group(id).category === "text-objects") return OPERATOR_GROUPS;
-  if (id === "dot-repeat") return CHANGING_GROUPS;
-  if (id === "insert-editing") return INSERTING_GROUPS;
-  return null;
+export function partners(id: GroupId): readonly (readonly GroupId[])[] {
+  if (group(id).category === "text-objects") return [OPERATOR_GROUPS];
+  if (id === "dot-repeat") return [CHANGING_GROUPS, MOVEMENT_GROUPS];
+  if (id === "insert-editing") return [INSERTING_GROUPS];
+  return [];
+}
+
+/** The sets of `partners` that none of the selected `groups` is in. */
+export function unmetPartners(
+  id: GroupId,
+  groups: readonly GroupId[],
+): readonly (readonly GroupId[])[] {
+  return partners(id).filter((set) => !set.some((p) => groups.includes(p)));
 }
 
 /** The selected groups that cannot make tasks, for want of a partner. */
 export function idleGroups(groups: readonly GroupId[]): GroupId[] {
-  return groups.filter((g) => {
-    const needed = partners(g);
-    return needed !== null && !needed.some((p) => groups.includes(p));
-  });
+  return groups.filter((g) => unmetPartners(g, groups).length > 0);
 }
 
 export function isMovement(id: GroupId): boolean {
@@ -507,7 +520,7 @@ export class EditMaker {
     const changed = new Changed();
     if (!changed.add(state.lines, at.lines)) return null;
     for (let n = 1; n < edits; n++) {
-      const move = this.movement ? (this.motionKeys(at, false) ?? []) : [];
+      const move = this.motionKeys(at, false) ?? [];
       const moved = typeKeys(at, move);
       const next = typeKeys(moved, ["."]);
       // Each repeat changes text no earlier edit touched, as the solver's

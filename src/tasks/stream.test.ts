@@ -243,9 +243,15 @@ describe("TaskStream with editing", SLOW, () => {
       idleGroups(["word-objects", "dot-repeat", "basic-movement"]),
     ).toEqual(["word-objects", "dot-repeat"]);
     expect(idleGroups(["insert-editing", "open-line"])).toEqual([]);
-    expect(idleGroups(["dot-repeat", "word-objects", "yank-put"])).toEqual([
+    expect(
+      idleGroups(["dot-repeat", "word-objects", "yank-put", "basic-movement"]),
+    ).toEqual(["dot-repeat"]);
+    expect(idleGroups(["dot-repeat", "delete-operator"])).toEqual([
       "dot-repeat",
     ]);
+    expect(
+      idleGroups(["dot-repeat", "delete-operator", "basic-movement"]),
+    ).toEqual([]);
     expect(idleGroups(["insert-editing", "delete-operator"])).toEqual([
       "insert-editing",
     ]);
