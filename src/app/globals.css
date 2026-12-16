@@ -352,9 +352,10 @@ kbd {
   background: var(--link);
 }
 
-/* Test bar: the test types stay in the middle, the skills and hints sit to
-   their left, and the chosen type's options open to their right. The two
-   sides take equal columns, so the middle never moves. */
+/* Test bar: the test types stay in the middle, the skill categories sit to
+   their left, and the chosen type's options open to their right with the
+   hints toggle sliding along after them. The two sides take equal columns,
+   so the middle never moves. */
 
 .test-bar {
   display: grid;
