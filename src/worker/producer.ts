@@ -2,19 +2,18 @@
  * Makes tasks for one session at a time, one per scheduled turn, so a new
  * request is never stuck behind a long queue of old work.
  *
- * The first task on a new text is the slow one: the solver starts cold, which
- * takes up to a second with every skill selected. So when the session has all
- * it asked for, the idle turns prepare the opening of the next test with the
+ * Tasks on a new text are the slow ones: the solvers start cold, which takes
+ * a second or more with many skills selected. So when the session has all it
+ * asked for, the idle turns prepare the opening of the next test with the
  * same skills, and a restart can start at once.
+ *
+ * Solving a task again, for a cursor that ended somewhere unplanned, comes
+ * first: the person is looking at that task.
  */
 import type { GroupId } from "@/skills/catalog";
-import {
-  MovementTaskStream,
-  NoTaskError,
-  movementDocument,
-  type MoveTask,
-} from "@/tasks/movement";
 import { seededRandom } from "@/tasks/random";
+import { TaskStream, resolveTask, taskDocument } from "@/tasks/stream";
+import { NoTaskError, type Task } from "@/tasks/task";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 
 /** Tasks the spare opening holds: enough to start without waiting. */
@@ -26,8 +25,8 @@ const SPARE_SALT = 0x5bd1e995;
 /** A stream made ahead of time for the next test with the same skills. */
 interface Spare {
   readonly key: string;
-  readonly stream: MovementTaskStream;
-  readonly tasks: MoveTask[];
+  readonly stream: TaskStream;
+  readonly tasks: Task[];
 }
 
 function groupsKey(groups: readonly GroupId[]): string {
@@ -36,7 +35,10 @@ function groupsKey(groups: readonly GroupId[]): string {
 
 export class TaskProducer {
   private session = -1;
-  private stream: MovementTaskStream | null = null;
+  private groups: readonly GroupId[] = [];
+  private stream: TaskStream | null = null;
+  /** Tasks to solve again, for the current session. */
+  private resolves: Extract<WorkerRequest, { type: "resolve" }>[] = [];
   private wanted = 0;
   /** A document to make on the next turn, for the current session. */
   private document: (() => void) | null = null;
@@ -62,8 +64,16 @@ export class TaskProducer {
       this.kick();
       return;
     }
+    if (request.type === "resolve") {
+      if (request.session !== this.session) return;
+      this.resolves.push(request);
+      this.kick();
+      return;
+    }
     const session = request.session;
     this.session = session;
+    this.groups = request.groups;
+    this.resolves = [];
     this.stream = null;
     this.wanted = 0;
     this.document = null;
@@ -74,11 +84,7 @@ export class TaskProducer {
         const random = seededRandom(request.seed);
         this.document = () =>
           this.guard(session, () => {
-            const tasks = movementDocument(
-              request.groups,
-              request.count,
-              random,
-            );
+            const tasks = taskDocument(request.groups, request.count, random);
             this.post({ type: "tasks", session, tasks });
           });
       } else if (this.spare?.key === key) {
@@ -88,7 +94,7 @@ export class TaskProducer {
         this.wanted = Math.max(0, request.count - tasks.length);
         if (tasks.length > 0) this.post({ type: "tasks", session, tasks });
       } else {
-        this.stream = new MovementTaskStream(
+        this.stream = new TaskStream(
           request.groups,
           seededRandom(request.seed),
         );
@@ -113,7 +119,10 @@ export class TaskProducer {
 
   private kick(): void {
     if (this.scheduled) return;
-    const busy = this.document !== null || (this.wanted > 0 && this.stream);
+    const busy =
+      this.resolves.length > 0 ||
+      this.document !== null ||
+      (this.wanted > 0 && this.stream);
     if (!busy && !this.spareWanted()) return;
     this.scheduled = true;
     this.schedule(() => {
@@ -125,6 +134,15 @@ export class TaskProducer {
 
   /** One unit of work: the session's own first, then the spare. */
   private work(): void {
+    const resolve = this.resolves.shift();
+    if (resolve) {
+      const { session, index, task, from } = resolve;
+      this.guard(session, () => {
+        const result = resolveTask(this.groups, task, from);
+        this.post({ type: "resolved", session, index, from, result });
+      });
+      return;
+    }
     if (this.document) {
       const make = this.document;
       this.document = null;
@@ -147,7 +165,7 @@ export class TaskProducer {
     try {
       this.spare ??= {
         key: spareFor.key,
-        stream: new MovementTaskStream(
+        stream: new TaskStream(
           spareFor.groups,
           seededRandom((spareFor.seed ^ SPARE_SALT) >>> 0),
         ),

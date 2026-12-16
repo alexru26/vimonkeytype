@@ -9,6 +9,8 @@ import type { UndoEntry, UndoHeader } from "./state";
 /** Swaps the lines of every entry in `header` and returns the reverse header. */
 function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
   const uh = header.cursor;
+  // The reverse change remembers whether the buffer is empty now.
+  const wasEmpty = editor.emptyBuffer;
   // Vim numbers are 1-based; `newlnum` is the line above the new cursor.
   let newlnum = Number.MAX_SAFE_INTEGER;
   let newCursor = { line: editor.cursor.line, col: editor.cursor.col };
@@ -48,10 +50,14 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
     // Deleting every line leaves one empty line, which the first restored
     // line then replaces, as in Neovim.
     const emptyBuffer = lines.length === 0;
-    if (emptyBuffer) lines.push("");
+    if (emptyBuffer) {
+      lines.push("");
+      editor.emptyBuffer = true;
+    }
     if (emptyBuffer && top === 0 && newsize > 0)
       lines.splice(0, 1, ...uep.lines);
     else lines.splice(top, 0, ...uep.lines);
+    if (newsize > 0) editor.emptyBuffer = false;
     reversed.unshift({
       top,
       bot: top + newsize + 1,
@@ -72,7 +78,10 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
     editor.beginlineSol();
   }
   editor.checkCursor();
-  return { entries: reversed, cursor: uh };
+  const lines = editor.lines;
+  if (header.emptyBuffer && lines.length === 1 && lines[0] === "")
+    editor.emptyBuffer = true;
+  return { entries: reversed, cursor: uh, emptyBuffer: wasEmpty };
 }
 
 /** `u` with a count. Stops early when there is nothing left to undo. */

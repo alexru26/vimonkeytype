@@ -54,6 +54,33 @@ export const TEXTS: Readonly<Record<string, readonly string[]>> = {
   blank: ["", "   ", "\t", "word", "", "  two words  "],
   single: ["one line with words, punctuation; and more."],
   nroff: [".PP", "Text in a paragraph.", ".SH NAME", "more text", ".", "last"],
+  html: [
+    '<div class="box">',
+    "  <p>Hello <b>bold</b> world</p>",
+    "  <ul>",
+    "    <li>one</li>",
+    '    <li><a href="x>y">two</a></li>',
+    "  </ul>",
+    "  <br>",
+    '  <img src="a.png"/>',
+    "</div>",
+  ],
+  js: [
+    "const msg = `hi ${name}`;",
+    'let s = \'it\\\'s\' + "say \\"hi\\"";',
+    "foo(bar, [1, 2], { a: 'b' });",
+    "  if (x < y && f(g(1))) {",
+    "    return <T,>(v: T) => v;",
+    "  }",
+  ],
+  numbers: [
+    "x = 0x1f + 0b101 - 007;",
+    "count: -5, total=42",
+    "max 18446744073709551615 big",
+    "id-12 abc FF 0xFF 0Xab",
+    "no digits here",
+    "  * 99 bottles",
+  ],
 };
 
 export type TextName = keyof typeof TEXTS;

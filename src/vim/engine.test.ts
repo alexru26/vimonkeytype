@@ -116,9 +116,17 @@ describe("parseNormal", () => {
   });
 
   it("knows when more keys are needed and when a command can never complete", () => {
-    expect(parseNormal(["3"])).toEqual({ status: "incomplete" });
-    expect(parseNormal(["g"])).toEqual({ status: "incomplete" });
-    expect(parseNormal(["t"])).toEqual({ status: "incomplete" });
+    const waiting = { status: "incomplete", operator: false };
+    expect(parseNormal(["3"])).toEqual(waiting);
+    expect(parseNormal(["g"])).toEqual(waiting);
+    expect(parseNormal(["t"])).toEqual(waiting);
+    // An operator waits for what it works on.
+    const operating = { status: "incomplete", operator: true };
+    expect(parseNormal(["d"])).toEqual(operating);
+    expect(parseNormal(["2", "g", "U", "i"])).toEqual(operating);
+    expect(parseNormal(["d", "2"])).toEqual(operating);
+    // `r` after an operator cancels it, as in Neovim.
+    expect(parseNormal(["d", "r"])).toEqual({ status: "invalid" });
     expect(parseNormal(["g", "x"])).toEqual({ status: "invalid" });
     expect(parseNormal(["f", "<Esc>"])).toEqual({ status: "invalid" });
     expect(parseNormal(["Q"])).toEqual({ status: "invalid" });

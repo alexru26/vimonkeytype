@@ -11,6 +11,7 @@ import type {
   InsertSession,
   Mode,
   Position,
+  Registers,
   UndoEntry,
   UndoHeader,
 } from "./state";
@@ -47,6 +48,19 @@ export class Editor {
   done: UndoHeader[];
   undone: UndoHeader[];
   open: UndoHeader | null;
+  registers: Registers;
+  redo: readonly Key[] | null;
+  emptyBuffer: boolean;
+  /**
+   * Keys are being replayed by `.` (Neovim's `KeyStuffed`): they are not
+   * mapped, do not sync undo and do not change the last `f` search.
+   */
+  stuffed = false;
+  /**
+   * A command failed and flushed the keys still to be replayed (Neovim's
+   * `beep_flush`).
+   */
+  flushed = false;
 
   constructor(state: EditorState) {
     this.options = state.options;
@@ -61,6 +75,9 @@ export class Editor {
     this.done = [...state.undo.done];
     this.undone = [...state.undo.undone];
     this.open = state.undo.open;
+    this.registers = state.registers;
+    this.redo = state.redo;
+    this.emptyBuffer = state.emptyBuffer;
   }
 
   toState(): EditorState {
@@ -75,7 +92,15 @@ export class Editor {
       lastFind: this.lastFind,
       insert: this.insert ? { ...this.insert } : null,
       undo: { done: this.done, undone: this.undone, open: this.open },
+      registers: this.registers,
+      redo: this.redo,
+      emptyBuffer: this.emptyBuffer,
     };
+  }
+
+  /** Insert or Replace mode, where the cursor may sit after the last character. */
+  get inserting(): boolean {
+    return this.mode !== "normal";
   }
 
   /** The cursor line. */
@@ -87,8 +112,35 @@ export class Editor {
     return this.lines.length;
   }
 
+  /** Replaces a line (Neovim's `ml_replace`). */
   setText(text: string, line = this.cursor.line): void {
     this.lines[line] = text;
+    this.emptyBuffer = false;
+  }
+
+  /** Inserts lines before line `at` (Neovim's `ml_append` after `at - 1`). */
+  insertLines(at: number, texts: readonly string[]): void {
+    if (texts.length === 0) return;
+    this.lines.splice(at, 0, ...texts);
+    this.emptyBuffer = false;
+  }
+
+  /**
+   * Deletes `count` lines from line `at` (Neovim's `ml_delete`). Deleting
+   * the last line leaves one empty line and marks the buffer empty.
+   */
+  deleteLines(at: number, count: number): void {
+    if (count <= 0) return;
+    this.lines.splice(at, count);
+    if (this.lines.length === 0) {
+      this.lines.push("");
+      this.emptyBuffer = true;
+    }
+  }
+
+  /** A failed command: keys still waiting to be replayed are dropped. */
+  beepFlush(): void {
+    this.flushed = true;
   }
 
   /** The character under the cursor, or "" on the end of the line. */
@@ -102,7 +154,7 @@ export class Editor {
       this.text,
       this.cursor.col,
       this.options.tabstop,
-      this.mode === "insert",
+      this.inserting,
     );
   }
 
@@ -120,7 +172,7 @@ export class Editor {
       this.text,
       wcol,
       this.options.tabstop,
-      this.mode === "insert",
+      this.inserting,
     );
   }
 
@@ -149,7 +201,7 @@ export class Editor {
       this.lineCount - 1,
     );
     const text = this.text;
-    const max = this.mode === "insert" ? text.length : lastCol(text);
+    const max = this.inserting ? text.length : lastCol(text);
     this.cursor.col = charStart(
       text,
       Math.min(Math.max(this.cursor.col, 0), max),
@@ -162,23 +214,29 @@ export class Editor {
   }
 
   /**
-   * Neovim's `u_save(top, bot)`, with 1-based line numbers: lines `top + 1`
-   * up to `bot - 1` are about to change. Starts a new undo header when none
-   * is open and adds an entry to the open one otherwise.
+   * Neovim's `u_savecommon(top, bot, newbot)`, with 1-based line numbers:
+   * lines `top + 1` up to `bot - 1` are about to change. `newbot` is the
+   * line below them once the change is done, when the caller knows it, and
+   * 0 otherwise. Starts a new undo header when none is open and adds an
+   * entry to the open one otherwise.
    */
-  uSave(top: number, bot: number): void {
+  uSave(top: number, bot: number, newbot = 0): void {
     const size = bot - top - 1;
     const lineCount = this.lineCount;
     if (!this.open) {
-      this.open = { entries: [], cursor: { ...this.cursor } };
+      this.open = {
+        entries: [],
+        cursor: { ...this.cursor },
+        emptyBuffer: this.emptyBuffer,
+      };
       this.undone = [];
     } else {
-      if (size === 1 && this.reuseEntry(top, bot)) return;
+      if (size === 1 && this.reuseEntry(top, bot, newbot)) return;
       this.uGetbot();
     }
     const entry: UndoEntry = {
       top,
-      bot: bot > lineCount ? 0 : null,
+      bot: newbot !== 0 ? newbot : bot > lineCount ? 0 : null,
       lines: this.lines.slice(top, top + size),
       lcount: lineCount,
     };
@@ -186,10 +244,18 @@ export class Editor {
   }
 
   /**
+   * Neovim's `u_savedel`: `count` lines from 1-based `lnum` are about to be
+   * deleted.
+   */
+  uSaveDel(lnum: number, count: number): void {
+    this.uSave(lnum - 1, lnum + count, count === this.lineCount ? 2 : lnum);
+  }
+
+  /**
    * Saving a single line that one of the last ten entries already holds
    * reuses that entry, as long as no lines were added or deleted since.
    */
-  private reuseEntry(top: number, bot: number): boolean {
+  private reuseEntry(top: number, bot: number, newbot: number): boolean {
     const entries = this.open?.entries ?? [];
     const lineCount = this.lineCount;
     for (let i = 0; i < 10 && i < entries.length; i++) {
@@ -210,12 +276,13 @@ export class Editor {
         if (i > 0) this.uGetbot();
         const reused: UndoEntry = {
           ...uep,
-          bot: bot > lineCount ? 0 : null,
+          bot: newbot !== 0 ? newbot : bot > lineCount ? 0 : null,
           lcount: lineCount,
         };
         const rest = (this.open?.entries ?? []).filter((e) => e !== uep);
         this.open = {
           cursor: this.open?.cursor ?? this.cursor,
+          emptyBuffer: this.open?.emptyBuffer ?? false,
           entries: [reused, ...rest],
         };
         return true;
@@ -274,6 +341,9 @@ export function createState(
     lastFind: null,
     insert: null,
     undo: { done: [], undone: [], open: null },
+    registers: { values: {}, previous: null },
+    redo: null,
+    emptyBuffer: false,
   });
   const line = lines[cursor.line];
   if (line === undefined) {

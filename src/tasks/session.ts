@@ -1,6 +1,11 @@
 /**
- * A practice test as a pure state machine: tasks arrive, keys move the
- * cursor, finished tasks are recorded, and the test ends by time or goal.
+ * A practice test as a pure state machine: tasks arrive, keys drive the
+ * editor, finished tasks are recorded, and the test ends by time or goal.
+ *
+ * Each task gets a fresh editor on its text (no undo history, registers or
+ * change to repeat from earlier tasks), with the cursor where the last task
+ * left it. When that is not where the task was made to start, the task is
+ * solved again from there (see `resolve`).
  */
 import {
   COMMANDS,
@@ -8,14 +13,18 @@ import {
   group,
   type GroupId,
 } from "@/skills/catalog";
+import { linesDistance } from "@/solver/diff";
 import {
   createState,
   step,
   type EditorState,
   type Key,
   type NormalCommand,
+  type Position,
 } from "@/vim";
-import { PRACTICE_OPTIONS, type MoveTask } from "./movement";
+import { PRACTICE_OPTIONS } from "./movement";
+import type { Resolved } from "./stream";
+import { sameLines, targetLines, type Task } from "./task";
 
 export const TIME_PRESETS = [15, 30, 60, 120] as const;
 export const GOAL_PRESETS = [10, 25, 50] as const;
@@ -35,10 +44,21 @@ export const DEFAULT_TEST: TestConfig = { mode: "time", seconds: 30 };
 
 /** One finished task. */
 export interface TaskRecord {
+  /** The task's place in the test. */
+  readonly task: number;
+  readonly kind: Task["kind"];
   readonly optimal: number;
   readonly keystrokes: number;
   readonly ms: number;
   readonly groups: readonly GroupId[];
+  readonly mistakes: number;
+}
+
+/** The current task's text after its last complete change. */
+interface Settled {
+  readonly lines: readonly string[];
+  /** Edit distance from there to what the task wants. */
+  readonly distance: number;
 }
 
 export interface BlockedNotice {
@@ -63,7 +83,7 @@ export interface Session {
   readonly hints: boolean;
   readonly phase: Phase;
   /** Tasks received so far; `index` is the current one. */
-  readonly tasks: readonly MoveTask[];
+  readonly tasks: readonly Task[];
   readonly index: number;
   /** The editor, or null before the first task arrives. */
   readonly editor: EditorState | null;
@@ -72,9 +92,24 @@ export interface Session {
   readonly endedAt: number | null;
   /** Keys typed on the current task. */
   readonly taskKeys: number;
+  readonly taskMistakes: number;
+  readonly settled: Settled | null;
   readonly records: readonly TaskRecord[];
   readonly mistakes: number;
+  /** Increments on each mistake, so the editor can flash. */
+  readonly mistakeSerial: number;
   readonly blocked: BlockedNotice | null;
+  /**
+   * Tasks started from another cursor than they were made for, waiting to
+   * be solved again from there. Their hints are stale meanwhile.
+   */
+  readonly resolving: readonly Resolving[];
+}
+
+/** A task to solve again from where it really started. */
+export interface Resolving {
+  readonly index: number;
+  readonly from: Position;
 }
 
 export function newSession(
@@ -94,13 +129,22 @@ export function newSession(
     taskStartedAt: null,
     endedAt: null,
     taskKeys: 0,
+    taskMistakes: 0,
+    settled: null,
     records: [],
     mistakes: 0,
+    mistakeSerial: 0,
     blocked: null,
+    resolving: [],
   };
 }
 
-export function currentTask(session: Session): MoveTask | null {
+/** The current task's pending re-solve, while its hint is stale. */
+export function staleHint(session: Session): Resolving | null {
+  return session.resolving.find((r) => r.index === session.index) ?? null;
+}
+
+export function currentTask(session: Session): Task | null {
   return session.tasks[session.index] ?? null;
 }
 
@@ -109,45 +153,118 @@ export function goalCount(test: TestConfig): number | null {
   return test.mode === "goal" ? test.count : null;
 }
 
-/** Compares texts by content; the engine copies lines on every key. */
-function sameLines(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((line, i) => line === b[i]);
+/**
+ * The editor at the start of `task`: nothing remembered from earlier tasks,
+ * and the cursor where the last task left it on the same text, or on the
+ * task's start on a new one.
+ */
+function editorFor(task: Task, previous: EditorState | null): EditorState {
+  const cursor =
+    previous && sameLines(previous.lines, task.lines)
+      ? previous.cursor
+      : task.start;
+  return createState(task.lines, cursor, PRACTICE_OPTIONS);
 }
 
-/** The editor at the start of `task`: placed on its start, nothing remembered. */
-function editorFor(task: MoveTask, previous: EditorState | null): EditorState {
-  if (previous && sameLines(previous.lines, task.lines)) {
+/** Whether `key` runs undo or redo in `editor`, rather than a change. */
+function isUndo(editor: EditorState, key: Key): boolean {
+  return (
+    (key === "u" || key === "<C-r>") &&
+    editor.mode === "normal" &&
+    editor.pending.every((k) => /^\d$/.test(k))
+  );
+}
+
+function samePosition(a: Position, b: Position): boolean {
+  return a.line === b.line && a.col === b.col;
+}
+
+/** Whether `editor` has done what `task` asks. */
+function isDone(task: Task, editor: EditorState): boolean {
+  if (editor.mode !== "normal" || editor.pending.length > 0) return false;
+  if (task.kind === "edit") return sameLines(editor.lines, task.target);
+  return (
+    samePosition(editor.cursor, task.target) &&
+    sameLines(editor.lines, task.lines)
+  );
+}
+
+/**
+ * Makes the task at `session.index` current, from the editor the last one
+ * left. A move task whose target the cursor is already on is skipped.
+ */
+function begin(session: Session, previous: EditorState | null): Session {
+  let index = session.index;
+  for (;;) {
+    const task = session.tasks[index];
+    if (!task) return { ...session, index };
+    const editor = editorFor(task, previous);
+    if (task.kind === "move" && isDone(task, editor)) {
+      index++;
+      continue;
+    }
+    const from = editor.cursor;
     return {
-      ...previous,
-      cursor: task.start,
-      curswant: 0,
-      setCurswant: true,
-      lastFind: null,
-      pending: [],
+      ...session,
+      index,
+      editor,
+      settled: { lines: task.lines, distance: 0 },
+      taskKeys: 0,
+      taskMistakes: 0,
+      resolving: samePosition(from, task.start)
+        ? session.resolving
+        : [
+            ...session.resolving,
+            { index, from: { line: from.line, col: from.col } },
+          ],
     };
   }
-  return createState(task.lines, task.start, PRACTICE_OPTIONS);
 }
 
 /** Adds generated tasks. The first one makes the test ready. */
-export function addTasks(
-  session: Session,
-  tasks: readonly MoveTask[],
-): Session {
+export function addTasks(session: Session, tasks: readonly Task[]): Session {
   if (tasks.length === 0) return session;
   const all = [...session.tasks, ...tasks];
   const waiting =
     session.editor === null || session.index >= session.tasks.length;
   const next = { ...session, tasks: all };
   if (!waiting) return next;
-  const task = all[session.index];
-  if (!task) return next;
+  if (!all[session.index]) return next;
   return {
-    ...next,
+    ...begin(next, session.editor),
     phase: session.phase === "loading" ? "ready" : session.phase,
-    editor: editorFor(task, session.editor),
     taskStartedAt: session.phase === "running" ? session.taskStartedAt : null,
   };
+}
+
+/**
+ * Takes in a task solved again from where it really started: its hint and
+ * optimal count, and the record if it is already done. Null keeps the old.
+ */
+export function resolved(
+  session: Session,
+  index: number,
+  from: Position,
+  result: Resolved | null,
+): Session {
+  const waiting = session.resolving.find(
+    (r) => r.index === index && samePosition(r.from, from),
+  );
+  if (!waiting) return session;
+  const cleared = {
+    ...session,
+    resolving: session.resolving.filter((r) => r !== waiting),
+  };
+  const task = session.tasks[index];
+  if (!result || !task) return cleared;
+  const tasks = [...session.tasks];
+  tasks[index] = { ...task, start: from, ...result };
+  const records = session.records.map((r) =>
+    r.task === index
+      ? { ...r, optimal: result.optimal, groups: result.groups }
+      : r,
+  );
+  return { ...cleared, tasks, records };
 }
 
 function finish(session: Session, at: number): Session {
@@ -189,28 +306,40 @@ export function pressKey(session: Session, key: Key, now: number): Session {
         serial: (running.blocked?.serial ?? 0) + 1,
       }
     : running.blocked;
-  // In a movement task any change to the text is a mistake.
-  const changed = !sameLines(editor.lines, ticked.editor.lines);
+  // A mistake is a complete change that leaves the text further from what
+  // the task wants; in a move task, that is any change. Undo and redo only
+  // step back and forth through changes already counted.
+  let settled = running.settled ?? { lines: task.lines, distance: 0 };
+  let mistake = false;
+  if (
+    editor.mode === "normal" &&
+    editor.pending.length === 0 &&
+    !sameLines(editor.lines, settled.lines)
+  ) {
+    const distance = linesDistance(editor.lines, targetLines(task));
+    mistake = distance > settled.distance && !isUndo(ticked.editor, key);
+    settled = { lines: editor.lines, distance };
+  }
   const after: Session = {
     ...running,
     editor,
     blocked,
+    settled,
     taskKeys: running.taskKeys + 1,
-    mistakes: running.mistakes + (changed ? 1 : 0),
+    taskMistakes: running.taskMistakes + (mistake ? 1 : 0),
+    mistakes: running.mistakes + (mistake ? 1 : 0),
+    mistakeSerial: running.mistakeSerial + (mistake ? 1 : 0),
   };
-  const done =
-    editor.mode === "normal" &&
-    editor.pending.length === 0 &&
-    editor.cursor.line === task.target.line &&
-    editor.cursor.col === task.target.col &&
-    sameLines(editor.lines, task.lines);
-  if (!done) return after;
+  if (!isDone(task, editor)) return after;
 
   const record: TaskRecord = {
+    task: after.index,
+    kind: task.kind,
     optimal: task.optimal,
     keystrokes: after.taskKeys,
     ms: now - (running.taskStartedAt ?? now),
     groups: task.groups,
+    mistakes: after.taskMistakes,
   };
   const records = [...after.records, record];
   const goal = goalCount(after.test);
@@ -219,11 +348,11 @@ export function pressKey(session: Session, key: Key, now: number): Session {
     records,
     index: after.index + 1,
     taskKeys: 0,
+    taskMistakes: 0,
     taskStartedAt: now,
   };
   if (goal !== null && records.length >= goal) return finish(completed, now);
-  const next = currentTask(completed);
-  return next ? { ...completed, editor: editorFor(next, editor) } : completed;
+  return begin(completed, editor);
 }
 
 export interface GroupResult {

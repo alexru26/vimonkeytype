@@ -14,11 +14,35 @@ describe("Neovim driver", () => {
       cursor: { line: 0, col: 6 },
       keys: "dw",
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       lines: ["hello world"],
       cursor: { line: 0, col: 6 },
       mode: "normal",
     });
+  });
+
+  it("reports the registers", async () => {
+    const result = await nvim.run({
+      lines: ["one two", "three"],
+      cursor: { line: 0, col: 0 },
+      keys: "dwjyy",
+    });
+    expect(result.registers['"']).toEqual({ type: "V", lines: ["three"] });
+    expect(result.registers["0"]).toEqual({ type: "V", lines: ["three"] });
+    expect(result.registers["-"]).toEqual({ type: "v", lines: ["one "] });
+    expect(result.registers["1"]).toEqual({ type: "", lines: [] });
+  });
+
+  it("rejects a state it cannot read, mid-command", async () => {
+    await expect(
+      nvim.run({ lines: ["abc"], cursor: { line: 0, col: 0 }, keys: "d2" }),
+    ).rejects.toThrow(/blocked/);
+  });
+
+  it("reports operator-pending mode", async () => {
+    await expect(
+      nvim.run({ lines: ["abc"], cursor: { line: 0, col: 0 }, keys: "d" }),
+    ).resolves.toMatchObject({ mode: "operator-pending" });
   });
 
   it("understands key notation like <Esc>", async () => {
@@ -27,7 +51,7 @@ describe("Neovim driver", () => {
       cursor: { line: 0, col: 0 },
       keys: "A + 1<Esc>",
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       lines: ["return total + 1"],
       cursor: { line: 0, col: 15 },
       mode: "normal",
@@ -63,7 +87,7 @@ describe("Neovim driver", () => {
       cursor: { line: 0, col: 0 },
       keys: "x",
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       lines: ["econd"],
       cursor: { line: 0, col: 0 },
       mode: "normal",
@@ -81,7 +105,7 @@ describe("Neovim driver", () => {
       cursor: { line: 0, col: 0 },
       keys: "P",
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       lines: ["x"],
       cursor: { line: 0, col: 0 },
       mode: "normal",
@@ -95,7 +119,7 @@ describe("Neovim driver", () => {
       cursor: { line: 0, col: 0 },
       keys: "qbxq@b",
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       lines: ["cd"],
       cursor: { line: 0, col: 0 },
       mode: "normal",

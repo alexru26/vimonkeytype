@@ -5,10 +5,16 @@
  * state's options.
  *
  * Neovim maps `<C-w>` and `<C-u>` to `<C-g>u<C-w>` and `<C-g>u<C-u>`, which
- * start a new undo block first. That is modeled here too.
+ * start a new undo block first. That is modeled here too, except for keys
+ * replayed by `.`, which are not mapped.
+ *
+ * Replace mode (`R`) shares this code, as in Neovim: typed characters
+ * replace the ones under the cursor, and Neovim's replace stack remembers
+ * them so `<BS>` can put them back.
  */
 import type { Editor } from "./editor";
 import { isPrintable, type Key } from "./keys";
+import { dec } from "./motions";
 import type { InsertCommand } from "./state";
 import {
   byteLength,
@@ -26,13 +32,19 @@ import {
   vcolSpan,
 } from "./text";
 
-/** Starts insert mode with `i`, `a`, `I`, `A`, `o` or `O`. */
+/**
+ * Starts insert mode with `i`, `a`, `I`, `A`, `o` or `O`, after the delete
+ * of `c`, Replace mode with `R`, or the insert that `r<CR>` uses.
+ * `redoPrefix` holds the keys of the command, which `.` repeats together
+ * with the keys typed. `didAutoindent` is set when `cc` kept the indent.
+ */
 export function startInsert(
   editor: Editor,
   command: InsertCommand,
   count: number,
+  redoPrefix: readonly Key[],
+  didAutoindent = false,
 ): void {
-  let didAutoindent = false;
   switch (command) {
     case "A":
       editor.cursor.col = editor.text.length;
@@ -43,8 +55,6 @@ export function startInsert(
     case "a":
       if (editor.gchar() !== "")
         editor.cursor.col = nextCol(editor.text, editor.cursor.col);
-      break;
-    case "i":
       break;
     case "o":
     case "O": {
@@ -58,14 +68,16 @@ export function startInsert(
         expandtab,
       );
       const at = command === "O" ? editor.cursor.line : editor.cursor.line + 1;
-      editor.lines.splice(at, 0, indent);
+      editor.insertLines(at, [indent]);
       editor.cursor.line = at;
       editor.cursor.col = indent.length;
       didAutoindent = true;
       break;
     }
+    default:
+      break;
   }
-  editor.mode = "insert";
+  editor.mode = command === "R" ? "replace" : "insert";
   const start = {
     line: editor.cursor.line,
     col:
@@ -75,7 +87,8 @@ export function startInsert(
   };
   editor.insert = {
     command,
-    repeat: count - 1,
+    // `r<CR>` inserts one line break whatever its count.
+    repeat: command === "r" ? 0 : count - 1,
     typed: [],
     replaying: false,
     start,
@@ -83,6 +96,8 @@ export function startInsert(
     updateStartOrig: true,
     didAutoindent,
     needUndo: true,
+    replaceStack: [],
+    redoPrefix,
   };
   editor.curswant = editor.virtcol();
   editor.setCurswant = false;
@@ -133,9 +148,102 @@ function deleteChar(editor: Editor): void {
   editor.setText(line.slice(0, col) + line.slice(nextCol(line, col)));
 }
 
+function replacing(editor: Editor): boolean {
+  return editor.mode === "replace";
+}
+
+function pushReplace(editor: Editor, entry: string | null): void {
+  const s = session(editor);
+  s.replaceStack = [...s.replaceStack, entry];
+}
+
+/**
+ * Neovim's `replace_pop_if_nul`: -1 for an empty stack, 0 after popping a
+ * NUL from the top, 1 when a character is on top (left there).
+ */
+function replacePopIfNul(editor: Editor): -1 | 0 | 1 {
+  const s = session(editor);
+  const stack = s.replaceStack;
+  if (stack.length === 0) return -1;
+  if (stack[stack.length - 1] !== null) return 1;
+  s.replaceStack = stack.slice(0, -1);
+  return 0;
+}
+
+/** Neovim's `mb_replace_pop_ins`: pops a character and inserts it. */
+function replacePopChar(editor: Editor): void {
+  const s = session(editor);
+  const stack = s.replaceStack;
+  s.replaceStack = stack.slice(0, -1);
+  insertText(editor, stack[stack.length - 1] ?? "");
+}
+
+/**
+ * Neovim's `replace_pop_ins`: puts back the characters up to the next NUL,
+ * leaving the cursor on the first of them.
+ */
+function replacePopIns(editor: Editor): void {
+  while (replacePopIfNul(editor) > 0) {
+    replacePopChar(editor);
+    dec(editor.lines, editor.cursor);
+  }
+}
+
+/**
+ * Neovim's `replace_do_bs`: `<BS>` over the character under the cursor
+ * puts back what it replaced, deletes it when it was added, and leaves it
+ * when it was there before Replace mode started.
+ */
+function replaceDoBs(editor: Editor): void {
+  const cc = replacePopIfNul(editor);
+  if (cc > 0) {
+    deleteChar(editor);
+    replacePopIns(editor);
+  } else if (cc === 0) {
+    deleteChar(editor);
+  }
+}
+
+/** Neovim's `replace_join`: removes the `off`-th NUL from the top. */
+function replaceJoin(editor: Editor, off: number): void {
+  const s = session(editor);
+  const stack = [...s.replaceStack];
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (stack[i] === null && off-- <= 0) {
+      stack.splice(i, 1);
+      break;
+    }
+  }
+  s.replaceStack = stack;
+}
+
+/**
+ * Neovim's `ins_char`: inserts `ch`, or in Replace mode replaces the
+ * character under the cursor with it, remembering the old one.
+ */
+function insChar(editor: Editor, ch: string): void {
+  if (!replacing(editor)) {
+    insertText(editor, ch);
+    return;
+  }
+  const text = editor.text;
+  const col = editor.cursor.col;
+  const old = charAt(text, col);
+  pushReplace(editor, null);
+  if (old !== "") pushReplace(editor, old);
+  editor.setText(text.slice(0, col) + ch + text.slice(col + old.length));
+  editor.cursor.col = col + ch.length;
+}
+
+/** Deletes one character, or in Replace mode undoes its replacement. */
+function backspaceChar(editor: Editor): void {
+  if (replacing(editor)) replaceDoBs(editor);
+  else deleteChar(editor);
+}
+
 function typeChar(editor: Editor, ch: string): void {
   beforeChange(editor);
-  insertText(editor, ch);
+  insChar(editor, ch);
   session(editor).didAutoindent = false;
 }
 
@@ -143,6 +251,10 @@ function typeChar(editor: Editor, ch: string): void {
 function newLine(editor: Editor): void {
   beforeChange(editor);
   const s = session(editor);
+  const replace = replacing(editor);
+  // In Replace mode a line break replaces nothing; the stack records it
+  // and the blanks it removes, so `<BS>` can join the line again.
+  if (replace) pushReplace(editor, null);
   const { tabstop, expandtab } = editor.options;
   const saved = editor.text;
   const col = editor.cursor.col;
@@ -150,12 +262,27 @@ function newLine(editor: Editor): void {
   // The indent comes from the text before the cursor only.
   const indent = indentWidth(head, tabstop);
   let rest = saved.slice(col);
-  rest = rest.slice(indentLength(rest));
+  const blanks = rest.slice(0, indentLength(rest));
+  rest = rest.slice(blanks.length);
+  if (replace) {
+    pushReplace(editor, null);
+    for (const blank of blanks) pushReplace(editor, blank);
+  }
   const newIndent = indent > 0 ? makeIndent(indent, tabstop, expandtab) : "";
-  // A line holding only an automatic indent loses its trailing blanks.
-  if (s.didAutoindent) head = head.replace(/[ \t]+$/, "");
+  if (replace) {
+    for (let i = 0; i < newIndent.length; i++) pushReplace(editor, null);
+  }
+  // A line holding only an automatic indent loses its trailing blanks, and
+  // in Replace mode a NUL from the stack for each (Neovim's
+  // `truncate_spaces`).
+  if (s.didAutoindent) {
+    const trimmed = head.replace(/[ \t]+$/, "");
+    if (replace)
+      for (let n = trimmed.length; n < head.length; n++) replaceJoin(editor, 0);
+    head = trimmed;
+  }
   editor.setText(head);
-  editor.lines.splice(editor.cursor.line + 1, 0, newIndent + rest);
+  editor.insertLines(editor.cursor.line + 1, [newIndent + rest]);
   editor.cursor.line++;
   editor.cursor.col = newIndent.length;
   s.didAutoindent = true;
@@ -173,10 +300,12 @@ function backspace(editor: Editor, initialMode: BackspaceMode): boolean {
   if (cursor.line === 0 && cursor.col === 0) return false;
   beforeChange(editor);
   const inIndent = editor.inIndent();
+  const replace = replacing(editor);
 
   if (cursor.col === 0) {
     // Join with the previous line.
-    if (cursor.line === s.start.line) {
+    const startLine = s.start.line;
+    if (cursor.line === startLine) {
       const lnum = cursor.line + 1;
       editor.uSave(lnum - 2, lnum + 1);
       s.start = {
@@ -184,10 +313,27 @@ function backspace(editor: Editor, initialMode: BackspaceMode): boolean {
         col: byteLength(editor.lines[s.start.line - 1] ?? ""),
       };
     }
-    const prev = editor.lines[cursor.line - 1] ?? "";
-    editor.lines.splice(cursor.line - 1, 2, prev + editor.text);
-    cursor.line--;
-    cursor.col = prev.length;
+    let cc = replace ? replacePopIfNul(editor) : -1;
+    if (replace && cursor.line <= startLine) {
+      // Before where Replace mode started: only move the cursor.
+      dec(editor.lines, cursor);
+    } else {
+      const prev = editor.lines[cursor.line - 1] ?? "";
+      editor.setText(prev + editor.text, cursor.line - 1);
+      editor.deleteLines(cursor.line, 1);
+      cursor.line--;
+      cursor.col = prev.length;
+      if (replace) {
+        // Put back the blanks the line break removed.
+        while (cc > 0) {
+          const col = cursor.col;
+          replacePopChar(editor);
+          cursor.col = col;
+          cc = replacePopIfNul(editor);
+        }
+        replacePopIns(editor);
+      }
+    }
     s.didAutoindent = false;
   } else {
     let mincol = 0;
@@ -235,13 +381,20 @@ function deleteToShiftwidth(editor: Editor): void {
     spaceVcol += size;
     spaceCol = nextCol(line, spaceCol);
   }
+  const s = session(editor);
   while (cursor.col > spaceCol) {
     cursor.col = prevCol(editor.text, cursor.col);
-    deleteChar(editor);
+    if (!replacing(editor)) deleteChar(editor);
+    else if (
+      cursor.line !== s.start.line ||
+      cursorBytes(editor).col >= s.start.col
+    )
+      replaceDoBs(editor);
   }
   for (; spaceVcol < wantVcol; spaceVcol++) {
     followDeletion(editor);
     insertText(editor, " ");
+    if (replacing(editor)) pushReplace(editor, null);
   }
 }
 
@@ -271,7 +424,7 @@ function deleteBackward(
       cursor.col = nextCol(editor.text, cursor.col);
       break;
     }
-    deleteChar(editor);
+    backspaceChar(editor);
     if (mode === "char") break;
   } while (
     cursor.col > mincol &&
@@ -295,7 +448,13 @@ function tab(editor: Editor): void {
   beforeChange(editor);
   session(editor).didAutoindent = false;
   const step = inIndent ? shiftwidth : tabstop;
-  insertText(editor, " ".repeat(step - (editor.virtcol() % step)));
+  let temp = step - (editor.virtcol() % step);
+  // In Replace mode only the first space replaces a character.
+  insChar(editor, " ");
+  while (--temp > 0) {
+    insertText(editor, " ");
+    if (replacing(editor)) pushReplace(editor, null);
+  }
   if (!expandtab) spacesToTabs(editor);
 }
 
@@ -311,6 +470,11 @@ function spacesToTabs(editor: Editor): void {
   const wantVcol = editor.virtcol();
   let col = cursor.col;
   while (col > 0 && isWhite(line.charAt(col - 1))) col--;
+  // Replace mode leaves the blanks before where it started alone.
+  if (replacing(editor) && cursor.line === s.start.line) {
+    const bytes = byteLength(line.slice(0, col));
+    if (bytes < s.start.col) col += s.start.col - bytes;
+  }
   let vcol = vcolSpan(line, col, tabstop).start;
   // Blanks are single code units, so the run can be edited as an array.
   const blanks = line.slice(0, cursor.col).split("");
@@ -331,9 +495,16 @@ function spacesToTabs(editor: Editor): void {
     vcol += width;
   }
   if (!changed) return;
-  for (; vcol < wantVcol && blanks[col] === " "; col++) vcol++;
+  let replOff = 0;
+  for (; vcol < wantVcol && blanks[col] === " "; col++) {
+    vcol++;
+    replOff++;
+  }
+  const removed = cursor.col - col;
   editor.setText(blanks.slice(0, col).join("") + line.slice(cursor.col));
   cursor.col = col;
+  if (replacing(editor))
+    for (let n = 0; n < removed; n++) replaceJoin(editor, replOff);
 }
 
 /** `<C-g>u`: close the undo block; the next change starts a new one. */
@@ -369,6 +540,12 @@ function escape(editor: Editor): void {
   if (cursor.col !== 0) cursor.col = prevCol(editor.text, cursor.col);
   editor.mode = "normal";
   editor.insert = null;
+  // `.` repeats the command with the keys typed. `r<CR>` has no `<Esc>`.
+  editor.redo = [
+    ...s.redoPrefix,
+    ...s.typed,
+    ...(s.command === "r" ? [] : ["<Esc>"]),
+  ];
   editor.uSync();
 }
 
@@ -417,11 +594,11 @@ export function insertKey(editor: Editor, key: Key): void {
       if (backspace(editor, "char")) record();
       break;
     case "<C-w>":
-      if (!s.replaying) breakUndo(editor);
+      if (!s.replaying && !editor.stuffed) breakUndo(editor);
       if (backspace(editor, "word")) record();
       break;
     case "<C-u>":
-      if (!s.replaying) breakUndo(editor);
+      if (!s.replaying && !editor.stuffed) breakUndo(editor);
       if (backspace(editor, "line")) record();
       break;
     case "<Tab>":

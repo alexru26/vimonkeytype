@@ -1,0 +1,67 @@
+import { expect, test, type Page } from "@playwright/test";
+import { open, presetSettings, press, solveTask } from "./practice";
+
+/** Struck-out text to delete and ghosted text to add, of an edit task. */
+const diff = (page: Page) =>
+  page.locator('[data-testid="deleted"], [data-testid="ghost"]');
+
+test("an editing test shows each change to make, and typing the hints is perfect", async ({
+  page,
+}) => {
+  await presetSettings(page, {
+    groups: ["word-motions", "delete-operator", "change-operator"],
+    test: { mode: "goal", kind: "tasks", count: 4 },
+  });
+  await open(page);
+  for (let n = 0; n < 4; n++) {
+    // An edit task shows the change, and no cell to reach.
+    if ((await page.getByTestId("target").count()) === 0) {
+      await expect(diff(page).first()).toBeVisible();
+    }
+    await solveTask(page);
+  }
+  await expect(page.getByTestId("results")).toBeVisible();
+  await expect(page.getByTestId("efficiency")).toHaveText("100%");
+  await expect(page.getByTestId("results")).toContainText("mistakes0");
+});
+
+test("a change away from the target flashes as a mistake, and undo does not", async ({
+  page,
+}) => {
+  await presetSettings(page, {
+    groups: ["delete-operator", "insert-append"],
+    test: { mode: "goal", kind: "tasks", count: 3 },
+  });
+  await open(page);
+  await expect(diff(page).first()).toBeVisible();
+  const text = await page.locator(".lines").textContent();
+  const buffer = page.locator(".buffer");
+  await expect(buffer).toHaveAttribute("data-mistakes", "0");
+  // Typing in Insert mode is no change yet; leaving it completes one.
+  await press(page, "i", "Q", "Q", "Q");
+  await expect(buffer).toHaveAttribute("data-mistakes", "0");
+  await press(page, "Escape");
+  await expect(buffer).toHaveAttribute("data-mistakes", "1");
+  await expect(page.locator(".mistake-flash")).toHaveCount(1);
+  await expect(page.getByTestId("deleted").first()).toBeVisible();
+  await press(page, "u");
+  await expect(page.locator(".lines")).toHaveText(text ?? "");
+  await expect(buffer).toHaveAttribute("data-mistakes", "1");
+});
+
+test("skills that need a partner say so", async ({ page }) => {
+  await presetSettings(page, { groups: ["word-objects", "dot-repeat"] });
+  await page.goto("/");
+  await expect(page.getByTestId("notice")).toHaveText(
+    "dot repeat and word objects need delete operator, change operator, yank and put, case operators or indent too",
+  );
+
+  await presetSettings(page, {
+    groups: ["basic-movement", "insert-editing"],
+  });
+  await open(page);
+  await expect(page.getByTestId("idle")).toHaveText(
+    "insert-mode editing needs insert and append, open line or change operator too",
+  );
+  await solveTask(page);
+});

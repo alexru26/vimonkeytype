@@ -41,10 +41,21 @@ export interface EditorCase {
   options?: IndentOptions;
 }
 
+/** A register's contents, as Vim's `getreg(name, 1, 1)` and `getregtype()`. */
+export interface RegisterSnapshot {
+  /** `v` for characterwise, `V` for linewise, "" for empty. */
+  type: string;
+  lines: string[];
+}
+
+/** The registers the engine fills: unnamed (`"`), `0` to `9` and `-`. */
+export const REGISTER_NAMES = ['"', ..."0123456789", "-"] as const;
+
 export interface EditorSnapshot {
   lines: string[];
   cursor: Position;
   mode: Mode;
+  registers: Record<string, RegisterSnapshot>;
 }
 
 export interface EditorDriver {

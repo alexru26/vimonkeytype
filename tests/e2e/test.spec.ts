@@ -37,6 +37,8 @@ test("a first visit practices basic and word motions for 30 seconds with hints",
 test("a goal test ends after its tasks, then shows and stores the results", async ({
   page,
 }) => {
+  // Ten tasks and a second test take a while on a busy machine.
+  test.slow();
   await presetSettings(page, {
     groups: ["basic-movement", "word-motions", "find-in-line"],
     test: { mode: "goal", kind: "tasks", count: 10 },
@@ -81,6 +83,10 @@ test("a time test counts down from the first key and ends on time", async ({
   await presetSettings(page, { test: { mode: "time", seconds: 15 } });
   await page.clock.install();
   await open(page);
+  // Only `runFor` moves the time from here, so a slow machine typing the
+  // hints does not use up the test. The jump ahead leaves room for a slow
+  // round trip, since the time flows until the pause.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
   // Nothing runs before the first key.
   await page.clock.runFor(20_000);
   await expect(page.getByTestId("live")).toHaveText("15");
@@ -88,7 +94,7 @@ test("a time test counts down from the first key and ends on time", async ({
   const solved = 2;
   for (let n = 0; n < solved; n++) await solveTask(page);
   await page.clock.runFor(5_000);
-  await expect(page.getByTestId("live")).toHaveText(/^(9|10)$/);
+  await expect(page.getByTestId("live")).toHaveText("10");
   await expect(bar(page)).toHaveCSS("opacity", "0");
   await page.clock.runFor(11_000);
   await expect(page.getByTestId("results")).toBeVisible();
@@ -268,11 +274,11 @@ test("categories without tasks yet say so, and a click outside closes them", asy
   page,
 }) => {
   await open(page);
-  const editing = bar(page).getByRole("button", { name: "editing" });
-  await expect(editing).toHaveAttribute("data-available", "false");
-  await editing.click();
-  const picker = page.getByRole("dialog", { name: "editing skills" });
-  await expect(picker).toContainText("editing tasks come in a later milestone");
+  const visual = bar(page).getByRole("button", { name: "visual" });
+  await expect(visual).toHaveAttribute("data-available", "false");
+  await visual.click();
+  const picker = page.getByRole("dialog", { name: "visual skills" });
+  await expect(picker).toContainText("visual tasks come in a later milestone");
   // Another category's button switches the panel.
   await bar(page).getByRole("button", { name: "movement" }).click();
   await expect(
@@ -358,16 +364,22 @@ test("hints slides straight to its new place when the options change", async ({
     .getByRole("button", { name: "hints", exact: true })
     .locator("..");
   for (const name of ["goal", "time", "unlimited", "goal", "document"]) {
-    // Record where hints is on every frame while the options change.
+    // Record where hints is on every frame while the options change, until
+    // it has rested for a while after moving.
     const path = hints.evaluate(
       (el) =>
         new Promise<number[]>((resolve) => {
           const xs: number[] = [];
           const start = performance.now();
+          let moved = start;
           const frame = (): void => {
-            xs.push(el.getBoundingClientRect().x);
-            if (performance.now() - start < 600) requestAnimationFrame(frame);
-            else resolve(xs);
+            const now = performance.now();
+            const x = el.getBoundingClientRect().x;
+            if (xs.length > 0 && x !== xs.at(-1)) moved = now;
+            xs.push(x);
+            const settled = moved > start && now - moved > 300;
+            if (settled || now - start > 5_000) resolve(xs);
+            else requestAnimationFrame(frame);
           };
           requestAnimationFrame(frame);
         }),

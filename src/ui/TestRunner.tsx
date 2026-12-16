@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -11,7 +12,7 @@ import {
 } from "react";
 import { saveResult } from "@/storage/results";
 import type { Settings } from "@/storage/settings";
-import { TASKS_PER_TEXT, type MoveTask } from "@/tasks/movement";
+import { TASKS_PER_TEXT } from "@/tasks/movement";
 import {
   addTasks,
   blockedMessage,
@@ -20,12 +21,18 @@ import {
   goalCount,
   newSession,
   pressKey,
+  resolved,
   results,
+  staleHint,
   tick,
   type Session,
 } from "@/tasks/session";
-import type { Key } from "@/vim";
+import type { Resolved } from "@/tasks/stream";
+import { sameLines, type Task } from "@/tasks/task";
+import type { Key, Position } from "@/vim";
 import { Buffer, type MarkKind } from "./Buffer";
+import { lineDiffs } from "./diffView";
+import { idleNotice } from "./idle";
 import { HintStrip } from "./HintStrip";
 import { ResultsView } from "./ResultsView";
 import { toVimKey } from "./keyboard";
@@ -45,7 +52,13 @@ interface RunState {
 }
 
 type Action =
-  | { type: "tasks"; tasks: readonly MoveTask[] }
+  | { type: "tasks"; tasks: readonly Task[] }
+  | {
+      type: "resolved";
+      index: number;
+      from: Position;
+      result: Resolved | null;
+    }
   | { type: "error"; noTask: boolean }
   | { type: "key"; key: Key; now: number }
   | { type: "tick"; now: number };
@@ -54,6 +67,16 @@ function reducer(state: RunState, action: Action): RunState {
   switch (action.type) {
     case "tasks":
       return { ...state, session: addTasks(state.session, action.tasks) };
+    case "resolved":
+      return {
+        ...state,
+        session: resolved(
+          state.session,
+          action.index,
+          action.from,
+          action.result,
+        ),
+      };
     case "error":
       return { ...state, error: { noTask: action.noTask } };
     case "key":
@@ -138,6 +161,7 @@ export function TestRunner({
       if (message.session !== id) return;
       if (message.type === "tasks")
         dispatch({ type: "tasks", tasks: message.tasks });
+      else if (message.type === "resolved") dispatch(message);
       else dispatch({ type: "error", noTask: message.noTask });
     });
     client.send({
@@ -165,6 +189,27 @@ export function TestRunner({
     });
     requestedRef.current = want;
   }, [want, isDocument]);
+
+  // Solve a task again when the cursor starts it from somewhere unplanned.
+  const resolving = session.resolving;
+  const tasks = session.tasks;
+  const sentRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (sessionRef.current === 0) return;
+    for (const { index, from } of resolving) {
+      const key = `${index}:${from.line}:${from.col}`;
+      const task = tasks[index];
+      if (!task || sentRef.current.has(key)) continue;
+      sentRef.current.add(key);
+      taskClient().send({
+        type: "resolve",
+        session: sessionRef.current,
+        index,
+        task,
+        from,
+      });
+    }
+  }, [resolving, tasks]);
 
   // Count down a time test.
   const running = session.phase === "running";
@@ -229,12 +274,28 @@ export function TestRunner({
 
   const task = currentTask(session);
   const marks = new Map<string, MarkKind>();
-  if (isDocument) {
+  if (isDocument && task) {
+    // The targets still to come on this text, up to the next edit.
     for (const upcoming of session.tasks.slice(session.index + 1)) {
+      if (upcoming.kind !== "move" || !sameLines(upcoming.lines, task.lines))
+        break;
       marks.set(`${upcoming.target.line}:${upcoming.target.col}`, "upcoming");
     }
   }
-  if (task) marks.set(`${task.target.line}:${task.target.col}`, "target");
+  if (task?.kind === "move") {
+    marks.set(`${task.target.line}:${task.target.col}`, "target");
+  }
+  const editorLines = session.editor?.lines;
+  const editTarget = task?.kind === "edit" ? task.target : null;
+  const diffs = useMemo(
+    () =>
+      editorLines && editTarget
+        ? lineDiffs(editorLines, editTarget)
+        : undefined,
+    [editorLines, editTarget],
+  );
+  const idle = useMemo(() => idleNotice(settings.groups), [settings.groups]);
+  const stale = staleHint(session) !== null;
 
   // The text the editor shows: a new one fades in.
   const textId =
@@ -248,7 +309,8 @@ export function TestRunner({
         {settings.groups.length === 0
           ? "choose at least one skill to practice"
           : state.error.noTask
-            ? "these skills cannot make tasks on their own. add another skill"
+            ? (idle ??
+              "these skills cannot make tasks on their own. add another skill")
             : "something went wrong making tasks. alt+r tries again"}
       </p>
     );
@@ -266,7 +328,9 @@ export function TestRunner({
               state={session.editor}
               focused={focused}
               marks={marks}
+              diffs={diffs}
               textId={textId}
+              flash={session.mistakeSerial}
             />
           ) : (
             <p className="notice loading">making tasks</p>
@@ -277,7 +341,10 @@ export function TestRunner({
         </div>
         <div className="hint-row">
           {session.hints && (
-            <HintStrip key={session.index} steps={task?.hint ?? null} />
+            <HintStrip
+              key={`${session.index}${stale ? "-stale" : ""}`}
+              steps={stale ? null : (task?.hint ?? null)}
+            />
           )}
           <p
             className="blocked"
@@ -287,6 +354,11 @@ export function TestRunner({
             {session.blocked && blockedMessage(session.blocked)}
           </p>
         </div>
+        {idle && (
+          <p className="idle" data-testid="idle">
+            {idle}
+          </p>
+        )}
       </>
     );
   }

@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { attach } from "neovim";
-import type {
-  EditorCase,
-  EditorDriver,
-  EditorSnapshot,
-  Mode,
+import {
+  REGISTER_NAMES,
+  type EditorCase,
+  type EditorDriver,
+  type EditorSnapshot,
+  type Mode,
+  type RegisterSnapshot,
 } from "./editor-driver";
 
 /**
@@ -26,12 +28,21 @@ vim.api.nvim_win_set_cursor(0, { row + 1, byte_col })
 `;
 
 const READ_STATE_LUA = `
+local names = ...
 local cursor = vim.api.nvim_win_get_cursor(0)
+local registers = {}
+for _, name in ipairs(names) do
+  registers[name] = {
+    type = vim.fn.getregtype(name),
+    lines = vim.fn.getreg(name, 1, 1),
+  }
+end
 return {
   lines = vim.api.nvim_buf_get_lines(0, 0, -1, true),
   row = cursor[1] - 1,
   byte_col = cursor[2],
   mode = vim.api.nvim_get_mode().mode,
+  registers = registers,
 }
 `;
 
@@ -40,6 +51,7 @@ interface RawResult {
   row: number;
   byte_col: number;
   mode: string;
+  registers: Record<string, RegisterSnapshot>;
 }
 
 function byteColToCol(line: string, byteCol: number): number {
@@ -86,6 +98,7 @@ async function runInFreshNvim({
     proc.once("error", reject);
   });
   const nvim = attach({ proc });
+  let blocked = false;
   try {
     await nvim.lua(SETUP_LUA, [
       lines,
@@ -106,15 +119,35 @@ async function runInFreshNvim({
     // expanded mapping. So `fx%` with no `x` on the line drops the `%`,
     // while a person typing it sees `%` run. Cases avoid that sequence.
     await nvim.input(keys);
-    const raw = (await nvim.lua(READ_STATE_LUA)) as RawResult;
+    // Waiting for the rest of a command (`d2`, `di`, `dg`), Neovim reads keys
+    // without serving requests, so only the fast nvim_get_mode answers.
+    if ((await nvim.mode).blocking) {
+      blocked = true;
+      throw new Error(`Neovim is blocked mid-command after ${keys}`);
+    }
+    const raw = (await nvim.lua(READ_STATE_LUA, [
+      [...REGISTER_NAMES],
+    ])) as RawResult;
     const endLine = raw.lines[raw.row] ?? "";
+    const registers: Record<string, RegisterSnapshot> = {};
+    for (const name of REGISTER_NAMES) {
+      const register = raw.registers[name];
+      registers[name] = {
+        type: register?.type ?? "",
+        // An empty Lua table comes back as an object, not an array.
+        lines: Array.isArray(register?.lines) ? register.lines : [],
+      };
+    }
     return {
       lines: raw.lines,
       cursor: { line: raw.row, col: byteColToCol(endLine, raw.byte_col) },
       mode: toMode(raw.mode),
+      registers,
     };
   } finally {
-    nvim.quit();
+    // A blocked Neovim would not handle a quit request either.
+    if (blocked) proc.kill();
+    else nvim.quit();
     await exited;
   }
 }

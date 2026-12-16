@@ -229,6 +229,44 @@ int main() {
 `),
   },
   {
+    id: "html-signup",
+    kind: "code",
+    language: "html",
+    lines: text(`
+<form class="signup" action="/join" method="post">
+  <h2>Join the club</h2>
+  <label for="name">Name</label>
+  <input id="name" name="name" type="text" required>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email">
+  <p class="note">We send <em>one</em> letter a month.</p>
+  <button type="submit">Sign up</button>
+</form>
+`),
+  },
+  {
+    id: "jsx-card",
+    kind: "code",
+    language: "jsx",
+    lines: text(`
+export function Card({ title, items, onOpen }) {
+  return (
+    <section className="card">
+      <h3 onClick={() => onOpen(title)}>{title}</h3>
+      <ul>
+        {items.map((item) => (
+          <li key={item.id}>
+            <span className="name">{item.name}</span>
+            <b>{item.count}</b>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+`),
+  },
+  {
     id: "prose-moby-dick",
     kind: "prose",
     language: "english",
@@ -322,6 +360,12 @@ export interface TextFeatures {
   readonly paragraphs: boolean;
   /** Several sentences for `(` and `)`. */
   readonly sentences: boolean;
+  /** Quoted strings for the quote objects. */
+  readonly quotes: boolean;
+  /** Markup tags for `it` and `at`. */
+  readonly tags: boolean;
+  /** Numbers for `<C-a>` and `<C-x>`. */
+  readonly numbers: boolean;
 }
 
 export function features(lines: readonly string[]): TextFeatures {
@@ -331,5 +375,8 @@ export function features(lines: readonly string[]): TextFeatures {
     brackets: /[()[\]{}]/.test(joined),
     paragraphs: blocks.length >= 2,
     sentences: (joined.match(/[.!?]["')\]]*(\s|$)/g) ?? []).length >= 3,
+    quotes: lines.some((line) => /(["'`]).*?\1/.test(line)),
+    tags: /<([A-Za-z][\w-]*)[^<>]*>[^]*?<\/\1>/.test(joined),
+    numbers: /\d/.test(joined),
   };
 }

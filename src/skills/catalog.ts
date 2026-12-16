@@ -26,7 +26,23 @@ export type GroupId =
   | "sentences-paragraphs"
   | "matching-pair"
   | "insert-append"
-  | "open-line";
+  | "open-line"
+  | "insert-editing"
+  | "single-chars"
+  | "replace-mode"
+  | "delete-operator"
+  | "change-operator"
+  | "yank-put"
+  | "join"
+  | "case-operators"
+  | "indent"
+  | "dot-repeat"
+  | "increment"
+  | "word-objects"
+  | "quote-objects"
+  | "bracket-objects"
+  | "tag-objects"
+  | "sentence-objects";
 
 export interface SkillGroup {
   readonly id: GroupId;
@@ -128,6 +144,118 @@ export const GROUPS: readonly SkillGroup[] = [
     section: "insert text",
     keys: ["o", "O"],
   },
+  {
+    id: "insert-editing",
+    category: "insertion",
+    name: "insert-mode editing",
+    section: "in insert mode",
+    keys: ["<C-w>", "<C-u>", "<C-h>"],
+  },
+  {
+    id: "delete-operator",
+    category: "editing",
+    name: "delete operator",
+    section: "operators",
+    keys: ["d", "dd", "D"],
+  },
+  {
+    id: "change-operator",
+    category: "editing",
+    name: "change operator",
+    section: "operators",
+    keys: ["c", "cc", "C", "s", "S"],
+  },
+  {
+    id: "yank-put",
+    category: "editing",
+    name: "yank and put",
+    section: "operators",
+    keys: ["y", "yy", "Y", "p", "P"],
+  },
+  {
+    id: "case-operators",
+    category: "editing",
+    name: "case operators",
+    section: "operators",
+    keys: ["gu", "gU", "g~", "guu", "gUU", "g~~"],
+  },
+  {
+    id: "indent",
+    category: "editing",
+    name: "indent",
+    section: "operators",
+    keys: [">", "<", ">>", "<<"],
+  },
+  {
+    id: "single-chars",
+    category: "editing",
+    name: "single characters",
+    section: "small edits",
+    keys: ["x", "X", "r", "~"],
+  },
+  {
+    id: "replace-mode",
+    category: "editing",
+    name: "replace mode",
+    section: "small edits",
+    keys: ["R"],
+  },
+  {
+    id: "join",
+    category: "editing",
+    name: "join",
+    section: "small edits",
+    keys: ["J", "gJ"],
+  },
+  {
+    id: "increment",
+    category: "editing",
+    name: "increment and decrement",
+    section: "small edits",
+    keys: ["<C-a>", "<C-x>"],
+  },
+  {
+    id: "dot-repeat",
+    category: "editing",
+    name: "dot repeat",
+    section: "repeat",
+    keys: ["."],
+  },
+  {
+    id: "word-objects",
+    category: "text-objects",
+    name: "word objects",
+    section: "words and sentences",
+    keys: ["iw", "aw", "iW", "aW"],
+  },
+  {
+    id: "sentence-objects",
+    category: "text-objects",
+    name: "sentence and paragraph objects",
+    section: "words and sentences",
+    keys: ["is", "as", "ip", "ap"],
+  },
+  {
+    id: "quote-objects",
+    category: "text-objects",
+    name: "quote objects",
+    section: "pairs",
+    keys: ['i"', 'a"', "i'", "a'", "i`", "a`"],
+  },
+  {
+    id: "bracket-objects",
+    category: "text-objects",
+    name: "bracket objects",
+    section: "pairs",
+    keys: ["i(", "a(", "i[", "a[", "i{", "a{", "i<", "a<"],
+  },
+  {
+    id: "tag-objects",
+    category: "text-objects",
+    name: "tag objects",
+    section: "pairs",
+    keys: ["it", "at"],
+  },
 ];
 
 const BY_ID = new Map(GROUPS.map((group) => [group.id, group]));
@@ -150,6 +278,8 @@ export type CountKind =
   | "line"
   /** The count is a percentage of the file (`50%`). */
   | "percent"
+  /** The count is an amount added or subtracted (`5<C-a>`). */
+  | "amount"
   /** The count does nothing (`0` cannot take one, `^` ignores it). */
   | "none";
 
@@ -272,6 +402,70 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   O: { group: "open-line", count: "repeat", rank: 2 },
   u: { group: null, count: "repeat", rank: 1 },
   "<C-r>": { group: null, count: "repeat", rank: 1 },
+  d: { group: "delete-operator", count: "repeat", rank: 2 },
+  D: { group: "delete-operator", count: "repeat", countsLines: true, rank: 2 },
+  c: { group: "change-operator", count: "repeat", rank: 2 },
+  C: { group: "change-operator", count: "repeat", countsLines: true, rank: 2 },
+  s: { group: "change-operator", count: "repeat", rank: 2 },
+  S: { group: "change-operator", count: "repeat", countsLines: true, rank: 2 },
+  y: { group: "yank-put", count: "repeat", rank: 2 },
+  Y: { group: "yank-put", count: "repeat", countsLines: true, rank: 2 },
+  p: { group: "yank-put", count: "repeat", rank: 2 },
+  P: { group: "yank-put", count: "repeat", rank: 2 },
+  "g~": { group: "case-operators", count: "repeat", rank: 4 },
+  gu: { group: "case-operators", count: "repeat", rank: 3 },
+  gU: { group: "case-operators", count: "repeat", rank: 3 },
+  ">": { group: "indent", count: "repeat", rank: 2 },
+  "<": { group: "indent", count: "repeat", rank: 2 },
+  x: { group: "single-chars", count: "repeat", rank: 1 },
+  X: { group: "single-chars", count: "repeat", rank: 2 },
+  r: { group: "single-chars", count: "repeat", rank: 2 },
+  "~": { group: "single-chars", count: "repeat", rank: 2 },
+  R: { group: "replace-mode", count: "repeat", rank: 3 },
+  J: { group: "join", count: "repeat", countsLines: true, rank: 2 },
+  gJ: { group: "join", count: "repeat", countsLines: true, rank: 4 },
+  "<C-a>": { group: "increment", count: "amount", rank: 2 },
+  "<C-x>": { group: "increment", count: "amount", rank: 2 },
+  ".": { group: "dot-repeat", count: "repeat", rank: 1 },
+  iw: { group: "word-objects", count: "repeat", rank: 2 },
+  aw: { group: "word-objects", count: "repeat", rank: 2 },
+  iW: { group: "word-objects", count: "repeat", rank: 3 },
+  aW: { group: "word-objects", count: "repeat", rank: 3 },
+  is: { group: "sentence-objects", count: "repeat", rank: 3 },
+  as: { group: "sentence-objects", count: "repeat", rank: 3 },
+  ip: { group: "sentence-objects", count: "repeat", rank: 3 },
+  ap: { group: "sentence-objects", count: "repeat", rank: 3 },
+  'i"': { group: "quote-objects", count: "none", rank: 2 },
+  'a"': { group: "quote-objects", count: "none", rank: 2 },
+  "i'": { group: "quote-objects", count: "none", rank: 2 },
+  "a'": { group: "quote-objects", count: "none", rank: 2 },
+  "i`": { group: "quote-objects", count: "none", rank: 3 },
+  "a`": { group: "quote-objects", count: "none", rank: 3 },
+  "i(": { group: "bracket-objects", count: "repeat", rank: 2 },
+  "a(": { group: "bracket-objects", count: "repeat", rank: 2 },
+  "i)": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  "a)": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  ib: { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  ab: { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  "i[": { group: "bracket-objects", count: "repeat", rank: 2 },
+  "a[": { group: "bracket-objects", count: "repeat", rank: 2 },
+  "i]": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  "a]": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  "i{": { group: "bracket-objects", count: "repeat", rank: 2 },
+  "a{": { group: "bracket-objects", count: "repeat", rank: 2 },
+  "i}": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  "a}": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  iB: { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  aB: { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  "i<": { group: "bracket-objects", count: "repeat", rank: 2 },
+  "a<": { group: "bracket-objects", count: "repeat", rank: 2 },
+  "i>": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  "a>": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
+  it: { group: "tag-objects", count: "repeat", rank: 2 },
+  at: { group: "tag-objects", count: "repeat", rank: 2 },
+  "i_<C-w>": { group: "insert-editing", count: "none", rank: 1 },
+  "i_<C-u>": { group: "insert-editing", count: "none", rank: 1 },
+  "i_<C-h>": { group: "insert-editing", count: "none", rank: 1 },
 };
 
 /** The commands of the given groups, plus those that are always allowed. */
@@ -287,10 +481,8 @@ export function allowedCommands(
   );
 }
 
-/** Groups the M2 skill picker offers: movement only. */
-export const PRACTICE_GROUPS: readonly SkillGroup[] = GROUPS.filter(
-  (g) => g.category === "movement",
-);
+/** Groups tasks can practice: every group in the catalog so far. */
+export const PRACTICE_GROUPS: readonly SkillGroup[] = GROUPS;
 
 /** The groups of a category that tasks can practice today. */
 export function practiceGroups(category: CategoryId): readonly SkillGroup[] {
