@@ -333,7 +333,7 @@ test("the test types stay in place while hints slides along beside the options",
     await expect
       .poll(() =>
         page
-          .locator(".reveal, .bar-options")
+          .locator(".bar-stack, .bar-options")
           .evaluateAll((all) =>
             all.every((r) => r.getAnimations().length === 0),
           ),
@@ -348,6 +348,41 @@ test("the test types stay in place while hints slides along beside the options",
   }
   for (const gap of Object.values(gaps)) expect(gap).toBeCloseTo(gaps.time!, 0);
   expect(gaps.time).toBeGreaterThan(0);
+});
+
+test("hints slides straight to its new place when the options change", async ({
+  page,
+}) => {
+  await open(page);
+  const hints = bar(page)
+    .getByRole("button", { name: "hints", exact: true })
+    .locator("..");
+  for (const name of ["goal", "time", "unlimited", "goal", "document"]) {
+    // Record where hints is on every frame while the options change.
+    const path = hints.evaluate(
+      (el) =>
+        new Promise<number[]>((resolve) => {
+          const xs: number[] = [];
+          const start = performance.now();
+          const frame = (): void => {
+            xs.push(el.getBoundingClientRect().x);
+            if (performance.now() - start < 600) requestAnimationFrame(frame);
+            else resolve(xs);
+          };
+          requestAnimationFrame(frame);
+        }),
+    );
+    await bar(page).getByRole("button", { name, exact: true }).click();
+    const xs = await path;
+    const moves = xs.slice(1).map((x, i) => x - xs[i]!);
+    const direction = Math.sign(xs.at(-1)! - xs[0]!);
+    expect(direction, `${name} moves hints`).not.toBe(0);
+    // Never back the other way, as it did when the sets' widths raced.
+    expect(
+      moves.filter((m) => Math.sign(m) === -direction && Math.abs(m) > 0.5),
+      `${name}: ${xs.map(Math.round).join(" ")}`,
+    ).toEqual([]);
+  }
 });
 
 for (const [width, height] of [

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CATEGORIES, practiceGroups, type CategoryId } from "@/skills/catalog";
 import { MAX_SECONDS, MAX_TASKS, type Settings } from "@/storage/settings";
 import {
@@ -40,15 +40,63 @@ function Option({
 }
 
 /**
- * Shows its children when open. Opening and closing animate the width, so
- * what follows slides instead of jumping.
+ * Options that fade in when open and out when closed. They keep their full
+ * width either way; the stack around them decides how much shows.
  */
-function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+function Shown({
+  open,
+  className,
+  children,
+}: {
+  open: boolean;
+  className: string;
+  children: ReactNode;
+}) {
   return (
-    <span className="reveal" data-open={open} aria-hidden={!open} inert={!open}>
-      <span className="reveal-inner">{children}</span>
+    <span
+      className={className}
+      data-open={open}
+      aria-hidden={!open}
+      inert={!open}
+    >
+      {children}
     </span>
   );
+}
+
+/**
+ * How wide the option stack should be: the open set's width, less a closed
+ * tail at its end, or nothing when no set is open.
+ */
+function stackWidth(stack: HTMLElement): number {
+  const set = stack.querySelector<HTMLElement>(':scope > [data-open="true"]');
+  if (!set) return 0;
+  const tail = set.querySelector<HTMLElement>('.bar-tail[data-open="false"]');
+  const width = (el: HTMLElement | null): number =>
+    el?.getBoundingClientRect().width ?? 0;
+  return width(set) - width(tail);
+}
+
+/**
+ * Sizes the option stack to what it should show. The width animates in CSS
+ * straight from the old size to the new one, so the hints pill after it
+ * slides in one smooth motion rather than following each set's fade.
+ */
+function useStackWidth(shown: string) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const stack = ref.current;
+    if (!stack) return;
+    const size = (): void => {
+      stack.style.width = `${stackWidth(stack)}px`;
+    };
+    size();
+    // A custom number box or a late font changes the sets' widths.
+    const observer = new ResizeObserver(size);
+    for (const set of stack.children) observer.observe(set);
+    return () => observer.disconnect();
+  }, [shown]);
+  return ref;
 }
 
 /** Types a custom number in place; Enter applies, Esc or leaving cancels. */
@@ -131,6 +179,7 @@ export function TestBar({
   const seconds = time ? test.seconds : 30;
   const preset = (n: number): n is DocumentSize =>
     (GOAL_PRESETS as readonly number[]).includes(n);
+  const stackRef = useStackWidth(`${test.mode} ${document}`);
 
   return (
     <div
@@ -188,8 +237,8 @@ export function TestBar({
       </div>
       <div className="bar-side bar-right">
         <div className="bar-group bar-options" data-empty={!time && !goal}>
-          <span className="bar-stack">
-            <Reveal open={time}>
+          <span className="bar-stack" ref={stackRef}>
+            <Shown open={time} className="bar-set">
               {TIME_PRESETS.map((s) => (
                 <Option
                   key={s}
@@ -207,8 +256,8 @@ export function TestBar({
                 onApply={(s) => setTest({ mode: "time", seconds: s })}
                 onDone={onDone}
               />
-            </Reveal>
-            <Reveal open={goal}>
+            </Shown>
+            <Shown open={goal} className="bar-set">
               <Option
                 active={!document}
                 onPick={() => setTest({ mode: "goal", kind: "tasks", count })}
@@ -243,7 +292,7 @@ export function TestBar({
                   {n}
                 </Option>
               ))}
-              <Reveal open={!document}>
+              <Shown open={!document} className="bar-tail">
                 <CustomNumber
                   value={count}
                   max={MAX_TASKS}
@@ -254,8 +303,8 @@ export function TestBar({
                   }
                   onDone={onDone}
                 />
-              </Reveal>
-            </Reveal>
+              </Shown>
+            </Shown>
           </span>
         </div>
         <div className="bar-group">

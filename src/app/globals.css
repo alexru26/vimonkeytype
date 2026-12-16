@@ -409,34 +409,38 @@ kbd {
   opacity: 0;
 }
 
-/* Both option sets share one place and cross-fade. */
+/* Both option sets share one place and cross-fade at full width. The
+   stack's width, set from script, animates straight to the open set's, and
+   anything past it is clipped, so what follows slides without a detour. */
 .bar-stack {
   display: grid;
+  overflow: hidden;
+  transition: width 0.25s ease;
 }
 
-.bar-stack > .reveal {
+.bar-set {
   grid-area: 1 / 1;
-}
-
-.reveal {
-  display: inline-grid;
-  grid-template-columns: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-columns 0.25s ease,
-    opacity 0.2s ease;
-}
-
-.reveal[data-open="true"] {
-  grid-template-columns: 1fr;
-  opacity: 1;
-}
-
-.reveal-inner {
+  justify-self: start;
   display: flex;
   align-items: center;
-  min-width: 0;
-  overflow: hidden;
+  width: max-content;
+}
+
+.bar-set,
+.bar-tail {
+  transition:
+    opacity 0.2s ease,
+    visibility 0.2s;
+}
+
+.bar-tail {
+  display: flex;
+}
+
+.bar-set[data-open="false"],
+.bar-tail[data-open="false"] {
+  opacity: 0;
+  visibility: hidden;
 }
 
 .bar-option {
