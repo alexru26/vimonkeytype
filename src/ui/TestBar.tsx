@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { group } from "@/skills/catalog";
+import { CATEGORIES, practiceGroups, type CategoryId } from "@/skills/catalog";
 import { MAX_SECONDS, MAX_TASKS, type Settings } from "@/storage/settings";
 import {
   GOAL_PRESETS,
@@ -109,12 +109,15 @@ function CustomNumber({
 export function TestBar({
   settings,
   onChange,
-  onOpenSkills,
+  openCategory,
+  onToggleCategory,
   onDone,
 }: {
   settings: Settings;
   onChange: (change: Partial<Settings>) => void;
-  onOpenSkills: () => void;
+  /** The category whose skills panel is open, if any. */
+  openCategory: CategoryId | null;
+  onToggleCategory: (category: CategoryId) => void;
   /** Called when a control gives keyboard focus back. */
   onDone: () => void;
 }) {
@@ -141,19 +144,37 @@ export function TestBar({
       <div className="bar-side bar-left">
         <div className="bar-group">
           <Option
-            active={false}
-            onPick={onOpenSkills}
-            label="choose skills"
-            title={settings.groups.map((g) => group(g).name).join(", ")}
-          >
-            skills
-          </Option>
-          <Option
             active={settings.hints}
             onPick={() => onChange({ hints: !settings.hints })}
           >
             hints
           </Option>
+        </div>
+        <div className="bar-group bar-categories">
+          {CATEGORIES.map((category) => {
+            const groups = practiceGroups(category.id);
+            const chosen = groups.filter((g) => settings.groups.includes(g.id));
+            return (
+              <button
+                key={category.id}
+                type="button"
+                className="bar-option bar-category"
+                aria-expanded={openCategory === category.id}
+                aria-haspopup="dialog"
+                data-chosen={chosen.length > 0}
+                data-available={groups.length > 0}
+                title={
+                  groups.length === 0
+                    ? "coming in a later milestone"
+                    : chosen.map((g) => g.name).join(", ") || "none chosen"
+                }
+                tabIndex={-1}
+                onClick={() => onToggleCategory(category.id)}
+              >
+                {category.name}
+              </button>
+            );
+          })}
         </div>
       </div>
       <div className="bar-group bar-modes">

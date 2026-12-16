@@ -145,7 +145,6 @@ kbd {
   display: flex;
   justify-content: center;
   width: 100%;
-  transition: opacity 0.15s ease;
 }
 
 .runner[data-fading="true"] {
@@ -359,9 +358,10 @@ kbd {
 
 .test-bar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   column-gap: 0.5rem;
+  width: 100%;
   font-size: 0.8125rem;
   transition: opacity 0.25s ease;
 }
@@ -373,6 +373,8 @@ kbd {
 }
 
 .bar-left {
+  display: flex;
+  gap: 0.5rem;
   justify-self: end;
 }
 
@@ -476,12 +478,18 @@ kbd {
 }
 
 /* Too narrow for three columns: the groups wrap, centered. */
-@media (max-width: 52rem) {
-  .test-bar {
+@media (max-width: 76rem) {
+  .test-bar,
+  .bar-left {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 0.4rem 0.5rem;
+  }
+
+  .bar-group {
+    flex-wrap: wrap;
+    justify-content: center;
   }
 }
 
@@ -673,42 +681,77 @@ kbd {
   color: var(--muted);
 }
 
-/* Skill picker */
+/* Skill picker: each category is a button in the test bar, and its skills
+   drop down in a panel below the bar. */
+
+.bar-area {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.bar-categories {
+  gap: 0.1rem;
+}
+
+.bar-category[data-chosen="true"] {
+  color: var(--link);
+}
+
+.bar-category[data-available="false"] {
+  opacity: 0.5;
+}
+
+.bar-category[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--fg) 10%, transparent);
+  border-radius: 0.35rem;
+}
+
+/* The test steps back while skills are picked. */
+.runner {
+  transition: opacity 0.15s ease;
+}
+
+.practice-screen[data-picking="true"] .runner {
+  opacity: 0.25;
+}
 
 .skill-picker {
-  width: min(92vw, 34rem);
-  padding: 0;
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 50%;
+  z-index: 10;
+  width: min(100%, 50rem);
+  max-height: calc(100dvh - 9rem);
+  overflow-y: auto;
   color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-}
-
-.skill-picker:focus {
+  background: var(--accent-bg);
+  border: 1px solid color-mix(in oklab, var(--border) 40%, transparent);
+  border-radius: 0.75rem;
+  box-shadow: 0 1rem 2.5rem color-mix(in oklab, #000 25%, transparent);
   outline: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -0.5rem);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease,
+    visibility 0.18s;
 }
 
-.skill-picker :focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
-  border-radius: 0.2em;
-}
-
-.skill-picker::backdrop {
-  background: color-mix(in oklab, var(--bg) 70%, transparent);
+.skill-picker[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
 }
 
 .picker-body {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  padding: 1.25rem 1.5rem;
-}
-
-.picker-category ul {
-  margin: 0.5rem 0 0;
-  padding: 0;
-  list-style: none;
+  gap: 1.25rem;
+  padding: 1.5rem 1.75rem 1.25rem;
+  animation: fade-in 0.15s ease-out;
 }
 
 .picker-header {
@@ -719,60 +762,134 @@ kbd {
 
 .picker-header h2 {
   margin: 0 auto 0 0;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--link);
+  font-size: 1.125rem;
+  font-weight: 700;
 }
 
-.picker-link,
-.picker-done {
+.picker-link {
   font: inherit;
   font-size: 0.8125rem;
   color: var(--muted);
   background: transparent;
   border: 0;
   cursor: pointer;
+  transition: color 0.15s ease;
 }
 
-.picker-link:hover,
-.picker-done:hover {
+.picker-link:hover {
   color: var(--fg);
 }
 
+.picker-section h3 {
+  margin: 0 0 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--link);
+}
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: 1rem 2rem;
+  margin: 0;
+  padding: 0 0 0 0.25rem;
+  list-style: none;
+}
+
+/* A checkbox, the group's name beside it and its keys below the name. */
 .picker-group {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto 1fr;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.3rem 0;
+  gap: 0.5rem 0.75rem;
   cursor: pointer;
 }
 
-.picker-group input {
-  accent-color: var(--link);
+/* The real checkbox sits, invisible, in the drawn box's place, so clicks
+   and keys reach it. */
+.picker-input {
+  grid-area: 1 / 1;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.picker-check {
+  grid-area: 1 / 1;
+  pointer-events: none;
+  position: relative;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2px solid var(--muted);
+  border-radius: 0.25rem;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.picker-input:checked + .picker-check {
+  background: var(--link);
+  border-color: var(--link);
+}
+
+/* The tick: two borders of a box, turned. */
+.picker-check::after {
+  content: "";
+  position: absolute;
+  left: 0.3rem;
+  top: 0.08rem;
+  width: 0.3rem;
+  height: 0.6rem;
+  border: solid var(--bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) scale(0);
+  transition: transform 0.15s ease;
+}
+
+.picker-input:checked + .picker-check::after {
+  transform: rotate(45deg) scale(1);
+}
+
+.picker-input:focus-visible + .picker-check {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.picker-group:hover .picker-check {
+  border-color: var(--link);
 }
 
 .picker-name {
-  flex: 1;
+  grid-area: 1 / 2;
+  font-size: 1rem;
 }
 
 .picker-keys {
+  grid-area: 2 / 2;
   display: flex;
-  gap: 0.25rem;
-  font-size: 0.8125rem;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.picker-keys kbd {
+  min-width: 2em;
+  padding: 0.2em 0.5em;
+  text-align: center;
+  font-size: 0.9375rem;
+  color: var(--fg);
+  background: var(--bg);
+  border-color: color-mix(in oklab, var(--border) 60%, transparent);
+  border-radius: 0.4em;
+}
+
+.picker-coming {
+  margin: 0;
   color: var(--muted);
 }
 
 .picker-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   font-size: 0.8125rem;
   color: var(--muted);
-}
-
-.picker-done {
-  padding: 0.2em 0.8em;
-  color: var(--link);
-  border: 1px solid color-mix(in oklab, var(--link) 60%, transparent);
-  border-radius: 0.25em;
 }

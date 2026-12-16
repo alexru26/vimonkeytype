@@ -17,9 +17,12 @@ test("a first visit practices basic and word motions for 30 seconds with hints",
   page,
 }) => {
   await open(page);
-  const skills = bar(page).getByRole("button", { name: "choose skills" });
-  await expect(skills).toHaveText("skills");
-  await expect(skills).toHaveAttribute("title", "basic movement, word motions");
+  const movement = bar(page).getByRole("button", { name: "movement" });
+  await expect(movement).toHaveAttribute("data-chosen", "true");
+  await expect(movement).toHaveAttribute(
+    "title",
+    "basic movement, word motions",
+  );
   for (const name of ["hints", "time", "30"]) {
     await expect(
       bar(page).getByRole("button", { name, exact: true }),
@@ -175,20 +178,26 @@ test("the skill picker changes and remembers the practiced skills", async ({
   page,
 }) => {
   await open(page);
-  await bar(page).getByRole("button", { name: "choose skills" }).click();
-  const picker = page.getByRole("dialog", { name: "skills" });
+  const movement = bar(page).getByRole("button", { name: "movement" });
+  await movement.click();
+  await expect(movement).toHaveAttribute("aria-expanded", "true");
+  const picker = page.getByRole("dialog", { name: "movement skills" });
   await expect(picker).toBeVisible();
   await picker.getByRole("checkbox", { name: /find in line/ }).check();
   await picker
     .getByRole("checkbox", { name: /word motions/ })
     .first()
     .uncheck();
-  await picker.getByRole("button", { name: "done" }).click();
+  // The test waits for the panel to close before it restarts.
+  await expect(page.locator('.runner[data-fading="true"]')).toHaveCount(0);
+  await expect(movement).toHaveAttribute(
+    "title",
+    "basic movement, find in line",
+  );
+  await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
+  await expect(movement).toHaveAttribute("aria-expanded", "false");
   await waitForReady(page);
-  await expect(
-    bar(page).getByRole("button", { name: "choose skills" }),
-  ).toHaveAttribute("title", "basic movement, find in line");
 
   // Keys go back to the editor once the picker closes.
   await solveTask(page);
@@ -202,12 +211,33 @@ test("the skill picker changes and remembers the practiced skills", async ({
   ).toMatchObject({ version: 1, groups: ["basic-movement", "find-in-line"] });
 
   // With nothing chosen there is nothing to practice.
-  await bar(page).getByRole("button", { name: "choose skills" }).click();
+  await movement.click();
   await picker.getByRole("button", { name: "none" }).click();
+  await expect(movement).toHaveAttribute("data-chosen", "false");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("notice")).toHaveText(
     "choose at least one skill to practice",
   );
+});
+
+test("categories without tasks yet say so, and a click outside closes them", async ({
+  page,
+}) => {
+  await open(page);
+  const editing = bar(page).getByRole("button", { name: "editing" });
+  await expect(editing).toHaveAttribute("data-available", "false");
+  await editing.click();
+  const picker = page.getByRole("dialog", { name: "editing skills" });
+  await expect(picker).toContainText("editing tasks come in a later milestone");
+  // Another category's button switches the panel.
+  await bar(page).getByRole("button", { name: "movement" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "movement skills" }),
+  ).toBeVisible();
+  await page.getByRole("heading", { level: 1 }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // The editor has the keys again.
+  await solveTask(page);
 });
 
 test("test options pick the type and size, including a custom one", async ({

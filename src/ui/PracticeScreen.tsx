@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { CategoryId } from "@/skills/catalog";
 import type { Settings } from "@/storage/settings";
 import { SkillPicker } from "./SkillPicker";
 import { TestBar } from "./TestBar";
@@ -37,16 +38,17 @@ export function PracticeScreen() {
   const settings = useSettings();
   const hydrated = useHydrated();
   const [restarts, setRestarts] = useState(0);
-  const [picking, setPicking] = useState(false);
+  const [category, setCategory] = useState<CategoryId | null>(null);
+  const picking = category !== null;
   const captureRef = useRef<HTMLTextAreaElement>(null);
 
   // A new test whenever the settings change or a restart is asked for. The
-  // test on screen fades out first, and quick changes in a row (ticking
-  // several skills) start one test, not one each.
+  // test on screen fades out first, and quick changes in a row start one
+  // test, not one each. Skill changes wait for the panel to close.
   const wanted = `${JSON.stringify(settings)}#${restarts}`;
   const [shown, setShown] = useState<Shown | null>(null);
   if (hydrated && shown === null) setShown({ key: wanted, settings });
-  const fading = shown !== null && shown.key !== wanted;
+  const fading = !picking && shown !== null && shown.key !== wanted;
   useEffect(() => {
     if (!fading) return;
     const timer = setTimeout(
@@ -62,15 +64,39 @@ export function PracticeScreen() {
     () => captureRef.current?.focus({ preventScroll: true }),
     [],
   );
+  const closePicker = useCallback(() => {
+    setCategory(null);
+    focus();
+  }, [focus]);
+  const toggleCategory = useCallback(
+    (id: CategoryId) => {
+      if (category === id) closePicker();
+      else setCategory(id);
+    },
+    [category, closePicker],
+  );
 
   return (
-    <div className="practice-screen" data-hydrated={hydrated}>
-      <TestBar
-        settings={settings}
-        onChange={change}
-        onOpenSkills={() => setPicking(true)}
-        onDone={focus}
-      />
+    <div
+      className="practice-screen"
+      data-hydrated={hydrated}
+      data-picking={picking}
+    >
+      <div className="bar-area">
+        <TestBar
+          settings={settings}
+          onChange={change}
+          openCategory={category}
+          onToggleCategory={toggleCategory}
+          onDone={focus}
+        />
+        <SkillPicker
+          category={category}
+          selected={settings.groups}
+          onChange={(groups) => change({ groups })}
+          onClose={closePicker}
+        />
+      </div>
       <div className="runner" data-fading={fading}>
         {shown && (
           <TestRunner
@@ -81,12 +107,6 @@ export function PracticeScreen() {
           />
         )}
       </div>
-      <SkillPicker
-        open={picking}
-        selected={settings.groups}
-        onChange={(groups) => change({ groups })}
-        onClose={() => setPicking(false)}
-      />
     </div>
   );
 }

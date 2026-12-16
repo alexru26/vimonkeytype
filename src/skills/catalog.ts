@@ -33,8 +33,8 @@ export interface SkillGroup {
   readonly category: CategoryId;
   /** Shown in the skill picker. */
   readonly name: string;
-  /** A one or two word name for the compact skill summary. */
-  readonly short: string;
+  /** The heading the group is listed under within its category. */
+  readonly section: string;
   /** The keys listed next to the group, in vim notation. */
   readonly keys: readonly string[];
 }
@@ -44,9 +44,16 @@ export interface Category {
   readonly name: string;
 }
 
+/**
+ * The categories the skill picker offers, in order. Ones without practice
+ * groups yet show as coming in a later milestone.
+ */
 export const CATEGORIES: readonly Category[] = [
   { id: "movement", name: "movement" },
   { id: "insertion", name: "insertion" },
+  { id: "editing", name: "editing" },
+  { id: "text-objects", name: "text objects" },
+  { id: "visual", name: "visual" },
 ];
 
 /** Groups in catalog order. Later milestones add the rest of the plan's catalog. */
@@ -55,70 +62,70 @@ export const GROUPS: readonly SkillGroup[] = [
     id: "basic-movement",
     category: "movement",
     name: "basic movement",
-    short: "basic",
+    section: "basic and word movement",
     keys: ["h", "j", "k", "l", "+", "-"],
   },
   {
     id: "word-motions",
     category: "movement",
     name: "word motions",
-    short: "word",
+    section: "basic and word movement",
     keys: ["w", "b", "e", "ge"],
   },
   {
     id: "bigword-motions",
     category: "movement",
     name: "WORD motions",
-    short: "WORD",
+    section: "basic and word movement",
     keys: ["W", "B", "E", "gE"],
   },
   {
     id: "line-positions",
     category: "movement",
     name: "line positions",
-    short: "line pos",
+    section: "within a line",
     keys: ["0", "^", "$", "g_"],
   },
   {
     id: "find-in-line",
     category: "movement",
     name: "find in line",
-    short: "find",
+    section: "within a line",
     keys: ["f", "F", "t", "T", ";", ","],
   },
   {
     id: "line-jumps",
     category: "movement",
     name: "line jumps",
-    short: "jumps",
+    section: "across lines",
     keys: ["gg", "G", "{n}G"],
   },
   {
     id: "sentences-paragraphs",
     category: "movement",
     name: "sentences and paragraphs",
-    short: "sentence",
+    section: "across lines",
     keys: ["(", ")", "{", "}"],
   },
   {
     id: "matching-pair",
     category: "movement",
     name: "matching pair",
-    short: "pair",
+    section: "across lines",
     keys: ["%"],
   },
   {
     id: "insert-append",
     category: "insertion",
     name: "insert and append",
-    short: "insert",
+    section: "insert text",
     keys: ["i", "a", "I", "A"],
   },
   {
     id: "open-line",
     category: "insertion",
     name: "open line",
-    short: "open",
+    section: "insert text",
     keys: ["o", "O"],
   },
 ];
@@ -284,6 +291,11 @@ export function allowedCommands(
 export const PRACTICE_GROUPS: readonly SkillGroup[] = GROUPS.filter(
   (g) => g.category === "movement",
 );
+
+/** The groups of a category that tasks can practice today. */
+export function practiceGroups(category: CategoryId): readonly SkillGroup[] {
+  return PRACTICE_GROUPS.filter((g) => g.category === category);
+}
 
 /** The selection a first-time visitor starts with. */
 export const DEFAULT_GROUPS: readonly GroupId[] = [
