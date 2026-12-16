@@ -79,6 +79,24 @@ export function SkillPicker({
       tabIndex={-1}
       onKeyDown={(event) => {
         event.stopPropagation();
+        if (event.key === "Tab") {
+          event.preventDefault();
+          const items = [
+            ...event.currentTarget.querySelectorAll<HTMLElement>(
+              "button, input",
+            ),
+          ];
+          const at = items.indexOf(document.activeElement as HTMLElement);
+          const step = event.shiftKey ? -1 : 1;
+          const next =
+            at === -1
+              ? event.shiftKey
+                ? items.length - 1
+                : 0
+              : (at + step + items.length) % items.length;
+          items[next]?.focus();
+          return;
+        }
         if (event.key !== "Escape") return;
         event.preventDefault();
         onClose();

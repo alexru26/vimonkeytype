@@ -64,17 +64,14 @@ export function PracticeScreen() {
     () => captureRef.current?.focus({ preventScroll: true }),
     [],
   );
-  const closePicker = useCallback(() => {
-    setCategory(null);
-    focus();
-  }, [focus]);
+  const closePicker = useCallback(() => setCategory(null), []);
   const toggleCategory = useCallback(
-    (id: CategoryId) => {
-      if (category === id) closePicker();
-      else setCategory(id);
-    },
-    [category, closePicker],
+    (id: CategoryId) => setCategory(category === id ? null : id),
+    [category],
   );
+  useEffect(() => {
+    if (!picking) focus();
+  }, [picking, focus]);
 
   return (
     <div
@@ -97,7 +94,7 @@ export function PracticeScreen() {
           onClose={closePicker}
         />
       </div>
-      <div className="runner" data-fading={fading}>
+      <div className="runner" data-fading={fading} inert={picking}>
         {shown && (
           <TestRunner
             key={shown.key}

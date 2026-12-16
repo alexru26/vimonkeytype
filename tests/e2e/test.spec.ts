@@ -245,11 +245,19 @@ test("keys in the skill picker never reach vim, even after a switch", async ({
   await expect(practice).toHaveAttribute("data-phase", "ready");
   expect(await cursor(page).boundingBox()).toEqual(start);
 
-  // The Escape that closes the panel is not typed into the editor.
+  // Tab cycles through the panel and never reaches the editor behind it.
   await movement.click();
-  await expect(
-    page.getByRole("dialog", { name: "movement skills" }),
-  ).toBeVisible();
+  const picker = page.getByRole("dialog", { name: "movement skills" });
+  await expect(picker).toBeVisible();
+  for (let i = 0; i < 15; i++) await page.keyboard.press("Tab");
+  await expect(picker.locator(":focus")).toHaveCount(1);
+  for (let i = 0; i < 15; i++) await page.keyboard.press("Shift+Tab");
+  await expect(picker.locator(":focus")).toHaveCount(1);
+  await press(page, "j", "w");
+  await expect(practice).toHaveAttribute("data-phase", "ready");
+  expect(await cursor(page).boundingBox()).toEqual(start);
+
+  // The Escape that closes the panel is not typed into the editor.
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(practice).toHaveAttribute("data-phase", "ready");
