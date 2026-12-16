@@ -8,9 +8,19 @@ describe("idleNotice", () => {
     ).toBeNull();
   });
 
+  it("does not take yank and put as a change for dot repeat", () => {
+    expect(idleNotice(["dot-repeat", "yank-put"])).toBe(
+      "dot repeat needs delete operator, change operator, case operators or indent too",
+    );
+    expect(idleNotice(["word-objects", "yank-put"])).toBeNull();
+  });
+
   it("names what groups without their partners need", () => {
+    expect(idleNotice(["word-objects", "quote-objects"])).toBe(
+      "word objects and quote objects need delete operator, change operator, yank and put, case operators or indent too",
+    );
     expect(idleNotice(["word-objects", "dot-repeat"])).toBe(
-      "word objects and dot repeat need delete operator, change operator, yank and put, case operators or indent too",
+      "word objects needs delete operator, change operator, yank and put, case operators or indent too. dot repeat needs delete operator, change operator, case operators or indent too",
     );
     expect(idleNotice(["insert-editing", "basic-movement"])).toBe(
       "insert-mode editing needs insert and append, open line or change operator too",

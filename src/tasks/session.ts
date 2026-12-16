@@ -61,6 +61,14 @@ interface Settled {
   readonly distance: number;
 }
 
+/** Where a task starts: its text, and how far that is from what it wants. */
+function startSettled(task: Task): Settled {
+  return {
+    lines: task.lines,
+    distance: linesDistance(task.lines, targetLines(task)),
+  };
+}
+
 export interface BlockedNotice {
   readonly command: NormalCommand;
   /** The group it belongs to, or null for no group. */
@@ -208,7 +216,7 @@ function begin(session: Session, previous: EditorState | null): Session {
       ...session,
       index,
       editor,
-      settled: { lines: task.lines, distance: 0 },
+      settled: startSettled(task),
       taskKeys: 0,
       taskMistakes: 0,
       resolving: samePosition(from, task.start)
@@ -309,7 +317,7 @@ export function pressKey(session: Session, key: Key, now: number): Session {
   // A mistake is a complete change that leaves the text further from what
   // the task wants; in a move task, that is any change. Undo and redo only
   // step back and forth through changes already counted.
-  let settled = running.settled ?? { lines: task.lines, distance: 0 };
+  let settled = running.settled ?? startSettled(task);
   let mistake = false;
   if (
     editor.mode === "normal" &&

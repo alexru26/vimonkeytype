@@ -41,6 +41,8 @@ const OPERATOR_GROUPS: readonly GroupId[] = [
   "case-operators",
   "indent",
 ];
+/** Operator groups whose changes `.` can repeat: all but yanking. */
+const CHANGING_GROUPS = OPERATOR_GROUPS.filter((g) => g !== "yank-put");
 /** Groups with a way into Insert mode, for the insert-mode editing keys. */
 const INSERTING_GROUPS: readonly GroupId[] = [
   "insert-append",
@@ -50,13 +52,12 @@ const INSERTING_GROUPS: readonly GroupId[] = [
 
 /**
  * The groups a group needs one of before it can make tasks: text objects
- * and `.` follow an operator, and the insert-mode keys need Insert mode.
- * Null for a group that makes tasks on its own.
+ * follow an operator, `.` repeats a change one makes, and the insert-mode
+ * keys need Insert mode. Null for a group that makes tasks on its own.
  */
 export function partners(id: GroupId): readonly GroupId[] | null {
-  if (group(id).category === "text-objects" || id === "dot-repeat") {
-    return OPERATOR_GROUPS;
-  }
+  if (group(id).category === "text-objects") return OPERATOR_GROUPS;
+  if (id === "dot-repeat") return CHANGING_GROUPS;
   if (id === "insert-editing") return INSERTING_GROUPS;
   return null;
 }
@@ -270,12 +271,12 @@ export class EditMaker {
       case "insert-editing":
         return single(this.insertEditingKeys(snippet, at));
       case "yank-put":
-        return this.putDraft(reach, at);
+        return this.putDraft(reach, at, this.takeKeys(at));
       case "dot-repeat":
         return this.repeatDraft(snippet, reach, at);
       default:
         if (group(focus).category === "text-objects") {
-          return single(this.objectEditKeys(snippet, focus));
+          return this.objectDraft(snippet, focus, reach, at);
         }
         return null;
     }
@@ -436,22 +437,40 @@ export class EditMaker {
     return [...start, ...Array<Key>(times).fill(eraseKey), ...typed, "<Esc>"];
   }
 
-  /** An operator with an object of the focused group. */
-  private objectEditKeys(snippet: Snippet, focus: GroupId): Key[] | null {
-    const op = this.pickOf(this.operators);
+  /**
+   * An operator with an object of the focused group: a change, or a yank
+   * of the object put elsewhere.
+   */
+  private objectDraft(
+    snippet: Snippet,
+    focus: GroupId,
+    reach: Key[],
+    state: EditorState,
+  ): Draft | null {
+    const op = this.pickOf([...this.operators, "y"]);
     const objects = TEXT_OBJECTS.filter(
       (o) => COMMANDS[o].group === focus && this.allowed.has(o),
     );
     if (!op || objects.length === 0) return null;
     const keys = [...keysOf(op), ...keysOf(pick(this.random, objects))];
-    return op === "c" ? [...keys, ...this.typed(snippet), "<Esc>"] : keys;
+    if (op === "y") return this.putDraft(reach, state, keys);
+    const edit = op === "c" ? [...keys, ...this.typed(snippet), "<Esc>"] : keys;
+    return { keys: [...reach, ...edit], shape: "single", edits: 1 };
   }
 
-  /** A yank (or delete) here, then a put after a little movement. */
-  private putDraft(reach: Key[], state: EditorState): Draft | null {
+  /** A yank, or a delete, for a put to use. */
+  private takeKeys(state: EditorState): Key[] | null {
     const takers: string[] = ["y"];
     if (this.allowed.has("d")) takers.push("d");
-    const take = this.operatorKeys(state, pick(this.random, takers));
+    return this.operatorKeys(state, pick(this.random, takers));
+  }
+
+  /** Keys that `take` text here, then a put after a little movement. */
+  private putDraft(
+    reach: Key[],
+    state: EditorState,
+    take: Key[] | null,
+  ): Draft | null {
     const put = this.pickOf(["p", "P"]);
     if (!take || !put) return null;
     const taken = typeKeys(state, take);

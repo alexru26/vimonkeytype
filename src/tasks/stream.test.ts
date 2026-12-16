@@ -194,11 +194,29 @@ describe("TaskStream with editing", SLOW, () => {
     expect(repeated).toBe(true);
   });
 
+  it("yanks a text object and puts it with only yank and put", () => {
+    const groups: GroupId[] = ["word-objects", "yank-put"];
+    const stream = new TaskStream(groups, seededRandom(5));
+    let objects = false;
+    for (let n = 0; n < 8; n++) {
+      const task = stream.next();
+      checkTask(task, groups);
+      if (task.groups.includes("word-objects")) {
+        objects = true;
+        expect(task.kind === "edit" && task.shape).toBe("put");
+      }
+    }
+    expect(objects).toBe(true);
+  });
+
   it("leaves groups without their partners idle", () => {
     expect(
       idleGroups(["word-objects", "dot-repeat", "basic-movement"]),
     ).toEqual(["word-objects", "dot-repeat"]);
     expect(idleGroups(["insert-editing", "open-line"])).toEqual([]);
+    expect(idleGroups(["dot-repeat", "word-objects", "yank-put"])).toEqual([
+      "dot-repeat",
+    ]);
     expect(idleGroups(["insert-editing", "delete-operator"])).toEqual([
       "insert-editing",
     ]);

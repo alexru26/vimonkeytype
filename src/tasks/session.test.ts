@@ -232,6 +232,19 @@ describe("session", () => {
     expect(s.records[0]).toMatchObject({ mistakes: 1 });
   });
 
+  it("counts no mistake for a change that leaves a task part done", () => {
+    const repeated = ["three", "four five six"];
+    const tasks = [edit([0, 0], repeated, [0, 0], "dw.")];
+    const groups: GroupId[] = [...EDITING, "dot-repeat"];
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), tasks);
+    s = type(s, "dw", 0);
+    expect(s.editor?.lines).toEqual(["two three", "four five six"]);
+    expect(s.mistakes).toBe(0);
+    expect(s.mistakeSerial).toBe(0);
+    s = type(s, ".", 100);
+    expect(s.records[0]).toMatchObject({ mistakes: 0 });
+  });
+
   it("counts any change in a move task as a mistake, once per change", () => {
     let s = addTasks(newSession({ mode: "unlimited" }, EDITING, true), TASKS);
     s = type(s, "3x", 0);
