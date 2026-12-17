@@ -446,6 +446,21 @@ describe("a session with selections", () => {
     expect(type(second, "ob", 10).records).toHaveLength(2);
   });
 
+  it("is done with a block that `$` and a move back end short of the line ends", () => {
+    const groups: GroupId[] = [
+      "basic-movement",
+      "line-positions",
+      "visual-block",
+    ];
+    const block = select([0, 4], region("visual-block", [0, 4], [1, 11]));
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), [block]);
+    s = type(s, "<C-v>j$", 0);
+    expect(s.records).toHaveLength(0);
+    s = type(s, "2h", 10);
+    expect(s.records).toHaveLength(1);
+    expect(s.records[0]).toMatchObject({ kind: "select", mistakes: 0 });
+  });
+
   it("is not done by the mere start of a command", () => {
     const s = start(select([0, 0], region("visual", [0, 0], [0, 0])));
     // A count waits for its command, whatever is selected meanwhile.

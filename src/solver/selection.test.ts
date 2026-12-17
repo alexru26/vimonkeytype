@@ -124,6 +124,31 @@ describe("SelectionSolver.select", () => {
     );
   });
 
+  it("selects a block that ends short of the line ends with `$` and a move back", () => {
+    const groups: GroupId[] = [...TYPICAL, "line-positions"];
+    const block = (bottom: number, col: number): Selection => ({
+      mode: "visual-block",
+      anchor: { line: 10, col: 2 },
+      cursor: { line: bottom, col },
+      toLineEnd: false,
+    });
+    for (const [target, hint] of [
+      [block(11, 16), "2l <C-v> 2$ 8h"],
+      [block(12, 13), "2l <C-v> 3$ 5h"],
+    ] as const) {
+      const plan = solverFor(groups).select(
+        LINES,
+        { cursor: placedCursor(10, 0), selection: null },
+        { selection: target, accepts: "exact" },
+        LIMITS,
+      );
+      expect(plan?.steps.map((s) => s.keys.join("")).join(" ")).toBe(hint);
+      if (!plan) continue;
+      const end = selectionOf(play(plan, stateAt([10, 0]), groups));
+      expect(end && sameSelection(LINES, end, target, 4)).toBe(true);
+    }
+  });
+
   it("gives up past the key limit", () => {
     expect(
       solveSelection("jjjVjj", [0, 0], TYPICAL, { maxKeys: 4 }),

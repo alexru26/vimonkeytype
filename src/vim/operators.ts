@@ -17,6 +17,7 @@ import type { Key } from "./keys";
 import type { Operator } from "./commands";
 import { dec, inc, isBefore, samePos, type Pos } from "./motions";
 import { putRegister, setRegister, shiftDeleteRegisters } from "./registers";
+import { reachesLineEnds } from "./selection";
 import type {
   BlockInsert,
   Position,
@@ -90,6 +91,8 @@ export interface OpArg {
   /** The columns a block covers. */
   startVcol: number;
   endVcol: number;
+  /** A block that reaches the end of every line. */
+  toLineEnd: boolean;
   lineCount: number;
   empty: boolean;
   endAdjusted: boolean;
@@ -107,6 +110,7 @@ export function newOpArg(op: OpArg["op"], cursor: Pos): OpArg {
     end: { ...cursor },
     startVcol: 0,
     endVcol: 0,
+    toLineEnd: false,
     lineCount: 1,
     empty: false,
     endAdjusted: false,
@@ -190,7 +194,8 @@ function blockCorners(editor: Editor, oap: OpArg): void {
     oap.startVcol = Math.min(oap.startVcol, end.start);
     oap.endVcol = Math.max(oap.endVcol, end.end);
   }
-  if (editor.curswant === MAXCOL) {
+  oap.toLineEnd = reachesLineEnds("visual-block", editor);
+  if (oap.toLineEnd) {
     // After `$` the block reaches the end of its longest line.
     oap.endVcol = 0;
     for (let line = oap.start.line; line <= oap.end.line; line++) {
@@ -215,8 +220,9 @@ function blockCorners(editor: Editor, oap: OpArg): void {
 function visualSize(editor: Editor, oap: OpArg, mode: VisualMode): VisualSize {
   const { tabstop } = editor.options;
   const size = { mode, lineCount: oap.lineCount };
-  if (editor.curswant === MAXCOL) return { ...size, vcol: MAXCOL };
   const block = mode === "visual-block";
+  const toLineEnd = block ? oap.toLineEnd : editor.curswant === MAXCOL;
+  if (toLineEnd) return { ...size, vcol: MAXCOL };
   if (!block) {
     const end = editor.lines[oap.end.line] ?? "";
     oap.endVcol = vcolSpan(end, oap.end.col, tabstop).end;
@@ -402,7 +408,7 @@ function yankRegion(editor: Editor, oap: OpArg): Register {
       blockArea(oap),
       oap.start.line,
       count,
-      editor.curswant === MAXCOL,
+      oap.toLineEnd,
     );
   }
   let linewise = oap.motionType === "line";
@@ -648,7 +654,7 @@ function opInsert(
     startInsert(editor, "c", count1, redo);
     return;
   }
-  const toLineEnd = editor.curswant === MAXCOL;
+  const { toLineEnd } = oap;
   const bd = blockPrep(editor, blockArea(oap), oap.start.line, true);
   const before = editor.text;
   let { textlen } = bd;

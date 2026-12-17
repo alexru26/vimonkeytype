@@ -32,8 +32,10 @@ import {
 } from "@/vim";
 import { Editor, NEOVIM_OPTIONS, isVisualMode } from "@/vim/editor";
 import { isBefore, samePos } from "@/vim/motions";
-import { MAXCOL, vcolSpan } from "@/vim/text";
-import { flatText, sameLines } from "./diff";
+import { reachesLineEnds } from "@/vim/selection";
+import { vcolSpan } from "@/vim/text";
+import { TextCache } from "./cache";
+import { sameLines } from "./diff";
 import {
   PREFER_BONUS,
   moveStep,
@@ -124,12 +126,18 @@ export function meetsGoal(
     : selection.mode === "visual-block" && selection.toLineEnd;
 }
 
+/** Texts whose Visual mode movement is kept. */
+const MAX_TEXTS = 4;
+
 /** Solves selections with one set of allowed commands. */
 export class SelectionSolver {
   private readonly options: EditorOptions;
   private readonly modes: readonly NormalCommand[];
   private readonly objects: readonly string[];
-  private readonly movers = new Map<string, MovementSolver>();
+  private readonly movers = new TextCache(
+    MAX_TEXTS,
+    (lines) => new MovementSolver(lines, this.allowed, this.options, true),
+  );
 
   constructor(
     private readonly edits: EditSolver,
@@ -144,14 +152,7 @@ export class SelectionSolver {
   }
 
   private movement(lines: readonly string[]): MovementSolver {
-    const key = flatText(lines);
-    let solver = this.movers.get(key);
-    if (!solver) {
-      if (this.movers.size > 16) this.movers.clear();
-      solver = new MovementSolver(lines, this.allowed, this.options, true);
-      this.movers.set(key, solver);
-    }
-    return solver;
+    return this.movers.get(lines);
   }
 
   /**
@@ -609,7 +610,7 @@ class Search {
   }
 
   private meets({ mode, anchor, cursor }: Node): boolean {
-    const toLineEnd = mode === "visual-block" && cursor.curswant === MAXCOL;
+    const toLineEnd = reachesLineEnds(mode, cursor);
     return meetsGoal(
       this.lines,
       { mode, anchor, cursor, toLineEnd },

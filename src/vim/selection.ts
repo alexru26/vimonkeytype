@@ -24,15 +24,27 @@ export interface SelectedRow {
   readonly lineBreak: boolean;
 }
 
+/**
+ * Whether a selection in `mode` is a block that reaches the end of every
+ * line, as after `$`. A desired column still to be recomputed no longer
+ * counts.
+ */
+export function reachesLineEnds(
+  mode: VisualMode,
+  { curswant, setCurswant }: Pick<EditorState, "curswant" | "setCurswant">,
+): boolean {
+  return mode === "visual-block" && !setCurswant && curswant === MAXCOL;
+}
+
 /** The selection in `state`, or null outside Visual mode. */
 export function selectionOf(state: EditorState): Selection | null {
-  const { mode, visual, cursor, curswant } = state;
+  const { mode, visual, cursor } = state;
   if (!isVisualMode(mode) || !visual.anchor) return null;
   return {
     mode,
     anchor: visual.anchor,
     cursor,
-    toLineEnd: mode === "visual-block" && curswant === MAXCOL,
+    toLineEnd: reachesLineEnds(mode, state),
   };
 }
 
@@ -46,7 +58,9 @@ export function withSelection(
     mode: selection.mode,
     cursor: { ...selection.cursor },
     visual: { ...state.visual, anchor: { ...selection.anchor } },
-    ...(selection.toLineEnd && { curswant: MAXCOL, setCurswant: false }),
+    ...(selection.toLineEnd
+      ? { curswant: MAXCOL, setCurswant: false }
+      : { setCurswant: true }),
   };
 }
 

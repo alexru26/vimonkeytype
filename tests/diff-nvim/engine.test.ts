@@ -865,6 +865,9 @@ const VISUAL: Record<string, string[]> = {
     "<C-v>2jeOd",
     "vwO",
     "<C-v>j$O",
+    "<C-v>2j$od",
+    "<C-v>2j$hd",
+    "<C-v>2j$hAx<Esc>",
     "gv",
     "vw<Esc>gv",
     "Vj<Esc>gv",
@@ -1324,6 +1327,10 @@ const VISUAL: Record<string, string[]> = {
     "viwU",
     "vip>",
     "vipJ",
+    // Not a text object, but the cursor no longer wants the line end.
+    "<C-v>2j$ixd",
+    "<C-v>2j$axd",
+    "v$ixjd",
   ],
 };
 

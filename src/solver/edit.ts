@@ -34,6 +34,7 @@ import { Editor, createState } from "@/vim/editor";
 import { insertKey } from "@/vim/insert";
 import { normalKey, runNormal } from "@/vim/normal";
 import type { Registers } from "@/vim/state";
+import { TextCache } from "./cache";
 import {
   commonPrefix,
   commonSuffix,
@@ -493,6 +494,12 @@ interface Expansion {
 const MAX_RUNS = 400_000;
 
 /**
+ * Texts whose movement is kept: enough for the tasks made ahead and the one
+ * being typed, which may be solved again.
+ */
+const MAX_TEXTS = 12;
+
+/**
  * Solves edits with one set of allowed commands. Movement on each text is
  * solved once and shared by every search on it.
  */
@@ -506,7 +513,10 @@ export class EditSolver {
   private readonly singles: string[];
   private readonly eraseKeys: Key[];
   private readonly puts: boolean;
-  private readonly movers = new Map<string, MovementSolver>();
+  private readonly movers = new TextCache(
+    MAX_TEXTS,
+    (lines) => new MovementSolver(lines, this.allowed, this.options),
+  );
   private readonly emptyRegisters: Registers;
   private runs = 0;
   private maxRuns = MAX_RUNS;
@@ -562,14 +572,7 @@ export class EditSolver {
    * every solve on that text.
    */
   movement(lines: readonly string[]): MovementSolver {
-    const key = flatText(lines);
-    let solver = this.movers.get(key);
-    if (!solver) {
-      if (this.movers.size > 64) this.movers.clear();
-      solver = new MovementSolver(lines, this.allowed, this.options);
-      this.movers.set(key, solver);
-    }
-    return solver;
+    return this.movers.get(lines);
   }
 
   /**

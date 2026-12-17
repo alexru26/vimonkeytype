@@ -67,6 +67,47 @@ describe("selectionRows", () => {
   });
 });
 
+describe("a block after `$`", () => {
+  const lines = ["abcdefgh", "abcdefghijkl", "abcdefghij"];
+  const state = createState(lines, { line: 0, col: 2 });
+
+  /** The lines left once the rows of `selection` are cut out. */
+  function cut(selection: Selection): string[] {
+    const rows = selectionRows(lines, selection, 8);
+    return lines.map((line, i) => {
+      const row = rows.get(i);
+      return row ? line.slice(0, row.from) + line.slice(row.to) : line;
+    });
+  }
+
+  function selected(keys: string): Selection {
+    const selection = selectionOf(feedKeys(state, keys));
+    if (!selection) throw new Error(`${keys} selects nothing`);
+    return selection;
+  }
+
+  it("reaches the end of every line", () => {
+    for (const keys of ["<C-v>2j$", "$<C-v>2j"]) {
+      expect(selected(keys).toLineEnd).toBe(true);
+      expect(cut(selected(keys))).toEqual(feedKeys(state, `${keys}d`).lines);
+    }
+  });
+
+  it("stops at its corners once the cursor moves along the line", () => {
+    expect(selected("<C-v>2j$h").toLineEnd).toBe(false);
+    expect(cut(selected("<C-v>2j$h"))).toEqual(["ab", "abkl", "ab"]);
+    expect(feedKeys(state, "<C-v>2j$hd").lines).toEqual(["ab", "abkl", "ab"]);
+  });
+
+  it("stops at its corners after `o` or a text object that is not one", () => {
+    for (const keys of ["<C-v>2j$o", "<C-v>2j$ix", "<C-v>2j$ax"]) {
+      expect(selected(keys).toLineEnd).toBe(false);
+      expect(cut(selected(keys))).toEqual(["ab", "abl", "ab"]);
+      expect(feedKeys(state, `${keys}d`).lines).toEqual(["ab", "abl", "ab"]);
+    }
+  });
+});
+
 describe("sameSelection", () => {
   const same = (a: string, b: string) =>
     sameSelection(LINES, select(a), select(b), 8);

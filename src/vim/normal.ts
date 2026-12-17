@@ -318,7 +318,8 @@ function visualKey(
   if (result.status === "incomplete") return null;
   editor.pending = [];
   if (result.status === "invalid") {
-    editor.beepFlush();
+    if (result.setCurswant) editor.setCurswant = true;
+    else editor.beepFlush();
     return null;
   }
   const part = visualPart(result.parsed);
