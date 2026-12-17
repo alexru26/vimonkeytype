@@ -11,10 +11,17 @@ import {
   GROUPS,
   allowedCommands,
   group,
+  type CategoryId,
   type GroupId,
 } from "@/skills/catalog";
 import type { EditSolver, PlanShape } from "@/solver/edit";
-import { commonPrefix, commonSuffix, diffText, flatText } from "@/solver/diff";
+import {
+  commonPrefix,
+  commonSuffix,
+  diffText,
+  flatText,
+  sameLines,
+} from "@/solver/diff";
 import { placedCursor } from "@/solver/movement";
 import {
   MOTIONS,
@@ -28,7 +35,7 @@ import {
 } from "@/vim";
 import { MIN_KEYS, PRACTICE_OPTIONS } from "./movement";
 import { pick, pickWeighted, type Random } from "./random";
-import { sameLines, type EditTask } from "./task";
+import type { EditTask } from "./task";
 
 /** The longest edit task. */
 export const MAX_EDIT_KEYS = 12;
@@ -37,11 +44,11 @@ export const MAX_EDIT_KEYS = 12;
  * a few thousand at most; a draft past this is dropped for another, so the
  * next task never keeps the user waiting.
  */
-const MAKE_RUNS = 20_000;
+export const MAKE_RUNS = 20_000;
 /** The most characters an edit task asks to type. */
 export const MAX_TYPED = 8;
 
-const OPERATOR_GROUPS: readonly GroupId[] = [
+export const OPERATOR_GROUPS: readonly GroupId[] = [
   "delete-operator",
   "change-operator",
   "yank-put",
@@ -57,20 +64,30 @@ const INSERTING_GROUPS: readonly GroupId[] = [
   "change-operator",
 ];
 
-/** The movement groups. */
-const MOVEMENT_GROUPS: readonly GroupId[] = GROUPS.filter(
-  (g) => g.category === "movement",
-).map((g) => g.id);
+function groupsIn(category: CategoryId): GroupId[] {
+  return GROUPS.filter((g) => g.category === category).map((g) => g.id);
+}
+
+const MOVEMENT_GROUPS: readonly GroupId[] = groupsIn("movement");
+/** Movement that leaves the line, which selecting lines and blocks takes. */
+const LINE_GROUPS = MOVEMENT_GROUPS.filter((g) => g !== "find-in-line");
 
 /**
  * What a group needs before it can make tasks: one group of each set. Text
- * objects follow an operator; `.` repeats a change one makes, somewhere a
- * movement reaches, as at the cursor a plan without `.` is as short; and
- * the insert-mode keys need Insert mode. Empty for a group that makes tasks
+ * objects follow an operator or extend a selection; `.` repeats a change an
+ * operator makes, somewhere a movement reaches, as at the cursor a plan
+ * without `.` is as short; the insert-mode keys need Insert mode; and a
+ * selection needs something to extend it. Empty for a group that makes tasks
  * on its own.
  */
 export function partners(id: GroupId): readonly (readonly GroupId[])[] {
-  if (group(id).category === "text-objects") return [OPERATOR_GROUPS];
+  if (group(id).category === "text-objects")
+    return [[...OPERATOR_GROUPS, "visual-char"]];
+  if (id === "visual-char")
+    return [[...MOVEMENT_GROUPS, ...groupsIn("text-objects")]];
+  if (id === "visual-line" || id === "visual-block") return [LINE_GROUPS];
+  if (id === "visual-extras")
+    return [["visual-char", "visual-line", "visual-block"], MOVEMENT_GROUPS];
   if (id === "dot-repeat") return [CHANGING_GROUPS, MOVEMENT_GROUPS];
   if (id === "insert-editing") return [INSERTING_GROUPS];
   return [];
@@ -219,6 +236,7 @@ export class EditMaker {
         end: { line: plan.end.line, col: plan.end.col },
         shape: draft.shape,
         edits: draft.edits,
+        visual: null,
       };
     }
     return null;
@@ -532,20 +550,27 @@ export class EditMaker {
     return { keys, shape: "repeat", edits };
   }
 
-  /**
-   * Text to type: a token of the snippet, so it fits the language. Mostly a
-   * word, now and then punctuation.
-   */
-  private typed(snippet: Snippet, most = MAX_TYPED): Key[] {
-    const pattern =
-      this.random() < 0.85 ? /[A-Za-z0-9_]+/g : /[^\sA-Za-z0-9_]+/g;
-    const tokens = snippet.lines.join(" ").match(pattern);
-    const length = Math.min(most, pickWeighted(this.random, TYPED_WEIGHTS));
-    const all = tokens ?? ["x"];
-    const fitting = all.filter((t) => t.length >= length);
-    const token = pick(this.random, fitting.length > 0 ? fitting : all);
-    return Array.from(token.slice(0, length));
+  private typed(snippet: Snippet, most?: number): Key[] {
+    return typedText(this.random, snippet, most);
   }
+}
+
+/**
+ * Text to type: a token of the snippet, so it fits the language. Mostly a
+ * word, now and then punctuation.
+ */
+export function typedText(
+  random: Random,
+  snippet: Snippet,
+  most = MAX_TYPED,
+): Key[] {
+  const pattern = random() < 0.85 ? /[A-Za-z0-9_]+/g : /[^\sA-Za-z0-9_]+/g;
+  const tokens = snippet.lines.join(" ").match(pattern);
+  const length = Math.min(most, pickWeighted(random, TYPED_WEIGHTS));
+  const all = tokens ?? ["x"];
+  const fitting = all.filter((t) => t.length >= length);
+  const token = pick(random, fitting.length > 0 ? fitting : all);
+  return Array.from(token.slice(0, length));
 }
 
 /**

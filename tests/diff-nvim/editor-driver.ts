@@ -43,7 +43,10 @@ export interface EditorCase {
 
 /** A register's contents, as Vim's `getreg(name, 1, 1)` and `getregtype()`. */
 export interface RegisterSnapshot {
-  /** `v` for characterwise, `V` for linewise, "" for empty. */
+  /**
+   * `v` for characterwise, `V` for linewise, `<C-v>` and the width for
+   * blockwise, "" for empty.
+   */
   type: string;
   lines: string[];
 }
@@ -54,6 +57,8 @@ export const REGISTER_NAMES = ['"', ..."0123456789", "-"] as const;
 export interface EditorSnapshot {
   lines: string[];
   cursor: Position;
+  /** Where the selection starts, in Visual mode. The cursor is its end. */
+  visualStart: Position | null;
   mode: Mode;
   registers: Record<string, RegisterSnapshot>;
 }

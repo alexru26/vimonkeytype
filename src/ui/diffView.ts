@@ -64,9 +64,12 @@ export function lineDiffs(
   return out;
 }
 
-type Run =
-  | { readonly same: string }
-  | { readonly deleted: string; readonly inserted: string };
+interface Change {
+  readonly deleted: string;
+  readonly inserted: string;
+}
+
+type Run = { readonly same: string } | Change;
 
 /**
  * Folds a short shared run between two changes into one change, the way a
@@ -114,7 +117,7 @@ export function readable(parts: readonly DiffPart[]): DiffPart[] {
     // The merged change may now swallow the run before it.
     i = Math.max(0, i - 2);
   }
-  return runs.flatMap((run): DiffPart[] =>
+  return settle(runs).flatMap((run): DiffPart[] =>
     "same" in run
       ? [{ kind: "same", text: run.same }]
       : [
@@ -126,4 +129,67 @@ export function readable(parts: readonly DiffPart[]): DiffPart[] {
             : []),
         ],
   );
+}
+
+/** The text of a change that only inserts or only deletes, or null. */
+function pure(change: Change): string | null {
+  if (change.deleted === "") return change.inserted;
+  return change.inserted === "" ? change.deleted : null;
+}
+
+function samePure(a: Change, b: Change): boolean {
+  return pure(a) !== null && pure(b) !== null && !a.deleted === !b.deleted;
+}
+
+/**
+ * Puts each insertion or deletion where a person would. Next to text like its
+ * own it can go in several places: `# ` in front of an indent is as well a
+ * `#` there and a blank after it, or a ` #` one column earlier. It goes in
+ * one piece, starting with its own text rather than a blank.
+ */
+function settle(runs: readonly Run[]): Run[] {
+  const out: Run[] = [];
+  for (const run of runs) {
+    const same = out.at(-1);
+    const change = out.at(-2);
+    if (
+      same &&
+      change &&
+      "same" in same &&
+      !("same" in change) &&
+      !("same" in run) &&
+      samePure(change, run)
+    ) {
+      const text = pure(run) ?? "";
+      if (!same.same.includes("\n") && same.same + text === text + same.same) {
+        out[out.length - 2] = {
+          deleted: change.deleted + run.deleted,
+          inserted: change.inserted + run.inserted,
+        };
+        continue;
+      }
+    }
+    out.push(run);
+  }
+  for (let i = 0; i < out.length; i++) {
+    const run = out[i];
+    const after = out[i + 1];
+    if (!run || "same" in run || !after || !("same" in after)) continue;
+    const text = pure(run);
+    const blanks = /^ +(?=\S)/.exec(text ?? "")?.[0] ?? "";
+    if (!text || blanks === "" || !after.same.startsWith(blanks)) continue;
+    const moved = text.slice(blanks.length) + blanks;
+    const before = out[i - 1];
+    out[i] = run.deleted
+      ? { deleted: moved, inserted: "" }
+      : { deleted: "", inserted: moved };
+    out[i + 1] = { same: after.same.slice(blanks.length) };
+    if (before && "same" in before) {
+      out[i - 1] = { same: before.same + blanks };
+    } else {
+      out.splice(i, 0, { same: blanks });
+      i++;
+    }
+  }
+  return out.filter((run) => !("same" in run) || run.same !== "");
 }

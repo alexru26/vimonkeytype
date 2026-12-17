@@ -24,13 +24,19 @@ export function idleNotice(groups: readonly GroupId[]): string | null {
     .join(". ");
 }
 
-/** A set of partners: its category when it is the whole of one. */
+/** A set of partners: their categories when it is the whole of those. */
 function needOf(set: readonly GroupId[]): string {
-  const whole = CATEGORIES.find((c) => {
+  const whole = CATEGORIES.filter((c) => {
     const ids = GROUPS.filter((g) => g.category === c.id).map((g) => g.id);
-    return ids.length === set.length && ids.every((id) => set.includes(id));
+    return ids.every((id) => set.includes(id));
   });
-  if (whole) return `a ${whole.name} skill`;
+  const covered = whole.map((c) => c.id);
+  if (set.every((id) => covered.includes(group(id).category))) {
+    return `a ${listOf(
+      whole.map((c) => c.name),
+      "or",
+    )} skill`;
+  }
   return listOf(
     set.map((g) => group(g).name),
     "or",

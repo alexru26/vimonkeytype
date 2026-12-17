@@ -7,6 +7,10 @@
  * columns, and 8 to 16 lines, so a text fits the editor without scrolling.
  */
 
+/** The size of the largest texts, which the editor shows whole. */
+export const MAX_COLUMNS = 72;
+export const MAX_LINES = 16;
+
 export type SnippetKind = "code" | "prose";
 
 export interface Snippet {

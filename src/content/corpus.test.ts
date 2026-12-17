@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CORPUS, features } from "./corpus";
+import { CORPUS, MAX_COLUMNS, MAX_LINES, features } from "./corpus";
 
 describe("CORPUS", () => {
   it("has unique ids", () => {
@@ -11,10 +11,10 @@ describe("CORPUS", () => {
     "%s follows the corpus rules",
     (_, snippet) => {
       expect(snippet.lines.length).toBeGreaterThanOrEqual(8);
-      expect(snippet.lines.length).toBeLessThanOrEqual(16);
+      expect(snippet.lines.length).toBeLessThanOrEqual(MAX_LINES);
       for (const line of snippet.lines) {
         expect(line, JSON.stringify(line)).toMatch(/^[\x20-\x7e]*$/);
-        expect(line.length, line).toBeLessThanOrEqual(72);
+        expect(line.length, line).toBeLessThanOrEqual(MAX_COLUMNS);
         expect(line, JSON.stringify(line)).not.toMatch(/\s$/);
       }
       expect(snippet.lines[0]).not.toBe("");

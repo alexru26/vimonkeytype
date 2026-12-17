@@ -6,6 +6,11 @@
  * single-character edits like any other.
  */
 
+/** Compares texts by content; the engine copies lines on every key. */
+export function sameLines(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((line, i) => line === b[i]);
+}
+
 /** The text of `lines` as one string. */
 export function flatText(lines: readonly string[]): string {
   return lines.join("\n");
@@ -35,44 +40,53 @@ export function commonSuffix(a: string, b: string, max = Infinity): number {
 /**
  * The Levenshtein distance between `a` and `b` (insertions, deletions and
  * substitutions of UTF-16 units). With `limit`, any distance above it comes
- * back as `limit + 1`, which keeps the work to a band around the diagonal.
+ * back as `limit + 1`.
+ *
+ * For each number of edits it keeps how far into `a` every diagonal can get
+ * (Ukkonen's algorithm), so the work grows with the distance rather than
+ * with the length of the texts. The solver compares texts that are a few
+ * edits apart thousands of times for one task.
  */
 export function editDistance(a: string, b: string, limit = Infinity): number {
   const pre = commonPrefix(a, b);
   const suf = commonSuffix(a, b, Math.min(a.length, b.length) - pre);
-  const s = a.slice(pre, a.length - suf);
-  const t = b.slice(pre, b.length - suf);
-  const n = s.length;
-  const m = t.length;
+  const n = a.length - pre - suf;
+  const m = b.length - pre - suf;
   if (Math.abs(n - m) > limit) return limit + 1;
   if (n === 0) return m;
   if (m === 0) return n;
-  const band = Math.min(Math.max(n, m), limit);
-  const over = band + 1;
-  let previous = new Array<number>(m + 1);
-  let current = new Array<number>(m + 1);
-  for (let j = 0; j <= m; j++) previous[j] = j <= band ? j : over;
-  for (let i = 1; i <= n; i++) {
-    const from = Math.max(1, i - band);
-    const to = Math.min(m, i + band);
-    current.fill(over);
-    current[0] = i <= band ? i : over;
-    let rowMin = current[0] ?? over;
-    const ch = s.charCodeAt(i - 1);
-    for (let j = from; j <= to; j++) {
-      const substitute =
-        (previous[j - 1] ?? over) + (ch === t.charCodeAt(j - 1) ? 0 : 1);
-      const remove = (previous[j] ?? over) + 1;
-      const insert = (current[j - 1] ?? over) + 1;
-      const best = Math.min(substitute, remove, insert, over);
-      current[j] = best;
-      if (best < rowMin) rowMin = best;
+  // The distance is never more than the longer text.
+  const most = Math.min(Math.max(n, m), limit);
+  // `reach[k + zero]` is how many characters of `a` the edits so far cover on
+  // diagonal `k`, where `b` is `k` characters ahead.
+  const zero = most + 1;
+  let previous = new Int32Array(2 * most + 3).fill(-2);
+  let current = new Int32Array(2 * most + 3).fill(-2);
+  for (let edits = 0; edits <= most; edits++) {
+    for (let k = Math.max(-edits, -n); k <= Math.min(edits, m); k++) {
+      const at = k + zero;
+      let i = 0;
+      if (edits > 0) {
+        const substitute = (previous[at] ?? -2) + 1;
+        const insert = previous[at - 1] ?? -2;
+        const remove = (previous[at + 1] ?? -2) + 1;
+        i = substitute > insert ? substitute : insert;
+        if (remove > i) i = remove;
+        if (i > n) i = n;
+        if (i > m - k) i = m - k;
+      }
+      while (
+        i < n &&
+        i + k < m &&
+        a.charCodeAt(pre + i) === b.charCodeAt(pre + i + k)
+      )
+        i++;
+      if (i === n && k === m - n) return edits;
+      current[at] = i;
     }
-    if (rowMin > band) return limit + 1;
     [previous, current] = [current, previous];
   }
-  const result = previous[m] ?? over;
-  return result > limit ? limit + 1 : result;
+  return limit + 1;
 }
 
 /** The edit distance between two buffers. */

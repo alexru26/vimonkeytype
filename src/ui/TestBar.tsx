@@ -203,12 +203,7 @@ export function TestBar({
                 aria-expanded={openCategory === category.id}
                 aria-haspopup="dialog"
                 data-chosen={chosen.length > 0}
-                data-available={groups.length > 0}
-                title={
-                  groups.length === 0
-                    ? "coming in a later milestone"
-                    : chosen.map((g) => g.name).join(", ") || "none chosen"
-                }
+                title={chosen.map((g) => g.name).join(", ") || "none chosen"}
                 tabIndex={-1}
                 onClick={() => onToggleCategory(category.id)}
               >

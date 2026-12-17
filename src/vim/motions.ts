@@ -18,6 +18,14 @@ function lineAt(lines: Lines, line: number): string {
   return lines[line] ?? "";
 }
 
+export function isBefore(a: Pos, b: Pos): boolean {
+  return a.line < b.line || (a.line === b.line && a.col < b.col);
+}
+
+export function samePos(a: Pos, b: Pos): boolean {
+  return a.line === b.line && a.col === b.col;
+}
+
 /** The character at `p`, or "" on the end of the line (Neovim's NUL). */
 export function gchar(lines: Lines, p: Pos): string {
   return charAt(lineAt(lines, p.line), p.col);

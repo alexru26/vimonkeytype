@@ -1,13 +1,18 @@
 /**
- * Text objects for an operator (`diw`, `ca(`, `yit`), ported from Neovim's
- * `textobject.c` with Visual mode left out: `current_word`, `current_sent`,
- * `current_block`, `current_tagblock`, `current_par` and `current_quote`.
- * Each moves the cursor to the end of the object, fills in the operator's
- * start, motion type and inclusiveness, and returns false on failure (a
- * beep), possibly after moving the cursor, as in Neovim.
+ * Text objects for an operator (`diw`, `ca(`, `yit`) or a Visual selection
+ * (`viw`), ported from Neovim's `textobject.c`: `current_word`,
+ * `current_sent`, `current_block`, `current_tagblock`, `current_par` and
+ * `current_quote`. Each moves the cursor to the end of the object and returns
+ * false on failure (a beep), possibly after moving the cursor, as in Neovim.
+ *
+ * For an operator they fill in its start, motion type and inclusiveness. In
+ * Visual mode they select the object by moving the selection's anchor, or
+ * extend a selection of more than one character in the direction it goes.
  */
 import type { Editor } from "./editor";
 import {
+  bckWord,
+  bckendWord,
   cls,
   dec,
   decl,
@@ -17,6 +22,8 @@ import {
   gchar,
   inc,
   incl,
+  isBefore,
+  samePos,
   startPS,
   type Pos,
 } from "./motions";
@@ -24,14 +31,6 @@ import type { OpArg } from "./operators";
 import { charAt, isWhite, nextCol, prevCol } from "./text";
 
 type Lines = readonly string[];
-
-function samePos(a: Pos, b: Pos): boolean {
-  return a.line === b.line && a.col === b.col;
-}
-
-function isBefore(a: Pos, b: Pos): boolean {
-  return a.line < b.line || (a.line === b.line && a.col < b.col);
-}
 
 function setPos(target: Pos, source: Pos): void {
   target.line = source.line;
@@ -66,6 +65,16 @@ function backInLine(lines: Lines, p: Pos, bigword: boolean): void {
   }
 }
 
+/** Selects from `start` to the cursor, in mode `mode`. */
+function selectFrom(
+  editor: Editor,
+  start: Pos,
+  mode: "visual" | "visual-line" = "visual",
+): void {
+  editor.visual.anchor = { ...start };
+  editor.mode = mode;
+}
+
 /** `iw`, `aw`, `iW` and `aW`: Neovim's `current_word`. */
 function currentWord(
   editor: Editor,
@@ -76,25 +85,42 @@ function currentWord(
 ): boolean {
   const lines = editor.lines;
   const cursor = editor.cursor;
+  const visual = editor.visual;
   let inclusive = true;
   let includeWhite = false;
+  let startPos = { ...cursor };
 
-  backInLine(lines, cursor, bigword);
-  const startPos = { ...cursor };
-  if ((cls(lines, cursor, bigword) === 0) === include) {
-    if (!endWord(lines, cursor, 1, bigword, true, true)) return false;
-  } else {
-    fwdWord(lines, cursor, 1, bigword, true);
-    if (cursor.col === 0) decl(lines, cursor);
-    else oneLeft(lines, cursor);
-    if (include) includeWhite = true;
+  if (!visual.anchor || samePos(cursor, visual.anchor)) {
+    backInLine(lines, cursor, bigword);
+    startPos = { ...cursor };
+    if ((cls(lines, cursor, bigword) === 0) === include) {
+      if (!endWord(lines, cursor, 1, bigword, true, true)) return false;
+    } else {
+      fwdWord(lines, cursor, 1, bigword, true);
+      if (cursor.col === 0) decl(lines, cursor);
+      else oneLeft(lines, cursor);
+      if (include) includeWhite = true;
+    }
+    if (visual.anchor) visual.anchor = { ...startPos };
+    oap.start = startPos;
+    oap.motionType = "char";
+    count--;
   }
-  oap.start = startPos;
-  oap.motionType = "char";
-  count--;
 
   while (count > 0) {
     inclusive = true;
+    if (visual.anchor && isBefore(cursor, visual.anchor)) {
+      // With the cursor at the start of the selection, extend backward.
+      if (decl(lines, cursor) === -1) return false;
+      if (include !== (cls(lines, cursor, bigword) !== 0)) {
+        if (!bckWord(lines, cursor, 1, bigword, true)) return false;
+      } else {
+        if (!bckendWord(lines, cursor, 1, bigword, true)) return false;
+        incl(lines, cursor);
+      }
+      count--;
+      continue;
+    }
     if (incl(lines, cursor) === -1) return false;
     if (include !== (cls(lines, cursor, bigword) === 0)) {
       if (!fwdWord(lines, cursor, 1, bigword, true) && count > 1) return false;
@@ -114,9 +140,13 @@ function currentWord(
     const p = { ...startPos };
     if (oneLeft(lines, p)) {
       backInLine(lines, p, bigword);
-      if (cls(lines, p, bigword) === 0 && p.col > 0) oap.start = p;
+      if (cls(lines, p, bigword) === 0 && p.col > 0) {
+        if (visual.anchor) visual.anchor = { ...p };
+        else oap.start = p;
+      }
     }
   }
+  if (editor.mode === "visual-line") editor.mode = "visual";
   oap.inclusive = inclusive;
   return true;
 }
@@ -146,6 +176,66 @@ function findSentForward(
   }
 }
 
+/**
+ * The part of Neovim's `current_sent` that extends a selection. The cursor
+ * is at the start of the sentence after `startPos`, where it was.
+ */
+function extendSentence(
+  editor: Editor,
+  startPos: Pos,
+  count: number,
+  include: boolean,
+): void {
+  const lines = editor.lines;
+  const cursor = editor.cursor;
+  const anchor = editor.visual.anchor ?? startPos;
+  const pos = { ...startPos };
+  // Blanks between sentences count on their own, so `as` takes two steps.
+  let todo = include ? count * 2 : count;
+  let atStartSent = true;
+  if (isBefore(startPos, anchor)) {
+    // At the start of the selection: is the cursor in a sentence, or at the
+    // start of one or in the blanks before it?
+    decl(lines, pos);
+    while (isBefore(pos, cursor)) {
+      if (!isWhite(gchar(lines, pos))) {
+        atStartSent = false;
+        break;
+      }
+      incl(lines, pos);
+    }
+    if (!atStartSent) {
+      findSent(lines, cursor, false, 1);
+      if (samePos(cursor, startPos)) atStartSent = true;
+      else findSent(lines, cursor, true, 1);
+    }
+    while (todo--) {
+      if (atStartSent) findFirstBlank(lines, cursor);
+      const white = isWhite(gchar(lines, cursor));
+      if (!atStartSent || (!include && !white))
+        findSent(lines, cursor, false, 1);
+      atStartSent = !atStartSent;
+    }
+    return;
+  }
+  // At the end of the selection: just before a sentence, in the blanks before
+  // one, or in a sentence?
+  incl(lines, pos);
+  if (!samePos(pos, cursor)) {
+    atStartSent = false;
+    while (isBefore(pos, cursor)) {
+      if (!isWhite(gchar(lines, pos))) {
+        atStartSent = true;
+        break;
+      }
+      incl(lines, pos);
+    }
+    if (atStartSent) findSent(lines, cursor, false, 1);
+    else setPos(cursor, startPos);
+  }
+  findSentForward(lines, cursor, todo, atStartSent);
+}
+
 /** `is` and `as`: Neovim's `current_sent`. */
 function currentSent(
   editor: Editor,
@@ -157,7 +247,12 @@ function currentSent(
   const cursor = editor.cursor;
   let startPos = { ...cursor };
   const pos = { ...startPos };
+  const anchor = editor.visual.anchor;
   findSent(lines, cursor, true, 1);
+  if (anchor && !samePos(startPos, anchor)) {
+    extendSentence(editor, startPos, count, include);
+    return true;
+  }
 
   // A blank cursor may be just before the next sentence.
   while (isWhite(gchar(lines, pos))) incl(lines, pos);
@@ -183,6 +278,13 @@ function currentSent(
     } else if (!isWhite(gchar(lines, cursor))) {
       findFirstBlank(lines, startPos);
     }
+  }
+  if (anchor) {
+    // Do not get stuck on a single blank before a sentence.
+    if (samePos(startPos, cursor))
+      extendSentence(editor, startPos, count, include);
+    else selectFrom(editor, startPos);
+    return true;
   }
   // Include the line break after the sentence, if there is one.
   oap.inclusive = incl(lines, cursor) === -1;
@@ -382,13 +484,23 @@ function currentBlock(
   const lines = editor.lines;
   const cursor = editor.cursor;
   const oldPos = { ...cursor };
-  if (what === "{") {
-    // Ignore the indent.
-    while (inIndentAt(lines, cursor, 1)) {
-      if (inc(lines, cursor) !== 0) break;
+  const anchor = editor.visual.anchor;
+  let oldStart: Pos = { ...cursor };
+  let oldEnd: Pos = { ...cursor };
+  if (!anchor || samePos(anchor, cursor)) {
+    if (what === "{") {
+      // Ignore the indent.
+      while (inIndentAt(lines, cursor, 1)) {
+        if (inc(lines, cursor) !== 0) break;
+      }
     }
+    if (gchar(lines, cursor) === what) cursor.col++;
+  } else if (isBefore(anchor, cursor)) {
+    oldStart = { ...anchor };
+    setPos(cursor, anchor);
+  } else {
+    oldEnd = { ...anchor };
   }
-  if (gchar(lines, cursor) === what) cursor.col++;
 
   let pos = findMatch(lines, cursor, what);
   let startPos: Pos | null = null;
@@ -401,7 +513,7 @@ function currentBlock(
   }
   // Neovim ignores quotes while finding the start, then puts 'cpoptions'
   // back to its default for the end.
-  const endPos =
+  let endPos =
     pos && startPos ? findMatch(lines, cursor, other, false, true) : null;
   if (!endPos || !startPos) {
     setPos(cursor, oldPos);
@@ -412,7 +524,7 @@ function currentBlock(
   // Leave out the brackets for an inner block, and the indent before a
   // closing bracket on its own line.
   let sol = false;
-  if (!include) {
+  while (!include) {
     incl(lines, startPos);
     sol = cursor.col === 0;
     decl(lines, cursor);
@@ -420,6 +532,36 @@ function currentBlock(
       sol = true;
       if (decl(lines, cursor) !== 0) break;
     }
+    if (!anchor) break;
+    // With nothing between the brackets there is nothing to select.
+    if (samePos(startPos, endPos)) {
+      setPos(cursor, oldPos);
+      return false;
+    }
+    // A selection that already covers the block extends to the next one out.
+    if (
+      isBefore(startPos, oldStart) ||
+      isBefore(oldEnd, cursor) ||
+      samePos(startPos, cursor)
+    )
+      break;
+    setPos(cursor, oldStart);
+    decl(lines, cursor);
+    pos = findMatch(lines, cursor, what, false, true);
+    if (pos) setPos(cursor, pos);
+    endPos = pos ? findMatch(lines, cursor, other, false, true) : null;
+    if (!pos || !endPos) {
+      setPos(cursor, oldPos);
+      return false;
+    }
+    startPos = { ...pos };
+    setPos(cursor, endPos);
+  }
+  if (anchor) {
+    // Include the line break before a closing bracket on its own line.
+    if (sol && gchar(lines, cursor) !== "") inc(lines, cursor);
+    selectFrom(editor, startPos);
+    return true;
   }
   oap.start = startPos;
   oap.motionType = "char";
@@ -604,28 +746,39 @@ function currentTagblock(
   const cursor = editor.cursor;
   let count = countArg;
   let isInclusive = true;
+  let doInclude = include;
   const oldPos = { ...cursor };
-  let oldEnd = { ...cursor };
-  decl(lines, oldEnd);
+  const anchor = editor.visual.anchor;
+  let oldStart: Pos = { ...cursor };
+  let oldEnd: Pos = { ...cursor };
+  if (!anchor) decl(lines, oldEnd);
 
-  // Ignore the indent. On a start tag, select its block; on an end tag,
-  // start just before it.
-  while (inIndentAt(lines, cursor, 1)) {
-    if (inc(lines, cursor) !== 0) break;
-  }
-  if (inHtmlTag(lines, cursor, false)) {
-    while (gchar(lines, cursor) !== ">") {
-      if (inc(lines, cursor) < 0) break;
+  if (!anchor || samePos(anchor, cursor)) {
+    // Ignore the indent. On a start tag, select its block; on an end tag,
+    // start just before it.
+    while (inIndentAt(lines, cursor, 1)) {
+      if (inc(lines, cursor) !== 0) break;
     }
-  } else if (inHtmlTag(lines, cursor, true)) {
-    while (gchar(lines, cursor) !== "<") {
-      if (dec(lines, cursor) < 0) break;
+    if (inHtmlTag(lines, cursor, false)) {
+      while (gchar(lines, cursor) !== ">") {
+        if (inc(lines, cursor) < 0) break;
+      }
+    } else if (inHtmlTag(lines, cursor, true)) {
+      while (gchar(lines, cursor) !== "<") {
+        if (dec(lines, cursor) < 0) break;
+      }
+      dec(lines, cursor);
+      oldEnd = { ...cursor };
     }
-    dec(lines, cursor);
-    oldEnd = { ...cursor };
+  } else if (isBefore(anchor, cursor)) {
+    oldStart = { ...anchor };
+    setPos(cursor, anchor);
+  } else {
+    oldEnd = { ...anchor };
   }
 
   let startPos: Pos;
+  let endPos: Pos;
   for (;;) {
     // Search back for an unclosed start tag.
     for (let n = 0; n < count; n++) {
@@ -663,26 +816,29 @@ function currentTagblock(
       true,
       true,
     );
-    if (found && !isBefore(cursor, oldEnd)) break;
-    // No end tag, or one before where we started: an unclosed tag such as
-    // HTML's `<br>`. Try the start tag before it.
-    count = 1;
-    setPos(cursor, startPos);
-  }
-
-  if (include) {
-    // Up to the `>`.
-    while (gchar(lines, cursor) !== ">") {
-      if (inc(lines, cursor) < 0) break;
+    if (!found || isBefore(cursor, oldEnd)) {
+      // No end tag, or one before where we started: an unclosed tag such as
+      // HTML's `<br>`. Try the start tag before it.
+      count = 1;
+      setPos(cursor, startPos);
+      continue;
     }
-  } else if (gchar(lines, cursor) === "<") {
-    // Leave out the end tag. One at the start of a line makes the region
-    // exclusive, so the line break before it is included.
-    if (cursor.col === 0) isInclusive = false;
-    else dec(lines, cursor);
-  }
-  const endPos = { ...cursor };
-  if (!include) {
+
+    if (doInclude) {
+      // Up to the `>`.
+      while (gchar(lines, cursor) !== ">") {
+        if (inc(lines, cursor) < 0) break;
+      }
+      endPos = { ...cursor };
+      break;
+    }
+    if (gchar(lines, cursor) === "<") {
+      // Leave out the end tag. One at the start of a line makes the region
+      // exclusive, so the line break before it is included.
+      if (cursor.col === 0 && !anchor) isInclusive = false;
+      else dec(lines, cursor);
+    }
+    endPos = { ...cursor };
     // Leave out the start tag, skipping a `>` in quotes.
     let inQuotes = false;
     setPos(cursor, startPos);
@@ -697,6 +853,18 @@ function currentTagblock(
       }
     }
     setPos(cursor, endPos);
+    // A selection that already is this text takes the tags too.
+    if (!anchor || !samePos(startPos, oldStart) || !samePos(endPos, oldEnd))
+      break;
+    doInclude = true;
+    setPos(cursor, oldStart);
+    count = countArg;
+  }
+  if (anchor) {
+    // Without text between the tags, select the character after them.
+    if (isBefore(endPos, startPos)) setPos(cursor, startPos);
+    selectFrom(editor, startPos);
+    return true;
   }
   oap.start = startPos;
   oap.motionType = "char";
@@ -715,6 +883,50 @@ function lineWhite(lines: Lines, line: number): boolean {
   return /^[ \t]*$/.test(lines[line] ?? "");
 }
 
+/**
+ * The part of Neovim's `current_par` that extends a selection by `count`
+ * paragraphs or runs of blank lines, or both with `include`.
+ */
+function extendParagraph(
+  editor: Editor,
+  count: number,
+  include: boolean,
+): boolean {
+  const lines = editor.lines;
+  const last = lines.length - 1;
+  const white = (line: number): boolean => lineWhite(lines, line);
+  let line = editor.cursor.line;
+  const dir = line < (editor.visual.anchor?.line ?? line) ? -1 : 1;
+  const edge = dir === -1 ? 0 : last;
+  let ok = true;
+  for (let i = 0; i < count; i++) {
+    if (line === edge) {
+      ok = false;
+      break;
+    }
+    let previousWhite: boolean | null = null;
+    for (let t = 0; t < 2; t++) {
+      line += dir;
+      const isWhiteLine = white(line);
+      if (previousWhite === isWhiteLine) {
+        line -= dir;
+        break;
+      }
+      while (
+        line !== edge &&
+        isWhiteLine === white(line + dir) &&
+        (isWhiteLine || !startPS(lines, line + (dir > 0 ? 1 : 0), ""))
+      )
+        line += dir;
+      if (!include || line === edge) break;
+      previousWhite = isWhiteLine;
+    }
+  }
+  editor.cursor.line = line;
+  editor.cursor.col = 0;
+  return ok;
+}
+
 /** `ip` and `ap`: Neovim's `current_par`. */
 function currentPar(
   editor: Editor,
@@ -726,6 +938,9 @@ function currentPar(
   const last = lines.length - 1;
   const white = (line: number): boolean => lineWhite(lines, line);
   let start = editor.cursor.line;
+  const anchor = editor.visual.anchor;
+  if (anchor && start !== anchor.line)
+    return extendParagraph(editor, count, include);
 
   // Back to the start of the paragraph or of the blank lines.
   const whiteInFront = white(start);
@@ -763,6 +978,16 @@ function currentPar(
   // Without blank lines after it, `ap` takes the ones before it.
   if (!whiteInFront && !white(end) && include) {
     while (start > 0 && white(start - 1)) start--;
+  }
+  if (anchor) {
+    // Do not get stuck on a single line.
+    if (editor.mode === "visual-line" && start === editor.cursor.line)
+      return extendParagraph(editor, count, include);
+    selectFrom(
+      editor,
+      anchor.line === start ? anchor : { line: start, col: 0 },
+      "visual-line",
+    );
   }
   oap.start = { line: start, col: 0 };
   oap.motionType = "line";
@@ -817,6 +1042,73 @@ function findPrevQuote(
   return col;
 }
 
+/** The columns of the string `col` is in or on a quote of, if any. */
+function stringAround(
+  line: string,
+  col: number,
+  quote: string,
+): { start: number; end: number } | null {
+  let start = 0;
+  for (;;) {
+    start = findNextQuote(line, start, quote, false);
+    if (start < 0 || start > col) return null;
+    const end = findNextQuote(line, start + 1, quote, true);
+    if (end < 0) return null;
+    if (col <= end) return { start, end };
+    start = end + 1;
+  }
+}
+
+/** The quotes a quote object works on, from the cursor at `col`. */
+function findString(
+  line: string,
+  col: number,
+  quote: string,
+): { start: number; end: number } | null {
+  // On a quote: search from the start of the line to find out whether it
+  // opens or closes a string.
+  if (line[col] === quote) return stringAround(line, col, quote);
+  let start = findPrevQuote(line, col, quote, true);
+  if (line[start] !== quote) {
+    // No quote before the cursor: use the next string after it.
+    start = findNextQuote(line, start, quote, false);
+    if (start < 0) return null;
+  }
+  const end = findNextQuote(line, start + 1, quote, true);
+  return end < 0 ? null : { start, end };
+}
+
+/**
+ * The quotes a quote object extends a selection to. `forward` is set when
+ * the cursor is at the end of the selection.
+ */
+function findNextString(
+  line: string,
+  col: number,
+  quote: string,
+  forward: boolean,
+): { start: number; end: number } | null {
+  if (line[col] !== quote) {
+    // The selection may end between two strings.
+    const at = forward
+      ? findNextQuote(line, col, quote, false)
+      : findPrevQuote(line, col, quote, false);
+    return stringAround(line, at, quote);
+  }
+  if (forward) {
+    // On a closing quote, presumably: go on to the next string.
+    const start = findNextQuote(line, col + 1, quote, false);
+    if (start < 0) return null;
+    const end = findNextQuote(line, start + 1, quote, true);
+    // It was an opening quote after all.
+    return end < 0 ? { start: col, end: start } : { start, end };
+  }
+  const end = findPrevQuote(line, col, quote, false);
+  if (line[end] !== quote) return null;
+  const start = findPrevQuote(line, end, quote, true);
+  return line[start] === quote ? { start, end } : { start: end, end: col };
+}
+
 /** `i"`, `a'`, `` i` `` and the like: Neovim's `current_quote`. */
 function currentQuote(
   editor: Editor,
@@ -827,45 +1119,74 @@ function currentQuote(
 ): boolean {
   const line = editor.text;
   const cursor = editor.cursor;
-  let colStart = cursor.col;
-  let colEnd: number;
-  if (line[colStart] === quote) {
-    // On a quote: search from the start of the line to find out whether it
-    // opens or closes a string.
-    const firstCol = colStart;
-    colStart = 0;
-    for (;;) {
-      colStart = findNextQuote(line, colStart, quote, false);
-      if (colStart < 0 || colStart > firstCol) return false;
-      colEnd = findNextQuote(line, colStart + 1, quote, true);
-      if (colEnd < 0) return false;
-      if (colStart <= firstCol && firstCol <= colEnd) break;
-      colStart = colEnd + 1;
-    }
-  } else {
-    colStart = findPrevQuote(line, colStart, quote, true);
-    if (line[colStart] !== quote) {
-      // No quote before the cursor: use the next string after it.
-      colStart = findNextQuote(line, colStart, quote, false);
-      if (colStart < 0) return false;
-    }
-    colEnd = findNextQuote(line, colStart + 1, quote, true);
-    if (colEnd < 0) return false;
+  const visual = editor.visual;
+  const anchor = visual.anchor;
+  if (anchor && anchor.line !== cursor.line) return false;
+  const empty = !anchor || anchor.col === cursor.col;
+  const forward = anchor !== null && anchor.col < cursor.col;
+
+  // Whether the selection is exactly the text inside quotes, and whether it
+  // has a quote in it.
+  let insideQuotes = false;
+  let selectedQuote = false;
+  if (anchor && !empty) {
+    const from = Math.min(anchor.col, cursor.col);
+    const to = Math.max(anchor.col, cursor.col);
+    insideQuotes =
+      from > 0 &&
+      line[from - 1] === quote &&
+      to < line.length &&
+      line[to + 1] === quote;
+    selectedQuote = line.slice(from, to + 1).includes(quote);
   }
+
+  const found = empty
+    ? findString(line, cursor.col, quote)
+    : findNextString(line, cursor.col, quote, forward);
+  if (!found) return false;
+  let { start, end } = found;
 
   if (include) {
     // The white space after the closing quote, or else before the opening.
-    if (isWhite(line.charAt(colEnd + 1))) {
-      while (isWhite(line.charAt(colEnd + 1))) colEnd++;
+    if (isWhite(line.charAt(end + 1))) {
+      while (isWhite(line.charAt(end + 1))) end++;
     } else {
-      while (colStart > 0 && isWhite(line.charAt(colStart - 1))) colStart--;
+      while (start > 0 && isWhite(line.charAt(start - 1))) start--;
     }
   }
-  if (!include && count < 2) colStart++;
-  oap.start = { line: cursor.line, col: colStart };
-  oap.motionType = "char";
-  cursor.col = colEnd;
-  oap.inclusive = (include || count > 1) && inc(editor.lines, cursor) === 2;
+  // Repeating `i"`, or a count, takes the quotes too.
+  if (!include && count < 2 && (empty || !insideQuotes)) start++;
+
+  if (anchor) {
+    const beforeString =
+      line[anchor.col] !== quote &&
+      (anchor.col === 0 || line[anchor.col - 1] !== quote);
+    if (empty || (forward && !selectedQuote && (insideQuotes || beforeString)))
+      visual.anchor = { line: cursor.line, col: start };
+  } else {
+    oap.start = { line: cursor.line, col: start };
+    oap.motionType = "char";
+  }
+
+  cursor.col = end;
+  const takesQuote = include || count > 1 || (!empty && insideQuotes);
+  oap.inclusive = takesQuote && inc(editor.lines, cursor) === 2;
+  if (anchor) {
+    if (empty || forward) {
+      dec(editor.lines, cursor);
+    } else {
+      const outside =
+        !selectedQuote &&
+        line[anchor.col] !== quote &&
+        (anchor.col >= line.length || line[anchor.col + 1] !== quote);
+      if (insideQuotes || outside) {
+        dec(editor.lines, cursor);
+        visual.anchor = { ...cursor };
+      }
+      cursor.col = start;
+    }
+    if (editor.mode === "visual-line") editor.mode = "visual";
+  }
   return true;
 }
 
@@ -874,7 +1195,8 @@ export const TEXT_OBJECTS = "wWsp()b{}B[]<>t\"'`";
 
 /**
  * Neovim's `nv_object`: selects the text object `kind` (`w`, `(`, `t`, ...)
- * for the operator in `oap`. Returns false when there is none (a beep).
+ * for the operator in `oap`, or in Visual mode. Returns false when there is
+ * none (a beep).
  */
 export function selectObject(
   editor: Editor,
@@ -928,7 +1250,7 @@ export function selectObject(
   }
   // Neovim's `adjust_cursor_col`.
   const cursor = editor.cursor;
-  if (cursor.col > 0 && editor.gchar() === "")
+  if (!editor.visual.anchor && cursor.col > 0 && editor.gchar() === "")
     cursor.col = prevCol(editor.text, cursor.col);
   editor.setCurswant = true;
   return ok;

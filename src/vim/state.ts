@@ -1,12 +1,63 @@
 import type { Key } from "./keys";
 import type { LastFind } from "./motions";
 
-export type Mode = "normal" | "insert" | "replace";
+/** Visual mode by character, by line or by block (`v`, `V`, `<C-v>`). */
+export type VisualMode = "visual" | "visual-line" | "visual-block";
+
+export type Mode = "normal" | "insert" | "replace" | VisualMode;
 
 /** A zero-based position. `col` is a JavaScript string index into the line. */
 export interface Position {
   readonly line: number;
   readonly col: number;
+}
+
+/**
+ * The last Visual area, which `gv` selects again (Neovim's `b_visual`).
+ * `start` is where the selection began and `end` where the cursor was. Their
+ * columns are UTF-8 bytes, as Neovim keeps them when the text changes.
+ */
+export interface VisualArea {
+  readonly mode: VisualMode;
+  readonly start: Position;
+  readonly end: Position;
+  readonly curswant: number;
+}
+
+/**
+ * The size of a Visual area that was operated on, to select or change the
+ * same amount of text again.
+ */
+export interface VisualSize {
+  readonly mode: VisualMode;
+  readonly lineCount: number;
+  /**
+   * How many columns wide the area was, or the column it ended in when it
+   * covered several lines charwise. `MAXCOL` for one up to the line ends.
+   */
+  readonly vcol: number;
+}
+
+/** What `.` needs to repeat a Visual mode change (Neovim's `redo_VIsual`). */
+export interface VisualRedo extends VisualSize {
+  readonly count0: number;
+  /** The change was `g<C-a>` or `g<C-x>`. */
+  readonly sequential: boolean;
+}
+
+export interface VisualState {
+  /** Where the selection started (Neovim's `VIsual`), or null without one. */
+  readonly anchor: Position | null;
+  readonly last: VisualArea | null;
+  /** The size `1v` selects (Neovim's `resel_VIsual_*`). */
+  readonly size: VisualSize | null;
+  readonly redo: VisualRedo | null;
+  /**
+   * Neovim's `oap->start_vcol` and `oap->end_vcol`, which keep their values
+   * from an earlier operator when one does not set them.
+   */
+  readonly startVcol: number;
+  readonly endVcol: number;
 }
 
 /**
@@ -33,6 +84,8 @@ export interface UndoHeader {
   readonly cursor: Position;
   /** The buffer was empty before the change (Neovim's `UH_EMPTYBUF`). */
   readonly emptyBuffer: boolean;
+  /** The last Visual area before the change (Neovim's `uh_visual`). */
+  readonly visual: VisualArea | null;
 }
 
 export interface UndoHistory {
@@ -49,6 +102,36 @@ export interface UndoHistory {
  * operator, `R` for Replace mode and `r` for `r<CR>`.
  */
 export type InsertCommand = "i" | "a" | "I" | "A" | "o" | "O" | "c" | "R" | "r";
+
+/**
+ * An insert on every line of a block (`I`, `A` and `c` in Visual block mode).
+ * It is typed on the first line and copied to the others on leaving insert
+ * mode, so this keeps what Neovim's `op_insert` and `op_change` hold on to.
+ */
+export interface BlockInsert {
+  readonly command: "I" | "A" | "c";
+  /** The block's upper-left and lower-right corners. */
+  readonly start: Position;
+  readonly end: Position;
+  readonly startVcol: number;
+  readonly endVcol: number;
+  /** Where the block's text started on the first line, and its length. */
+  readonly textcol: number;
+  readonly textlen: number;
+  /** `$` was used: text is appended to the end of every line. */
+  readonly toLineEnd: boolean;
+  /**
+   * Neovim's `pre_textlen`: how much of the first line was there before the
+   * insert. Counted from where the insert started for `I` and `A`, and for
+   * the whole line for `c`.
+   */
+  readonly preTextlen: number;
+  /** The first line's indent before the insert: characters and columns. */
+  readonly indentLength: number;
+  readonly indentWidth: number;
+  /** The cursor when the insert started. */
+  readonly cursor: Position;
+}
 
 export interface InsertSession {
   readonly command: InsertCommand;
@@ -83,17 +166,24 @@ export interface InsertSession {
    * record the whole change for `.`.
    */
   readonly redoPrefix: readonly Key[];
+  readonly block: BlockInsert | null;
 }
 
 /** The registers the engine fills: numbered, small delete and unnamed. */
 export type RegisterName =
   "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "-";
 
-/** Text in a register. A linewise register holds whole lines. */
-export interface Register {
-  readonly linewise: boolean;
-  readonly lines: readonly string[];
-}
+/**
+ * Text in a register: characters, whole lines, or a block `width` columns
+ * wide.
+ */
+export type Register =
+  | { readonly type: "char" | "line"; readonly lines: readonly string[] }
+  | {
+      readonly type: "block";
+      readonly lines: readonly string[];
+      readonly width: number;
+    };
 
 export interface Registers {
   readonly values: Readonly<Partial<Record<RegisterName, Register>>>;
@@ -114,13 +204,26 @@ export interface EditorOptions {
   readonly expandtab: boolean;
 }
 
+/**
+ * The screen column of a cursor on a tab. Neovim computes it once (as
+ * `w_virtcol`) and keeps it until the cursor moves or the line changes. Visual
+ * mode may show the cursor at the other end of the tab, but starting or ending
+ * it on the spot does not change the column.
+ */
+export interface TabCursor extends Position {
+  readonly text: string;
+  readonly vcol: number;
+}
+
 export interface EditorState {
   readonly options: EditorOptions;
   readonly lines: readonly string[];
   readonly cursor: Position;
   readonly mode: Mode;
+  readonly visual: VisualState;
   /** Desired virtual column for `j` and `k`. `MAXCOL` sticks to line ends. */
   readonly curswant: number;
+  readonly tab: TabCursor | null;
   /** Recompute `curswant` from the cursor before the next normal command. */
   readonly setCurswant: boolean;
   /** Keys of a normal-mode command typed so far, such as `2g` or `f`. */

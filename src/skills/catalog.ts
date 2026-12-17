@@ -42,7 +42,11 @@ export type GroupId =
   | "quote-objects"
   | "bracket-objects"
   | "tag-objects"
-  | "sentence-objects";
+  | "sentence-objects"
+  | "visual-char"
+  | "visual-line"
+  | "visual-block"
+  | "visual-extras";
 
 export interface SkillGroup {
   readonly id: GroupId;
@@ -60,10 +64,7 @@ export interface Category {
   readonly name: string;
 }
 
-/**
- * The categories the skill picker offers, in order. Ones without practice
- * groups yet show as coming in a later milestone.
- */
+/** The categories the skill picker offers, in order. */
 export const CATEGORIES: readonly Category[] = [
   { id: "movement", name: "movement" },
   { id: "insertion", name: "insertion" },
@@ -256,6 +257,34 @@ export const GROUPS: readonly SkillGroup[] = [
     section: "pairs",
     keys: ["it", "at"],
   },
+  {
+    id: "visual-char",
+    category: "visual",
+    name: "characterwise visual",
+    section: "select",
+    keys: ["v"],
+  },
+  {
+    id: "visual-line",
+    category: "visual",
+    name: "linewise visual",
+    section: "select",
+    keys: ["V"],
+  },
+  {
+    id: "visual-block",
+    category: "visual",
+    name: "blockwise visual",
+    section: "select",
+    keys: ["<C-v>", "I", "A"],
+  },
+  {
+    id: "visual-extras",
+    category: "visual",
+    name: "visual extras",
+    section: "adjust",
+    keys: ["o", "gv"],
+  },
 ];
 
 const BY_ID = new Map(GROUPS.map((group) => [group.id, group]));
@@ -280,6 +309,8 @@ export type CountKind =
   | "percent"
   /** The count is an amount added or subtracted (`5<C-a>`). */
   | "amount"
+  /** The count is a size to select, or a multiple of the last one (`3V`). */
+  | "size"
   /** The count does nothing (`0` cannot take one, `^` ignores it). */
   | "none";
 
@@ -311,11 +342,13 @@ export const MAX_SIGHTED_COUNT = 9;
 
 /**
  * The largest count hints use with `command`. A percentage cannot be read off
- * the screen, so hints never count `%`.
+ * the screen, so hints never count `%`. Nor do they count `v`, `V` and
+ * `<C-v>`: after any change to a selection, `3V` selects three times as many
+ * lines as that change did, so it is no habit to learn.
  */
 export function hintCountLimit(command: NormalCommand): number {
   const info = COMMANDS[command];
-  if (info.count === "percent") return 0;
+  if (info.count === "percent" || info.count === "size") return 0;
   return info.count === "repeat" && !info.countsLines
     ? MAX_SIGHTED_COUNT
     : Infinity;
@@ -426,6 +459,8 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   gJ: { group: "join", count: "repeat", countsLines: true, rank: 4 },
   "<C-a>": { group: "increment", count: "amount", rank: 2 },
   "<C-x>": { group: "increment", count: "amount", rank: 2 },
+  "g<C-a>": { group: "increment", count: "amount", rank: 4 },
+  "g<C-x>": { group: "increment", count: "amount", rank: 4 },
   ".": { group: "dot-repeat", count: "repeat", rank: 1 },
   iw: { group: "word-objects", count: "repeat", rank: 2 },
   aw: { group: "word-objects", count: "repeat", rank: 2 },
@@ -463,6 +498,14 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   "a>": { group: "bracket-objects", alias: true, count: "repeat", rank: 9 },
   it: { group: "tag-objects", count: "repeat", rank: 2 },
   at: { group: "tag-objects", count: "repeat", rank: 2 },
+  v: { group: "visual-char", count: "size", rank: 2 },
+  V: { group: "visual-line", count: "size", rank: 2 },
+  "<C-v>": { group: "visual-block", count: "size", rank: 2 },
+  gv: { group: "visual-extras", count: "none", rank: 4 },
+  v_o: { group: "visual-extras", count: "none", rank: 2 },
+  v_O: { group: "visual-extras", count: "none", rank: 3 },
+  v_I: { group: "visual-block", count: "repeat", rank: 2 },
+  v_A: { group: "visual-block", count: "repeat", rank: 2 },
   "i_<C-w>": { group: "insert-editing", count: "none", rank: 1 },
   "i_<C-u>": { group: "insert-editing", count: "none", rank: 1 },
   "i_<C-h>": { group: "insert-editing", count: "none", rank: 1 },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GroupId } from "@/skills/catalog";
-import { parseKeys } from "@/vim";
+import { parseKeys, type Selection } from "@/vim";
 import {
   addTasks,
   blockedMessage,
@@ -14,7 +14,7 @@ import {
   type Session,
   type TestConfig,
 } from "./session";
-import type { EditTask, MoveTask } from "./task";
+import type { EditTask, MoveTask, SelectTask } from "./task";
 
 const LINES = ["one two three", "four five six"];
 const GROUPS: GroupId[] = ["basic-movement", "word-motions"];
@@ -59,6 +59,39 @@ function edit(
     groups: ["delete-operator"],
     shape: "single",
     edits: 1,
+    visual: null,
+  };
+}
+
+function select(
+  start: [number, number],
+  target: Selection,
+  from: Selection | null = null,
+): SelectTask {
+  return {
+    kind: "select",
+    snippetId: "t",
+    lines: [...LINES],
+    start: { line: start[0], col: start[1] },
+    target,
+    from,
+    end: target.cursor,
+    hint: [],
+    optimal: 2,
+    groups: ["visual-char"],
+  };
+}
+
+function region(
+  mode: Selection["mode"],
+  anchor: [number, number],
+  cursor: [number, number],
+): Selection {
+  return {
+    mode,
+    anchor: { line: anchor[0], col: anchor[1] },
+    cursor: { line: cursor[0], col: cursor[1] },
+    toLineEnd: false,
   };
 }
 
@@ -342,5 +375,81 @@ describe("session", () => {
     expect(
       blockedMessage({ command: "w", group: "word-motions", serial: 1 }),
     ).toBe("w is in word motions, which is not selected");
+  });
+});
+
+describe("a session with selections", () => {
+  const VISUAL: GroupId[] = [
+    ...GROUPS,
+    "visual-char",
+    "visual-line",
+    "visual-extras",
+    "delete-operator",
+  ];
+
+  function start(...tasks: SelectTask[]): Session {
+    return addTasks(newSession({ mode: "unlimited" }, VISUAL, true), tasks);
+  }
+
+  it("finishes the moment the region is selected, in normal mode", () => {
+    const s = start(
+      select([0, 0], region("visual", [0, 0], [0, 6])),
+      select([0, 6], region("visual-line", [0, 0], [1, 0])),
+    );
+    const selecting = type(s, "v", 0);
+    expect(selecting.editor?.mode).toBe("visual");
+    expect(selecting.index).toBe(0);
+    const done = type(selecting, "2e", 100);
+    expect(done.records).toHaveLength(1);
+    expect(done.records[0]).toMatchObject({
+      kind: "select",
+      keystrokes: 3,
+      mistakes: 0,
+    });
+    // The next task goes on from the cursor, without the selection.
+    expect(done.index).toBe(1);
+    expect(done.editor?.mode).toBe("normal");
+    expect(done.editor?.cursor).toEqual({ line: 0, col: 6 });
+  });
+
+  it("takes a region selected from its other end, but not another mode", () => {
+    const back = select([1, 3], region("visual-line", [0, 0], [1, 0]));
+    expect(type(start(back), "Vk", 0).records).toHaveLength(1);
+    const wrongMode = type(start(back), "vk", 0);
+    expect(wrongMode.records).toHaveLength(0);
+    // Changing the mode is enough to fix it.
+    expect(type(wrongMode, "V", 10).records).toHaveLength(1);
+  });
+
+  it("counts any change to the text as a mistake", () => {
+    const s = start(select([0, 0], region("visual-line", [0, 0], [1, 0])));
+    const changed = type(s, "vd", 0);
+    expect(changed.mistakes).toBe(1);
+    expect(type(changed, "Vj", 0).records).toHaveLength(0);
+    const fixed = type(changed, "uVj", 10);
+    expect(fixed.mistakes).toBe(1);
+    expect(fixed.records).toHaveLength(1);
+  });
+
+  it("starts with the selection to fix, wherever the cursor was", () => {
+    const from = region("visual", [0, 4], [1, 3]);
+    const s = start(
+      select([0, 0], region("visual", [0, 0], [0, 2])),
+      select([1, 3], region("visual", [0, 0], [1, 3]), from),
+    );
+    const second = type(s, "ve", 0);
+    expect(second.editor?.mode).toBe("visual");
+    expect(second.editor?.visual.anchor).toEqual(from.anchor);
+    expect(second.editor?.cursor).toEqual(from.cursor);
+    // It starts as planned, so its hint holds.
+    expect(staleHint(second)).toBeNull();
+    expect(type(second, "ob", 10).records).toHaveLength(2);
+  });
+
+  it("is not done by the mere start of a command", () => {
+    const s = start(select([0, 0], region("visual", [0, 0], [0, 0])));
+    // A count waits for its command, whatever is selected meanwhile.
+    expect(type(s, "l", 0).records).toHaveLength(0);
+    expect(type(s, "v", 0).records).toHaveLength(1);
   });
 });

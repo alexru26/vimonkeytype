@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { diffText } from "@/solver/diff";
 import { BREAK, lineDiffs, readable } from "./diffView";
 
 describe("lineDiffs", () => {
@@ -54,5 +55,39 @@ describe("readable", () => {
       { kind: "same", text: " long shared run" },
       { kind: "insert", text: "y" },
     ]);
+  });
+
+  it("shows text put in front of an indent in one piece", () => {
+    const lines = ["    if (a) {", "      b();", "        c();", "    }"];
+    const target = lines.map((line) => `    # ${line.slice(4)}`);
+    const diffs = lineDiffs(lines, target);
+    expect(
+      lines.map((_, line) => [...(diffs.get(line)?.inserts ?? [])]),
+    ).toEqual(lines.map(() => [[4, "# "]]));
+    // Taking it out again strikes the same text.
+    const back = lineDiffs(target, lines);
+    for (const line of lines.keys()) {
+      expect([...(back.get(line)?.deleted ?? [])]).toEqual([4, 5]);
+    }
+  });
+
+  it("keeps both texts whatever it moves", () => {
+    const pairs: [string, string][] = [
+      ["a b b c", "a b b b c"],
+      ["  x\n  y", "    x\n    y"],
+      ["one  two", "one # # two"],
+      ["# a # b", "a b"],
+      [" a  a ", "a a"],
+    ];
+    for (const [a, b] of pairs) {
+      const parts = readable(diffText(a, b));
+      const join = (skip: string) =>
+        parts
+          .filter((p) => p.kind !== skip)
+          .map((p) => p.text)
+          .join("");
+      expect(join("insert")).toBe(a);
+      expect(join("delete")).toBe(b);
+    }
   });
 });

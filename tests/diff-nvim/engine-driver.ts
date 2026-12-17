@@ -1,4 +1,4 @@
-import { createState, feedKeys, operatorPending } from "@/vim";
+import { createState, feedKeys, isVisualMode, operatorPending } from "@/vim";
 import type { EditorState, Register } from "@/vim";
 import {
   REGISTER_NAMES,
@@ -10,7 +10,13 @@ import {
 
 function registerSnapshot(register: Register | undefined): RegisterSnapshot {
   if (!register) return { type: "", lines: [] };
-  return { type: register.linewise ? "V" : "v", lines: [...register.lines] };
+  const type =
+    register.type === "block"
+      ? `\x16${register.width + 1}`
+      : register.type === "line"
+        ? "V"
+        : "v";
+  return { type, lines: [...register.lines] };
 }
 
 function registers(state: EditorState): Record<string, RegisterSnapshot> {
@@ -31,6 +37,7 @@ export function createEngineDriver(): EditorDriver {
       return Promise.resolve({
         lines: [...state.lines],
         cursor: { ...state.cursor },
+        visualStart: isVisualMode(state.mode) ? state.visual.anchor : null,
         mode: operatorPending(state) ? "operator-pending" : state.mode,
         registers: registers(state),
       });

@@ -15,6 +15,7 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
   let newlnum = Number.MAX_SAFE_INTEGER;
   let newCursor = { line: editor.cursor.line, col: editor.cursor.col };
   const reversed: UndoEntry[] = [];
+  const visualBefore = editor.visual.last;
   header.entries.forEach((uep, index) => {
     const lines = editor.lines;
     const top = uep.top;
@@ -58,6 +59,7 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
       lines.splice(0, 1, ...uep.lines);
     else lines.splice(top, 0, ...uep.lines);
     if (newsize > 0) editor.emptyBuffer = false;
+    editor.adjustMarks(top, oldsize, newsize);
     reversed.unshift({
       top,
       bot: top + newsize + 1,
@@ -81,7 +83,13 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
   const lines = editor.lines;
   if (header.emptyBuffer && lines.length === 1 && lines[0] === "")
     editor.emptyBuffer = true;
-  return { entries: reversed, cursor: uh, emptyBuffer: wasEmpty };
+  if (header.visual) editor.visual.last = header.visual;
+  return {
+    entries: reversed,
+    cursor: uh,
+    emptyBuffer: wasEmpty,
+    visual: header.visual && visualBefore,
+  };
 }
 
 /** `u` with a count. Stops early when there is nothing left to undo. */

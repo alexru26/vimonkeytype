@@ -4,66 +4,118 @@
  * `do_join`, `do_put` and `do_addsub`. Names follow Neovim's so the two can
  * be read side by side.
  */
-import type { Editor } from "./editor";
+import {
+  blockPrep,
+  blockRegister,
+  replaceBlock,
+  shiftBlock,
+  type BlockArea,
+} from "./block";
+import { MAXCOL, type Editor } from "./editor";
 import { startInsert } from "./insert";
 import type { Key } from "./keys";
-import { dec, inc, type Pos } from "./motions";
+import type { Operator } from "./commands";
+import { dec, inc, isBefore, samePos, type Pos } from "./motions";
 import { putRegister, setRegister, shiftDeleteRegisters } from "./registers";
-import type { Register } from "./state";
+import type {
+  BlockInsert,
+  Position,
+  Register,
+  VisualMode,
+  VisualSize,
+} from "./state";
 import {
+  byteLength,
   charAt,
+  charWidth,
+  colForVcol,
+  cursorVcol,
   indentLength,
   indentWidth,
   isWhite,
   lastCol,
+  lineWidth,
   makeIndent,
   nextCol,
   prevCol,
+  vcolSpan,
 } from "./text";
 
-export type Operator = "d" | "c" | "y" | "g~" | "gu" | "gU" | ">" | "<";
+/** The operators that only work on a Visual selection. */
+export type VisualOperator = "J" | "gJ" | "r" | "I" | "A" | "<C-a>" | "<C-x>";
+
+/** A Visual selection an operator works on. */
+export interface VisualRegion {
+  /** How the operator treats it: `D` takes whole lines, for example. */
+  mode: VisualMode;
+  /** How it was selected, which `gv` selects again. */
+  readonly selected: VisualMode;
+  /** The count typed before the operator, 0 for none. */
+  count0: number;
+  /** The character `r` puts everywhere. */
+  readonly char?: string;
+  /** `g<C-a>`: every number changes by more than the one before. */
+  sequential: boolean;
+  /** Deleted text goes to no register (`P`). */
+  readonly keepRegisters: boolean;
+}
+
+export function newVisualRegion(selected: VisualMode): VisualRegion {
+  return {
+    mode: selected,
+    selected,
+    count0: 0,
+    sequential: false,
+    keepRegisters: false,
+  };
+}
 
 /** Neovim's `oparg_T`: the operator and the region a motion gave it. */
 export interface OpArg {
   /** The pending operator, or null when a motion runs on its own. */
-  op: Operator | null;
-  motionType: "char" | "line";
+  op: Operator | VisualOperator | null;
+  motionType: "char" | "line" | "block";
   inclusive: boolean;
   /** Deletes always go to `"1` (`%`, `(`, `)`, `{`, `}`). */
   useRegOne: boolean;
   /** Keep an exclusive end in column 0 (Neovim's `CA_NO_ADJ_OP_END`). */
   noAdjOpEnd: boolean;
-  /** The region is a Visual selection (matchit's `%` makes one). */
-  isVisual: boolean;
+  /**
+   * The region is a Visual selection from `start` to the cursor (matchit's
+   * `%` makes one too).
+   */
+  visual: VisualRegion | null;
   start: Pos;
   end: Pos;
+  /** The columns a block covers. */
+  startVcol: number;
+  endVcol: number;
   lineCount: number;
   empty: boolean;
   endAdjusted: boolean;
 }
 
-export function newOpArg(op: Operator | null, cursor: Pos): OpArg {
+export function newOpArg(op: OpArg["op"], cursor: Pos): OpArg {
   return {
     op,
     motionType: "char",
     inclusive: false,
     useRegOne: false,
     noAdjOpEnd: false,
-    isVisual: false,
+    visual: null,
     start: { ...cursor },
     end: { ...cursor },
+    startVcol: 0,
+    endVcol: 0,
     lineCount: 1,
     empty: false,
     endAdjusted: false,
   };
 }
 
-function isBefore(a: Pos, b: Pos): boolean {
-  return a.line < b.line || (a.line === b.line && a.col < b.col);
-}
-
-function samePos(a: Pos, b: Pos): boolean {
-  return a.line === b.line && a.col === b.col;
+/** Neovim's `op_on_lines`: the operator works on whole lines. */
+function onLines(op: OpArg["op"]): boolean {
+  return op === "<" || op === ">" || op === "J" || op === "gJ";
 }
 
 /** Neovim's `inindent(extra)` for the cursor line. */
@@ -78,9 +130,144 @@ function endExclusive(editor: Editor, oap: OpArg): number {
   return Math.min(col, text.length);
 }
 
+/** Neovim's `MAXCOL`, a 32-bit integer that arithmetic can overflow. */
+const INT_MAX = 0x7fffffff;
+
 /**
- * Neovim's `do_pending_operator` for an operator and the motion or text
- * object that was just run: orders the region, applies the exclusive and
+ * The start of Neovim's `do_pending_operator` in Visual mode: `oap.start` is
+ * where the selection started and the cursor is its other end. `.` selects
+ * as much text as the change it repeats did.
+ */
+function visualStart(editor: Editor, oap: OpArg, visual: VisualRegion): void {
+  const cursor = editor.cursor;
+  const redo = editor.visual.redo;
+  if (!editor.redoingVisual || !redo) {
+    editor.saveArea(visual.selected, oap.start, cursor, editor.curswant);
+    if (visual.mode === "visual-line") oap.start.col = 0;
+    return;
+  }
+  // Neovim still has the column it computed in normal mode.
+  const vcol = cursorVcol(
+    editor.text,
+    cursor.col,
+    editor.options.tabstop,
+    false,
+  );
+  cursor.line = Math.min(
+    cursor.line + redo.lineCount - 1,
+    editor.lineCount - 1,
+  );
+  visual.mode = redo.mode;
+  if (redo.mode === "visual") {
+    if (redo.lineCount > 1) {
+      editor.curswant = redo.vcol;
+    } else {
+      const wanted = vcol + Math.min(redo.vcol, INT_MAX) - 1;
+      // Repeating `v$` overflows past the first column, as in Neovim.
+      editor.curswant = wanted > INT_MAX ? wanted - 2 ** 32 : wanted;
+    }
+    editor.coladvance(editor.curswant);
+  } else if (redo.vcol === MAXCOL) {
+    editor.curswant = MAXCOL;
+    editor.coladvance(MAXCOL);
+  }
+  visual.count0 = redo.count0;
+  visual.sequential = redo.sequential;
+}
+
+/** Neovim's `get_op_vcol`: the columns and the corners of a block. */
+function blockCorners(editor: Editor, oap: OpArg): void {
+  const { tabstop } = editor.options;
+  const cursor = editor.cursor;
+  const span = (pos: Pos): { start: number; end: number } =>
+    vcolSpan(editor.lines[pos.line] ?? "", pos.col, tabstop);
+  oap.motionType = "block";
+  const start = span(oap.start);
+  oap.startVcol = start.start;
+  oap.endVcol = start.end;
+  if (!editor.redoingVisual) {
+    const end = span(oap.end);
+    oap.startVcol = Math.min(oap.startVcol, end.start);
+    oap.endVcol = Math.max(oap.endVcol, end.end);
+  }
+  if (editor.curswant === MAXCOL) {
+    // After `$` the block reaches the end of its longest line.
+    oap.endVcol = 0;
+    for (let line = oap.start.line; line <= oap.end.line; line++) {
+      const width = lineWidth(editor.lines[line] ?? "", tabstop);
+      oap.endVcol = Math.max(oap.endVcol, width);
+    }
+  } else if (editor.redoingVisual && editor.visual.redo) {
+    oap.endVcol = oap.startVcol + editor.visual.redo.vcol - 1;
+  }
+  cursor.line = oap.end.line;
+  editor.coladvance(oap.endVcol);
+  oap.end = { ...cursor };
+  cursor.line = oap.start.line;
+  editor.coladvance(oap.startVcol);
+  oap.start = { ...cursor };
+}
+
+/**
+ * The size of the selection, for `.` and `1v` to use again. Also fills in
+ * the columns of a region that is not a block.
+ */
+function visualSize(editor: Editor, oap: OpArg, mode: VisualMode): VisualSize {
+  const { tabstop } = editor.options;
+  const size = { mode, lineCount: oap.lineCount };
+  if (editor.curswant === MAXCOL) return { ...size, vcol: MAXCOL };
+  const block = mode === "visual-block";
+  if (!block) {
+    const end = editor.lines[oap.end.line] ?? "";
+    oap.endVcol = vcolSpan(end, oap.end.col, tabstop).end;
+  }
+  if (!block && oap.lineCount > 1) return { ...size, vcol: oap.endVcol };
+  if (!block) {
+    const start = editor.lines[oap.start.line] ?? "";
+    oap.startVcol = vcolSpan(start, oap.start.col, tabstop).start;
+  }
+  return { ...size, vcol: oap.endVcol - oap.startVcol + 1 };
+}
+
+/** Turns the ordered Visual selection into the region to operate on. */
+function visualArea(editor: Editor, oap: OpArg, visual: VisualRegion): void {
+  oap.startVcol = editor.visual.startVcol;
+  oap.endVcol = editor.visual.endVcol;
+  if (visual.mode === "visual-block") blockCorners(editor, oap);
+  if (!editor.redoingVisual) {
+    const size = visualSize(editor, oap, visual.mode);
+    editor.visual.size = size;
+    if (oap.op !== "y" && oap.op !== null) {
+      const { count0, sequential } = visual;
+      editor.visual.redo = { ...size, count0, sequential };
+    }
+  }
+  editor.visual.startVcol = oap.startVcol;
+  editor.visual.endVcol = oap.endVcol;
+
+  oap.inclusive = true;
+  if (visual.mode === "visual-line") {
+    oap.motionType = "line";
+  } else if (visual.mode === "visual") {
+    // A charwise area includes its last character. One that ends on the end
+    // of a line includes the line break instead.
+    oap.motionType = "char";
+    if (charAt(editor.lines[oap.end.line] ?? "", oap.end.col) === "") {
+      oap.inclusive = false;
+      if (!onLines(oap.op) && oap.end.line < editor.lineCount - 1) {
+        oap.end = { line: oap.end.line + 1, col: 0 };
+        oap.lineCount++;
+      }
+    }
+  }
+  editor.redoingVisual = false;
+  editor.visual.anchor = null;
+  editor.mode = "normal";
+}
+
+/**
+ * Neovim's `do_pending_operator` for an operator and the motion, text object
+ * or selection it works on: orders the region, applies the exclusive and
  * linewise rules, and runs the operator. `oldCol` is the desired column when
  * the command started, and `redo` the keys `.` repeats it with.
  */
@@ -91,33 +278,20 @@ export function doPendingOperator(
   redo: readonly Key[],
 ): void {
   const cursor = editor.cursor;
+  const visual = oap.visual;
+  if (visual) visualStart(editor, oap, visual);
   if (isBefore(oap.start, cursor)) {
     oap.end = { ...cursor };
     cursor.line = oap.start.line;
     cursor.col = oap.start.col;
+    editor.tab = null;
   } else {
     oap.end = { ...oap.start };
     oap.start = { ...cursor };
   }
   oap.lineCount = oap.end.line - oap.start.line + 1;
-
-  if (oap.isVisual) {
-    // A charwise Visual area includes its last character. One that ends on
-    // an empty line includes the line break instead.
-    oap.inclusive = true;
-    oap.motionType = "char";
-    if (charAt(editor.lines[oap.end.line] ?? "", oap.end.col) === "") {
-      oap.inclusive = false;
-      if (
-        oap.op !== "<" &&
-        oap.op !== ">" &&
-        oap.end.line < editor.lineCount - 1
-      ) {
-        oap.end = { line: oap.end.line + 1, col: 0 };
-        oap.lineCount++;
-      }
-    }
-  }
+  if (visual) visualArea(editor, oap, visual);
+  const count1 = Math.max(visual?.count0 ?? 0, 1);
 
   editor.setCurswant = true;
   oap.empty =
@@ -136,7 +310,7 @@ export function doPendingOperator(
     !oap.inclusive &&
     !oap.noAdjOpEnd &&
     oap.end.col === 0 &&
-    !oap.isVisual &&
+    !visual &&
     oap.lineCount > 1
   ) {
     oap.endAdjusted = true;
@@ -160,8 +334,15 @@ export function doPendingOperator(
   switch (oap.op) {
     case "<":
     case ">":
-      opShift(editor, oap);
+      opShift(editor, oap, count1);
       break;
+    case "J":
+    case "gJ": {
+      const count = Math.max(oap.lineCount, 2);
+      if (cursor.line + count > editor.lineCount) editor.beepFlush();
+      else doJoin(editor, count, oap.op === "J", true, true);
+      break;
+    }
     case "d":
       opDelete(editor, oap);
       break;
@@ -176,6 +357,18 @@ export function doPendingOperator(
     case "gu":
     case "gU":
       opTilde(editor, oap);
+      editor.checkCursor();
+      break;
+    case "I":
+    case "A":
+      opInsert(editor, oap, oap.op, count1, redo);
+      break;
+    case "r":
+      opReplace(editor, oap, visual?.char ?? "");
+      break;
+    case "<C-a>":
+    case "<C-x>":
+      opAddSub(editor, oap, oap.op === "<C-x>", count1);
       editor.checkCursor();
       break;
     case null:
@@ -194,15 +387,31 @@ export function doPendingOperator(
   }
 }
 
+/** The columns and operator of a block region. */
+function blockArea(oap: OpArg): BlockArea {
+  const { op, startVcol, endVcol } = oap;
+  return { op, startVcol, endVcol };
+}
+
 /** The text `oap` covers, as Neovim's `op_yank_reg` copies it. */
 function yankRegion(editor: Editor, oap: OpArg): Register {
+  if (oap.motionType === "block") {
+    const count = oap.end.line - oap.start.line + 1;
+    return blockRegister(
+      editor,
+      blockArea(oap),
+      oap.start.line,
+      count,
+      editor.curswant === MAXCOL,
+    );
+  }
   let linewise = oap.motionType === "line";
   let endLine = oap.end.line;
   if (
     oap.motionType === "char" &&
     oap.start.col === 0 &&
     !oap.inclusive &&
-    !oap.isVisual &&
+    !oap.visual &&
     oap.end.col === 0 &&
     oap.lineCount > 1
   ) {
@@ -221,7 +430,7 @@ function yankRegion(editor: Editor, oap: OpArg): Register {
       line === oap.end.line ? endExclusive(editor, oap) : text.length;
     lines.push(startCol > endCol ? "" : text.slice(startCol, endCol));
   }
-  return { linewise, lines };
+  return { type: linewise ? "line" : "char", lines };
 }
 
 /** `y`: Neovim's `op_yank`. */
@@ -276,12 +485,13 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
     return false;
   }
   const cursor = editor.cursor;
+  const yanks = !oap.visual?.keepRegisters;
 
   // A charwise delete over several lines that leaves only blanks after the
   // region, and starts in the indent, deletes whole lines.
   if (
     oap.motionType === "char" &&
-    !oap.isVisual &&
+    !oap.visual &&
     oap.lineCount > 1 &&
     oap.op === "d"
   ) {
@@ -302,13 +512,35 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
     return false;
   }
 
-  if (oap.motionType === "line" || oap.lineCount > 1 || oap.useRegOne) {
+  if (
+    yanks &&
+    (oap.motionType === "line" || oap.lineCount > 1 || oap.useRegOne)
+  ) {
     const region = yankRegion(editor, oap);
     shiftDeleteRegisters(editor);
     setRegister(editor, "1", region);
   }
-  if (oap.motionType !== "line" && oap.lineCount === 1)
+  if (yanks && oap.motionType !== "line" && oap.lineCount === 1)
     setRegister(editor, "-", yankRegion(editor, oap));
+
+  if (oap.motionType === "block") {
+    editor.uSave(oap.start.line, oap.end.line + 2);
+    for (let line = cursor.line; line <= oap.end.line; line++) {
+      const bd = blockPrep(editor, blockArea(oap), line, true);
+      if (bd.textlen === 0) continue;
+      if (line === cursor.line) cursor.col = bd.textcol + bd.startspaces;
+      const text = editor.lines[line] ?? "";
+      // A character the block cuts in two leaves spaces for its other part.
+      editor.setText(
+        text.slice(0, bd.textcol) +
+          " ".repeat(bd.startspaces + bd.endspaces) +
+          text.slice(bd.textcol + bd.textlen),
+        line,
+      );
+    }
+    editor.checkCursor();
+    return false;
+  }
 
   if (oap.motionType === "line") {
     if (oap.op === "c") {
@@ -359,7 +591,131 @@ function opChange(editor: Editor, oap: OpArg, redo: readonly Key[]): void {
   else didAutoindent = opDelete(editor, oap);
   if (l > editor.cursor.col && editor.text !== "")
     editor.cursor.col = nextCol(editor.text, editor.cursor.col);
-  startInsert(editor, "c", 1, redo, didAutoindent);
+  const block: BlockInsert | null =
+    oap.motionType === "block" && oap.start.line !== oap.end.line
+      ? {
+          ...blockInsertArea(oap),
+          command: "c",
+          textcol: editor.cursor.col,
+          textlen: 0,
+          toLineEnd: false,
+          preTextlen: editor.text.length,
+          indentLength: indentLength(editor.text),
+          indentWidth: indentWidth(editor.text, editor.options.tabstop),
+          cursor: { ...editor.cursor },
+        }
+      : null;
+  startInsert(editor, "c", 1, redo, didAutoindent, block);
+}
+
+/** The corners and columns of a block, for an insert on all its lines. */
+function blockInsertArea(
+  oap: OpArg,
+): Pick<BlockInsert, "start" | "end" | "startVcol" | "endVcol"> {
+  return {
+    start: { ...oap.start },
+    end: { ...oap.end },
+    startVcol: oap.startVcol,
+    endVcol: oap.endVcol,
+  };
+}
+
+/**
+ * `I` and `A` on a selection: Neovim's `op_insert` up to starting insert
+ * mode. Leaving it copies the text to the block's other lines.
+ */
+function opInsert(
+  editor: Editor,
+  oap: OpArg,
+  command: "I" | "A",
+  count1: number,
+  redo: readonly Key[],
+): void {
+  const cursor = editor.cursor;
+  cursor.line = oap.start.line;
+  if (oap.motionType !== "block") {
+    if (command === "A") {
+      cursor.line = oap.end.line;
+      cursor.col = oap.end.col;
+      editor.checkCursor();
+      if (editor.text !== "" && oap.startVcol !== oap.endVcol)
+        inc(editor.lines, cursor);
+    }
+    startInsert(editor, "c", count1, redo);
+    return;
+  }
+  const toLineEnd = editor.curswant === MAXCOL;
+  const bd = blockPrep(editor, blockArea(oap), oap.start.line, true);
+  const before = editor.text;
+  let { textlen } = bd;
+  let preTextlen = before.length - bd.textcol;
+  if (command === "A") {
+    preTextlen -= textlen;
+    editor.setCurswant = true;
+    cursor.col = Math.max(
+      cursor.col,
+      Math.min(bd.textcol + textlen, before.length),
+    );
+    if (bd.isShort && !toLineEnd) {
+      // The first line ends inside the block: pad it.
+      editor.uSaveCursor();
+      const col = cursor.col;
+      editor.setText(
+        before.slice(0, col) + " ".repeat(bd.endspaces) + before.slice(col),
+      );
+      cursor.col += bd.endspaces;
+      textlen += bd.endspaces;
+    }
+  }
+  startInsert(editor, "c", count1, redo, false, {
+    ...blockInsertArea(oap),
+    command,
+    textcol: bd.textcol,
+    textlen,
+    toLineEnd,
+    preTextlen,
+    indentLength: indentLength(before),
+    indentWidth: indentWidth(before, editor.options.tabstop),
+    cursor: { ...cursor },
+  });
+}
+
+/**
+ * `r{char}` on a selection: Neovim's `op_replace`. Every character becomes
+ * `ch`, but line breaks stay.
+ */
+function opReplace(editor: Editor, oap: OpArg, ch: string): void {
+  if (editor.emptyBuffer || oap.empty) return;
+  const cursor = editor.cursor;
+  const end = oap.end;
+  const endChar = charAt(editor.lines[end.line] ?? "", end.col);
+  if (oap.inclusive && endChar !== "") end.col += endChar.length - 1;
+  editor.uSave(oap.start.line, end.line + 2);
+  if (oap.motionType === "block") {
+    replaceBlock(editor, blockArea(oap), oap.end.line, ch);
+  } else {
+    if (oap.motionType === "line") {
+      oap.start.col = 0;
+      cursor.col = 0;
+      end.col = Math.max((editor.lines[end.line] ?? "").length - 1, 0);
+    } else if (!oap.inclusive) {
+      dec(editor.lines, end);
+    }
+    while (!isBefore(end, cursor)) {
+      const old = editor.gchar();
+      if (old !== "") {
+        const text = editor.text;
+        if (cursor.line === end.line) end.col += ch.length - old.length;
+        editor.setText(
+          text.slice(0, cursor.col) + ch + text.slice(cursor.col + old.length),
+        );
+      }
+      if (inc(editor.lines, cursor) === -1) break;
+    }
+  }
+  cursor.line = oap.start.line;
+  cursor.col = oap.start.col;
+  editor.checkCursor();
 }
 
 /** Simple uppercase of one code point, or the code point itself. */
@@ -436,6 +792,13 @@ function opTilde(editor: Editor, oap: OpArg): void {
   editor.uSave(oap.start.line, oap.end.line + 2);
   const pos = { ...oap.start };
   const end = { ...oap.end };
+  if (oap.motionType === "block") {
+    for (let line = pos.line; line <= end.line; line++) {
+      const bd = blockPrep(editor, blockArea(oap), line, false);
+      swapSpan(editor, op, { line, col: bd.textcol }, bd.textlen);
+    }
+    return;
+  }
   if (oap.motionType === "line") {
     pos.col = 0;
     end.col = (lines[end.line] ?? "").length;
@@ -484,22 +847,33 @@ export function swapChars(editor: Editor, count: number): boolean {
   return true;
 }
 
-/** `>` and `<`: Neovim's `op_shift` with `shift_line`, no 'shiftround'. */
-function opShift(editor: Editor, oap: OpArg): void {
+/**
+ * `>` and `<`: Neovim's `op_shift` with `shift_line` or `shift_block`, no
+ * 'shiftround', shifting by `amount` times 'shiftwidth'.
+ */
+function opShift(editor: Editor, oap: OpArg, amount: number): void {
   const { tabstop, shiftwidth, expandtab } = editor.options;
+  const block = oap.motionType === "block";
   editor.uSave(oap.start.line, oap.end.line + 2);
   for (let line = oap.start.line; line <= oap.end.line; line++) {
     const text = editor.lines[line] ?? "";
     if (text === "") continue;
+    if (block) {
+      shiftBlock(editor, blockArea(oap), line, amount);
+      continue;
+    }
     const width = indentWidth(text, tabstop);
-    const shifted =
-      oap.op === "<" ? Math.max(width - shiftwidth, 0) : width + shiftwidth;
+    const by = shiftwidth * amount;
+    const shifted = oap.op === "<" ? Math.max(width - by, 0) : width + by;
     const updated =
       makeIndent(shifted, tabstop, expandtab) + text.slice(indentLength(text));
     if (updated !== text) editor.setText(updated, line);
   }
   editor.cursor.line = oap.start.line;
-  editor.beginlineSol();
+  // After a block the cursor keeps its column, even on the end of a line that
+  // got shorter (a tab instead of spaces), but not past it.
+  if (!block) editor.beginlineSol();
+  else if (editor.cursor.col > editor.text.length) editor.checkCursor();
 }
 
 /** One part of the default 'comments' option, parsed. */
@@ -660,11 +1034,13 @@ export function doJoin(
   if (saveUndo) editor.uSave(first, first + 1 + count);
   const parts: string[] = [];
   const spaces: number[] = [];
+  const removed: number[] = [];
   let endcurr1 = "";
   let sumsize = 0;
   let prevWasComment = false;
   for (let t = 0; t < count; t++) {
-    let curr = editor.lines[first + t] ?? "";
+    const whole = editor.lines[first + t] ?? "";
+    let curr = whole;
     spaces.push(0);
     if (useFormatOptions) {
       const skipped = skipComment(curr, t > 0 && prevWasComment, insertSpace);
@@ -683,6 +1059,7 @@ export function doJoin(
       }
     }
     parts.push(curr);
+    removed.push(whole.length - curr.length - (spaces[t] ?? 0));
     sumsize += curr.length + (spaces[t] ?? 0);
     endcurr1 = "";
     if (insertSpace && curr.length > 0) endcurr1 = charAt(curr, lastCol(curr));
@@ -692,6 +1069,13 @@ export function doJoin(
     .join("");
   const last = parts[count - 1] ?? "";
   const col = joined.length - last.length - (spaces[count - 1] ?? 0);
+  // Marks in the joined lines move along with the text.
+  let offset = byteLength(joined);
+  for (let t = count - 1; t >= 0; t--) {
+    const gone = removed[t] ?? 0;
+    offset -= byteLength(parts[t] ?? "") + (spaces[t] ?? 0);
+    editor.moveMarks(first + t, 0, -t, offset - gone, gone);
+  }
   editor.setText(joined, first);
   editor.cursor.line = first + 1;
   delLines(editor, count - 1, false);
@@ -701,68 +1085,243 @@ export function doJoin(
   editor.setCurswant = true;
 }
 
+/** How a put that replaces a Visual selection works. */
+export interface VisualPut {
+  readonly mode: VisualMode;
+  /** The register as it was before the selection was deleted. */
+  readonly register: Register | undefined;
+  /** Lines put over a block go below it (`p`), not above (`P`). */
+  readonly below: boolean;
+  /** Where the selection started. */
+  readonly anchor: Position;
+}
+
+/** The first and last character a put added (Neovim's `'[` and `']`). */
+interface PutArea {
+  readonly start: Position;
+  readonly end: Position;
+}
+
 /**
- * `p` and `P`: Neovim's `do_put` for the unnamed register. An empty register
- * is an error, which flushes keys waiting to be replayed.
+ * `p` and `P`: Neovim's `do_put` for the unnamed register, or over a Visual
+ * selection that was just deleted. An empty register is an error, which
+ * flushes keys waiting to be replayed.
  */
-export function doPut(editor: Editor, forward: boolean, count: number): void {
+export function doPut(
+  editor: Editor,
+  forward: boolean,
+  count: number,
+  visual: VisualPut | null = null,
+): PutArea {
   const cursor = editor.cursor;
   editor.uSave(cursor.line + 1, cursor.line + 2);
-  const register = putRegister(editor);
+  const register = visual ? visual.register : putRegister(editor);
   if (!register || register.lines.length === 0) {
     editor.beepFlush();
-    return;
+    return { start: { ...cursor }, end: { ...cursor } };
   }
-  const y = register.lines;
-  const ySize = y.length;
-  if (register.linewise) {
-    let lnum = cursor.line + 1;
-    if (forward) lnum++;
-    const empty = editor.lineCount === 1 && editor.text === "";
-    if (empty) editor.uSave(0, 2);
-    else editor.uSave(lnum - 1, lnum);
-    // Lines go after 1-based line `lnum - 1`, which is index `lnum - 1`.
-    const inserted: string[] = [];
-    for (let n = 0; n < count; n++) inserted.push(...y);
-    editor.insertLines(lnum - 1, inserted);
-    cursor.line = lnum - 1;
-    cursor.col = 0;
-    editor.beginlineWhite(true);
-  } else {
-    editor.uSaveCursor();
-    let col = cursor.col;
-    const first = y[0] ?? "";
-    if (forward && editor.gchar() !== "") {
-      col = nextCol(editor.text, col);
-      if (first.length > 0) cursor.col = col;
-    }
-    if (ySize === 1) {
-      if (first.length > 0) {
-        const text = editor.text;
-        const put = first.repeat(count);
-        editor.setText(text.slice(0, col) + put + text.slice(col));
-        cursor.col = prevCol(editor.text, col + put.length);
-      }
-    } else {
-      const lastPart = y[ySize - 1] ?? "";
-      const newCursor = { ...cursor };
-      const lnum = cursor.line;
-      for (let n = 0; n < count; n++) {
-        const text = editor.lines[lnum] ?? "";
-        editor.insertLines(lnum + 1, [lastPart + text.slice(col)]);
-        editor.setText(text.slice(0, col) + first, lnum);
-        editor.insertLines(lnum + 1, y.slice(1, ySize - 1));
-      }
-      cursor.line = newCursor.line;
-      cursor.col = newCursor.col;
-    }
-  }
+  let area: PutArea;
+  if (register.type === "line" || visual?.mode === "visual-line")
+    area = putLines(editor, register, forward, count, visual);
+  else if (register.type === "block")
+    area = putBlock(editor, register, forward, count);
+  else area = putChars(editor, register.lines, forward, count, visual);
   editor.setCurswant = true;
   const len = editor.text.length;
   if (cursor.col > len) cursor.col = len;
   // Neovim's `adjust_cursor_eol`.
   if (cursor.col > 0 && editor.gchar() === "")
     cursor.col = prevCol(editor.text, cursor.col);
+  return area;
+}
+
+/** Puts whole lines above or below the cursor line. */
+function putLines(
+  editor: Editor,
+  register: Register,
+  forward: boolean,
+  count: number,
+  visual: VisualPut | null,
+): PutArea {
+  const cursor = editor.cursor;
+  if (register.type === "line" && visual?.mode === "visual") {
+    // Over characters, the line is split to put the lines in between.
+    editor.uSaveCursor();
+    const text = editor.text;
+    const col = forward ? nextCol(text, cursor.col) : cursor.col;
+    editor.insertLines(cursor.line + 1, [text.slice(col)]);
+    editor.setText(text.slice(0, col));
+    forward = true;
+  }
+  const last = editor.visual.last;
+  if (
+    register.type === "line" &&
+    visual?.mode === "visual-block" &&
+    visual.below &&
+    last
+  ) {
+    cursor.line = last.end.line;
+    forward = true;
+  }
+  const lnum = cursor.line + (forward ? 2 : 1);
+  const empty = editor.lineCount === 1 && editor.text === "";
+  if (empty) editor.uSave(0, 2);
+  else editor.uSave(lnum - 1, lnum);
+  // Lines go after 1-based line `lnum - 1`, which is index `lnum - 1`.
+  const inserted: string[] = [];
+  for (let n = 0; n < count; n++) inserted.push(...register.lines);
+  editor.insertLines(lnum - 1, inserted);
+  cursor.line = lnum - 1;
+  cursor.col = 0;
+  editor.beginlineWhite(true);
+  return {
+    start: { line: lnum - 1, col: 0 },
+    end: {
+      line: lnum - 2 + inserted.length,
+      col: lastCol(inserted.at(-1) ?? ""),
+    },
+  };
+}
+
+/** Puts characters before or after the cursor, over several lines or one. */
+function putChars(
+  editor: Editor,
+  y: readonly string[],
+  forward: boolean,
+  count: number,
+  visual: VisualPut | null,
+): PutArea {
+  const cursor = editor.cursor;
+  editor.uSaveCursor();
+  let col = cursor.col;
+  const first = y[0] ?? "";
+  if (forward && editor.gchar() !== "") {
+    col = nextCol(editor.text, col);
+    if (first.length > 0) cursor.col = col;
+  }
+  const start = { ...cursor };
+  if (y.length > 1) {
+    const lastPart = y[y.length - 1] ?? "";
+    for (let n = 0; n < count; n++) {
+      const text = editor.lines[start.line] ?? "";
+      editor.insertLines(start.line + 1, [lastPart + text.slice(col)]);
+      editor.setText(text.slice(0, col) + first, start.line);
+      editor.insertLines(start.line + 1, y.slice(1, -1));
+    }
+    const line = start.line + (y.length - 1) * count;
+    return { start, end: { line, col: lastCol(lastPart) } };
+  }
+  if (first.length === 0) return { start, end: start };
+  const put = first.repeat(count);
+  if (visual) putOnLines(editor, put, col, visual);
+  const text = editor.text;
+  editor.setText(text.slice(0, col) + put + text.slice(col));
+  cursor.col = prevCol(editor.text, col + put.length);
+  return { start, end: { ...cursor } };
+}
+
+/**
+ * Text put over a block goes on every line of it, in the column it has on
+ * the cursor line. Lines that end before that column are left alone.
+ */
+function putOnLines(
+  editor: Editor,
+  put: string,
+  col: number,
+  visual: VisualPut,
+): void {
+  const { tabstop } = editor.options;
+  const { line } = editor.cursor;
+  const last = editor.visual.last;
+  const end = Math.max(last?.end.line ?? line, last?.start.line ?? line);
+  if (end <= line) return;
+  const vcol = cursorVcol(
+    editor.text,
+    col,
+    tabstop,
+    !isBefore(visual.anchor, { line, col }),
+  );
+  for (let n = line + 1; n <= end; n++) {
+    const text = editor.lines[n] ?? "";
+    const at = colForVcol(text, vcol, tabstop, true);
+    // A column inside a tab or a wide character cannot take the text.
+    if (vcolSpan(text, at, tabstop).start !== vcol) continue;
+    editor.setText(text.slice(0, at) + put + text.slice(at), n);
+  }
+}
+
+/** Puts a block next to the cursor, padding lines that are too short. */
+function putBlock(
+  editor: Editor,
+  register: Extract<Register, { type: "block" }>,
+  forward: boolean,
+  count: number,
+): PutArea {
+  const { tabstop } = editor.options;
+  const cursor = editor.cursor;
+  const first = cursor.line;
+  editor.uSave(
+    first,
+    Math.min(first + 2 + register.lines.length, editor.lineCount + 1),
+  );
+  const span = vcolSpan(editor.text, cursor.col, tabstop);
+  let vcol = span.start;
+  if (forward && editor.gchar() !== "") {
+    cursor.col = nextCol(editor.text, cursor.col);
+    vcol = span.end + 1;
+  }
+  let end: Position = { ...cursor };
+  register.lines.forEach((put, i) => {
+    const line = first + i;
+    if (line >= editor.lineCount) editor.insertLines(line, [""]);
+    const text = editor.lines[line] ?? "";
+    let at = 0;
+    let width = 0;
+    let incr = 0;
+    while (width < vcol && at < text.length) {
+      incr = charWidth(charAt(text, at), width, tabstop);
+      width += incr;
+      at = nextCol(text, at);
+    }
+    const shortLine = width < vcol || (width === vcol && at >= text.length);
+    let before = 0;
+    let after = 0;
+    let rest = at;
+    if (width < vcol) {
+      before = vcol - width;
+    } else if (width > vcol) {
+      // The column is inside a character. A tab becomes spaces around the
+      // block, another character moves after it.
+      after = width - vcol;
+      before = incr - after;
+      at = prevCol(text, at);
+      rest = at;
+      if (text.charAt(at) === "\t") rest = at + 1;
+      else after = 0;
+    }
+    let used = 0;
+    for (const ch of characters(put)) used += charWidth(ch, 0, tabstop);
+    const padding = " ".repeat(Math.max(register.width + 1 - used, 0));
+    // The block's own trailing spaces only matter with text after them.
+    const block =
+      " ".repeat(before) +
+      (put + padding).repeat(count - 1) +
+      put +
+      (shortLine ? "" : padding) +
+      " ".repeat(after);
+    editor.setText(text.slice(0, at) + block + text.slice(rest), line);
+    if (i === 0) cursor.col += before;
+    end = { line, col: Math.max(at + block.length - 1, 0) };
+  });
+  return { start: { line: first, col: cursor.col }, end };
+}
+
+/** The characters of `text`, composing characters included in each. */
+function characters(text: string): string[] {
+  const result: string[] = [];
+  for (let col = 0; col < text.length; col = nextCol(text, col))
+    result.push(charAt(text, col));
+  return result;
 }
 
 const isDigit = (c: string): boolean => c >= "0" && c <= "9";
@@ -855,30 +1414,59 @@ export function addSub(
     while (col < text.length && !isDigit(at(col))) col++;
     while (col > 0 && isDigit(at(col - 1))) col--;
   }
-  const firstDigit = at(col);
-  if (!isDigit(firstDigit)) {
+  if (!isDigit(at(col))) {
     editor.beepFlush();
     return false;
   }
+  const negative = col > 0 && at(col - 1) === "-";
+  const changed = changeNumber(text, col, subtract ? -amount : amount, {
+    negative,
+    visual: false,
+    length: Infinity,
+  });
+  editor.setText(changed.text);
+  cursor.col = changed.end - 1;
+  editor.setCurswant = true;
+  return true;
+}
 
-  let negative = false;
-  if (col > 0 && at(col - 1) === "-") {
-    col--;
-    negative = true;
-  }
-  const parsed = parseNumber(text.slice(col));
+/** Where a number to add to was found. */
+interface NumberSpot {
+  /** A `-` stands before the number. */
+  readonly negative: boolean;
+  /** The number is in a Visual selection, where the `-` may be outside. */
+  readonly visual: boolean;
+  /** How many characters of the number may be used. */
+  readonly length: number;
+}
+
+/**
+ * The rest of Neovim's `do_addsub`: adds `by` to the number at `col` of
+ * `text`. Returns the new text and the column after the number.
+ */
+function changeNumber(
+  text: string,
+  numberCol: number,
+  by: number,
+  spot: NumberSpot,
+): { text: string; end: number } {
+  let col = numberCol;
+  const firstDigit = text.charAt(col);
+  let negative = spot.negative;
+  if (negative && !spot.visual) col--;
+  const parsed = parseNumber(text.slice(col, col + spot.length));
   let length = parsed.length;
   if (parsed.prefix && negative) {
+    // A leading `-` does not count for hexadecimal and binary numbers.
     col++;
     length--;
     negative = false;
   }
-  const sub = subtract !== negative;
+  const amount = BigInt(Math.abs(by));
+  const sub = by < 0 !== negative;
   const old = parsed.value;
   let n = old;
-  if (!parsed.overflow) {
-    n = sub ? (n - BigInt(amount)) & MAX_U64 : (n + BigInt(amount)) & MAX_U64;
-  }
+  if (!parsed.overflow) n = (sub ? n - amount : n + amount) & MAX_U64;
   if (!parsed.prefix) {
     if (sub) {
       if (n > old) {
@@ -891,6 +1479,12 @@ export function addSub(
     }
     if (n === 0n) negative = false;
   }
+  const signBefore = spot.visual && spot.negative;
+  if (signBefore && !negative && col > 0) {
+    // The number is no longer negative: the `-` before it goes too.
+    col--;
+    length++;
+  }
 
   // The deleted text decides whether hexadecimal digits are uppercase.
   const deleted = text.slice(col, col + length);
@@ -899,7 +1493,7 @@ export function addSub(
     if (/[a-zA-Z]/.test(c)) hexUpper = c === c.toUpperCase();
   if (deleted.startsWith("-")) length--;
 
-  let head = negative ? "-" : "";
+  let head = negative && !signBefore ? "-" : "";
   if (parsed.prefix) {
     head += "0" + parsed.prefix;
     length -= 2;
@@ -911,11 +1505,85 @@ export function addSub(
   // A number with leading zeros keeps its width.
   if (firstDigit === "0") digits = digits.padStart(length, "0");
   const number = head + digits;
-  editor.setText(
-    text.slice(0, col) + number + text.slice(col + deleted.length),
-  );
-  cursor.col = col + number.length - 1;
-  editor.setCurswant = true;
+  return {
+    text: text.slice(0, col) + number + text.slice(col + deleted.length),
+    end: col + number.length,
+  };
+}
+
+/**
+ * `<C-a>` and `<C-x>` on a selection: Neovim's `op_addsub`. Changes the
+ * first number of every line. After `g` each change is `amount` more than
+ * the one before.
+ */
+function opAddSub(
+  editor: Editor,
+  oap: OpArg,
+  subtract: boolean,
+  amount: number,
+): void {
+  const cursor = { ...editor.cursor };
+  if (oap.motionType === "line") cursor.col = 0;
+  const end = { ...oap.end };
+  if (oap.motionType === "char" && !oap.inclusive) dec(editor.lines, end);
+  editor.uSave(oap.start.line, oap.end.line + 2);
+  let by = amount;
+  for (let line = oap.start.line; line <= end.line; line++) {
+    const text = editor.lines[line] ?? "";
+    let col = 0;
+    let length = text.length;
+    if (oap.motionType === "block") {
+      const bd = blockPrep(editor, blockArea(oap), line, false);
+      col = bd.textcol;
+      length = bd.textlen;
+    } else if (oap.motionType === "char") {
+      if (line === oap.start.line) {
+        col = oap.start.col;
+        length -= col;
+      }
+      if (line === end.line)
+        length = Math.min(end.col, text.length - 1) - col + 1;
+    }
+    const changed = addSubIn(editor, oap, line, col, length, subtract, by);
+    if (changed && oap.visual?.sequential) by += amount;
+  }
+  editor.cursor.line = cursor.line;
+  editor.cursor.col = cursor.col;
+}
+
+/** Neovim's `do_addsub` in Visual mode, for `length` characters of a line. */
+function addSubIn(
+  editor: Editor,
+  oap: OpArg,
+  line: number,
+  start: number,
+  length: number,
+  subtract: boolean,
+  amount: number,
+): boolean {
+  const text = editor.lines[line] ?? "";
+  if (start >= text.length) return false;
+  let col = start;
+  let left = length;
+  while (col < text.length && left > 0 && !isDigit(text.charAt(col))) {
+    const next = nextCol(text, col);
+    left -= next - col;
+    col = next;
+  }
+  if (left === 0) return false;
+  if (!isDigit(text.charAt(col))) {
+    editor.beepFlush();
+    return false;
+  }
+  // Only the selected digits count, unless the selection reaches the end.
+  const whole =
+    oap.motionType === "line" || editor.visual.last?.curswant === MAXCOL;
+  const changed = changeNumber(text, col, subtract ? -amount : amount, {
+    negative: col > start && text.charAt(col - 1) === "-",
+    visual: true,
+    length: whole ? Infinity : left,
+  });
+  editor.setText(changed.text, line);
   return true;
 }
 

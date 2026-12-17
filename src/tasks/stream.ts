@@ -1,7 +1,8 @@
 /**
- * The task stream: move and edit tasks for the selected groups, one group's
- * turn after another. Movement groups make move tasks; the others make edit
- * tasks, which change the text the following tasks work on. The text
+ * The task stream: move, select and edit tasks for the selected groups, one
+ * group's turn after another. Movement groups make move tasks, the visual
+ * groups select tasks and edits made through a selection, and the others
+ * edit tasks. Edits change the text the following tasks work on. The text
  * switches every few tasks.
  *
  * Each task starts where the last one's hint ends, so the stream can run
@@ -9,10 +10,11 @@
  */
 import { CORPUS, type Snippet } from "@/content/corpus";
 import { allowedCommands, group, type GroupId } from "@/skills/catalog";
-import { EditSolver, moveStep } from "@/solver/edit";
+import { EditSolver, moveStep, type EditPlan } from "@/solver/edit";
 import { placedCursor, solveMove } from "@/solver/movement";
+import { SelectionSolver } from "@/solver/selection";
 import type { Position } from "@/vim";
-import { EditMaker, idleGroups, isMovement } from "./edit";
+import { EditMaker, OPERATOR_GROUPS, idleGroups, isMovement } from "./edit";
 import {
   FocusCycle,
   MAX_KEYS,
@@ -23,7 +25,8 @@ import {
   randomStart,
 } from "./movement";
 import { pick, shuffle, type Random } from "./random";
-import { NoTaskError, type Task } from "./task";
+import { NoTaskError, targetLines, type Task } from "./task";
+import { VisualMaker, normalCursor } from "./visual";
 
 /** Where the stream is: a text, as edited so far, and the cursor on it. */
 interface Place {
@@ -39,34 +42,52 @@ export function workingGroups(groups: readonly GroupId[]): GroupId[] {
   return groups.filter((g) => !idle.includes(g));
 }
 
-let shared: { key: string; solver: EditSolver } | null = null;
+interface Solvers {
+  readonly edits: EditSolver;
+  readonly selections: SelectionSolver;
+}
+
+let shared: (Solvers & { readonly key: string }) | null = null;
 
 /**
- * The solver for a set of groups. Kept between streams, so the next test
- * with the same skills, and re-solves, reuse what it learned of each text.
+ * The solvers for a set of groups. Kept between streams, so the next test
+ * with the same skills, and re-solves, reuse what they learned of each text.
  */
-function solverFor(groups: readonly GroupId[]): EditSolver {
+function solversFor(groups: readonly GroupId[]): Solvers {
   const key = [...groups].sort().join(",");
   if (shared?.key !== key) {
-    shared = {
-      key,
-      solver: new EditSolver(allowedCommands(groups), PRACTICE_OPTIONS),
-    };
+    const allowed = allowedCommands(groups);
+    const edits = new EditSolver(allowed, PRACTICE_OPTIONS);
+    const selections = new SelectionSolver(edits, allowed, PRACTICE_OPTIONS);
+    shared = { key, edits, selections };
   }
-  return shared.solver;
+  return shared;
 }
 
 /** Makes one task at a place, trying the groups in turn order. */
 class TaskMaker {
   private readonly solver: EditSolver;
   private readonly edits: EditMaker;
+  private readonly visual: VisualMaker;
+  /** An operator can take the text objects, rather than a selection. */
+  private readonly operator: boolean;
 
   constructor(
     groups: readonly GroupId[],
     private readonly random: Random,
   ) {
-    this.solver = solverFor(groups);
-    this.edits = new EditMaker(groups, this.solver, random);
+    const { edits, selections } = solversFor(groups);
+    this.solver = edits;
+    this.edits = new EditMaker(groups, edits, random);
+    this.visual = new VisualMaker(groups, selections, random);
+    this.operator = OPERATOR_GROUPS.some((g) => groups.includes(g));
+  }
+
+  private isVisual(id: GroupId): boolean {
+    const { category } = group(id);
+    return (
+      category === "visual" || (category === "text-objects" && !this.operator)
+    );
   }
 
   /**
@@ -95,8 +116,9 @@ class TaskMaker {
         if (found) return { ...common, ...found };
         continue;
       }
-      const edit = this.edits.make(snippet, lines, cursor, focus);
-      if (edit) return { ...common, ...edit };
+      const maker = this.isVisual(focus) ? this.visual : this.edits;
+      const task = maker.make(snippet, lines, cursor, focus);
+      if (task) return { ...common, ...task };
     }
     return null;
   }
@@ -174,8 +196,8 @@ export function resolveTask(
   task: Task,
   from: Position,
 ): Resolved | null {
-  const solver = solverFor(groups);
-  const movement = solver.movement(task.lines);
+  const { edits, selections } = solversFor(groups);
+  const movement = edits.movement(task.lines);
   const cursor = placedCursor(from.line, from.col);
   if (task.kind === "move") {
     const plan = solveMove(movement, cursor, task.target, MAX_KEYS + 4);
@@ -190,30 +212,38 @@ export function resolveTask(
   // Going to the planned start and typing the hint is one way; the best
   // is no longer than that.
   const back = solveMove(movement, cursor, task.start, MAX_KEYS);
-  const plan = solver.solve(
-    solver.startState(task.lines, cursor),
-    task.target,
-    {
-      maxKeys: (back?.keystrokes ?? MAX_KEYS) + task.optimal,
+  const maxKeys = (back?.keystrokes ?? MAX_KEYS) + task.optimal;
+  let plan: EditPlan | null;
+  if (task.kind === "select") {
+    plan = selections.select(
+      task.lines,
+      { cursor, selection: null },
+      { selection: task.target, accepts: "exact" },
+      { maxKeys },
+    );
+  } else if (task.visual) {
+    plan = selections.change(task.lines, cursor, task.visual, task.target, {
+      maxKeys,
+    });
+  } else {
+    plan = edits.solve(edits.startState(task.lines, cursor), task.target, {
+      maxKeys,
       shape: task.shape,
       maxEdits: task.edits,
-    },
-  );
+    });
+  }
   if (!plan) return null;
   return {
     hint: plan.steps,
     optimal: plan.keystrokes,
     groups: [...new Set(plan.steps.flatMap((s) => s.groups))],
-    end: { line: plan.end.line, col: plan.end.col },
+    end: normalCursor(targetLines(task), plan.end),
   };
 }
 
 /** The text and cursor a task leaves when solved as its hint does. */
 function after(task: Task): { lines: readonly string[]; cursor: Position } {
-  return {
-    lines: task.kind === "edit" ? task.target : task.lines,
-    cursor: task.end,
-  };
+  return { lines: targetLines(task), cursor: task.end };
 }
 
 /**

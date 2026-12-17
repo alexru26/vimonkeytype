@@ -12,10 +12,11 @@
  * replace the ones under the cursor, and Neovim's replace stack remembers
  * them so `<BS>` can put them back.
  */
+import { finishBlockInsert } from "./block";
 import type { Editor } from "./editor";
 import { isPrintable, type Key } from "./keys";
 import { dec } from "./motions";
-import type { InsertCommand } from "./state";
+import type { BlockInsert, InsertCommand } from "./state";
 import {
   byteLength,
   charAt,
@@ -36,7 +37,8 @@ import {
  * Starts insert mode with `i`, `a`, `I`, `A`, `o` or `O`, after the delete
  * of `c`, Replace mode with `R`, or the insert that `r<CR>` uses.
  * `redoPrefix` holds the keys of the command, which `.` repeats together
- * with the keys typed. `didAutoindent` is set when `cc` kept the indent.
+ * with the keys typed. `didAutoindent` is set when `cc` kept the indent, and
+ * `block` when the text typed goes on every line of a block.
  */
 export function startInsert(
   editor: Editor,
@@ -44,6 +46,7 @@ export function startInsert(
   count: number,
   redoPrefix: readonly Key[],
   didAutoindent = false,
+  block: BlockInsert | null = null,
 ): void {
   switch (command) {
     case "A":
@@ -98,6 +101,7 @@ export function startInsert(
     needUndo: true,
     replaceStack: [],
     redoPrefix,
+    block,
   };
   editor.curswant = editor.virtcol();
   editor.setCurswant = false;
@@ -319,6 +323,7 @@ function backspace(editor: Editor, initialMode: BackspaceMode): boolean {
       dec(editor.lines, cursor);
     } else {
       const prev = editor.lines[cursor.line - 1] ?? "";
+      editor.moveMarks(cursor.line, 0, -1, byteLength(prev));
       editor.setText(prev + editor.text, cursor.line - 1);
       editor.deleteLines(cursor.line, 1);
       cursor.line--;
@@ -540,6 +545,7 @@ function escape(editor: Editor): void {
   if (cursor.col !== 0) cursor.col = prevCol(editor.text, cursor.col);
   editor.mode = "normal";
   editor.insert = null;
+  if (s.block) finishBlockInsert(editor, s.block, s.start, s.startOrig);
   // `.` repeats the command with the keys typed. `r<CR>` has no `<Esc>`.
   editor.redo = [
     ...s.redoPrefix,

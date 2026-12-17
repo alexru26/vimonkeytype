@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { sameLines } from "@/solver/diff";
 import { saveResult } from "@/storage/results";
 import type { Settings } from "@/storage/settings";
 import { TASKS_PER_TEXT } from "@/tasks/movement";
@@ -28,7 +29,7 @@ import {
   type Session,
 } from "@/tasks/session";
 import type { Resolved } from "@/tasks/stream";
-import { sameLines, type Task } from "@/tasks/task";
+import { regionOf, type Task } from "@/tasks/task";
 import type { Key, Position } from "@/vim";
 import { Buffer, type MarkKind } from "./Buffer";
 import { lineDiffs } from "./diffView";
@@ -275,10 +276,12 @@ export function TestRunner({
   const task = currentTask(session);
   const marks = new Map<string, MarkKind>();
   if (isDocument && task) {
-    // The targets still to come on this text, up to the next edit.
+    // The cells still to come on this text, up to the next edit. Regions
+    // would overlap, so each one shows in its turn.
     for (const upcoming of session.tasks.slice(session.index + 1)) {
-      if (upcoming.kind !== "move" || !sameLines(upcoming.lines, task.lines))
-        break;
+      if (!sameLines(upcoming.lines, task.lines)) break;
+      if (upcoming.kind === "edit") break;
+      if (upcoming.kind === "select") continue;
       marks.set(`${upcoming.target.line}:${upcoming.target.col}`, "upcoming");
     }
   }
@@ -286,6 +289,7 @@ export function TestRunner({
     marks.set(`${task.target.line}:${task.target.col}`, "target");
   }
   const editorLines = session.editor?.lines;
+  const goal = task && editorLines ? regionOf(task, editorLines) : null;
   const editTarget = task?.kind === "edit" ? task.target : null;
   const diffs = useMemo(
     () =>
@@ -328,6 +332,12 @@ export function TestRunner({
               state={session.editor}
               focused={focused}
               marks={marks}
+              region={
+                goal && {
+                  selection: goal.selection,
+                  purpose: task?.kind === "select" ? "select" : "edit",
+                }
+              }
               diffs={diffs}
               textId={textId}
               flash={session.mistakeSerial}
