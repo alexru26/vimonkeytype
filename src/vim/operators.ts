@@ -545,9 +545,13 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
   if (oap.motionType === "line") {
     if (oap.op === "c") {
       if (oap.lineCount > 1) {
-        const line = cursor.line;
+        const { line, col } = editor.inBytes(cursor);
+        // Undo goes back to the same byte column on the next line, which may
+        // not be a column of that line.
+        const saved = { line: line + 1, col };
+        editor.uSaveDel(line + 2, oap.lineCount - 1, saved);
         cursor.line++;
-        delLines(editor, oap.lineCount - 1, true);
+        delLines(editor, oap.lineCount - 1, false);
         cursor.line = line;
       }
       editor.uSaveCursor();

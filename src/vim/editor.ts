@@ -155,6 +155,14 @@ export class Editor {
     this.emptyBuffer = false;
   }
 
+  /** `pos` with its column in UTF-8 bytes, as Neovim keeps it. */
+  inBytes({ line, col }: Position): Position {
+    return {
+      line,
+      col: byteLength((this.lines[line] ?? "").slice(0, col)),
+    };
+  }
+
   /** Remembers a Visual area for `gv`. */
   saveArea(
     mode: VisualMode,
@@ -162,14 +170,10 @@ export class Editor {
     end: Position,
     curswant: number,
   ): void {
-    const toBytes = ({ line, col }: Position): Position => ({
-      line,
-      col: byteLength((this.lines[line] ?? "").slice(0, col)),
-    });
     this.visual.last = {
       mode,
-      start: toBytes(start),
-      end: toBytes(end),
+      start: this.inBytes(start),
+      end: this.inBytes(end),
       curswant,
     };
   }
@@ -340,13 +344,18 @@ export class Editor {
    * 0 otherwise. Starts a new undo header when none is open and adds an
    * entry to the open one otherwise.
    */
-  uSave(top: number, bot: number, newbot = 0): void {
+  uSave(
+    top: number,
+    bot: number,
+    newbot = 0,
+    cursor = this.inBytes(this.cursor),
+  ): void {
     const size = bot - top - 1;
     const lineCount = this.lineCount;
     if (!this.open) {
       this.open = {
         entries: [],
-        cursor: { ...this.cursor },
+        cursor,
         emptyBuffer: this.emptyBuffer,
         visual: this.visual.last,
       };
@@ -366,10 +375,11 @@ export class Editor {
 
   /**
    * Neovim's `u_savedel`: `count` lines from 1-based `lnum` are about to be
-   * deleted.
+   * deleted. `cursor` is where undo goes back to, in bytes.
    */
-  uSaveDel(lnum: number, count: number): void {
-    this.uSave(lnum - 1, lnum + count, count === this.lineCount ? 2 : lnum);
+  uSaveDel(lnum: number, count: number, cursor?: Position): void {
+    const newbot = count === this.lineCount ? 2 : lnum;
+    this.uSave(lnum - 1, lnum + count, newbot, cursor);
   }
 
   /**
@@ -402,7 +412,7 @@ export class Editor {
         };
         const rest = (this.open?.entries ?? []).filter((e) => e !== uep);
         this.open = {
-          cursor: this.open?.cursor ?? this.cursor,
+          cursor: this.open?.cursor ?? this.inBytes(this.cursor),
           emptyBuffer: this.open?.emptyBuffer ?? false,
           visual: this.open?.visual ?? null,
           entries: [reused, ...rest],

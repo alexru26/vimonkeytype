@@ -5,6 +5,7 @@
  */
 import type { Editor } from "./editor";
 import type { UndoEntry, UndoHeader } from "./state";
+import { colForByte } from "./text";
 
 /** Swaps the lines of every entry in `header` and returns the reverse header. */
 function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
@@ -75,7 +76,7 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
   if (uhLnum + 1 === lnum && lnum > 1) lnum--;
   editor.cursor.line = lnum - 1;
   if (uhLnum === lnum) {
-    editor.cursor.col = uh.col;
+    editor.cursor.col = colForByte(editor.text, uh.col);
   } else {
     editor.beginlineSol();
   }

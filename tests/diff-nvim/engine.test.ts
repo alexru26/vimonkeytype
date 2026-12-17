@@ -1328,6 +1328,11 @@ const VISUAL: Record<string, string[]> = {
 };
 
 const UNDO = [
+  // The cursor is saved on the line below the first one changed.
+  "ckx<Esc>u",
+  "ckx<Esc>u<C-r>",
+  "cjx<Esc>u",
+  "cjx<Esc>u<C-r>",
   "u",
   "<C-r>",
   "ihello<Esc>u",

@@ -107,18 +107,10 @@ export function startInsert(
   editor.setCurswant = false;
 }
 
-/** The cursor with a UTF-8 byte column, for comparing with `Insstart`. */
-function cursorBytes(editor: Editor): { line: number; col: number } {
-  return {
-    line: editor.cursor.line,
-    col: byteLength(editor.text.slice(0, editor.cursor.col)),
-  };
-}
-
 /** Neovim's `Insstart_orig` follows a deletion before it. */
 function followDeletion(editor: Editor): void {
   const s = session(editor);
-  const cur = cursorBytes(editor);
+  const cur = editor.inBytes(editor.cursor);
   if (cur.line === s.startOrig.line && cur.col < s.startOrig.col)
     s.startOrig = cur;
 }
@@ -353,7 +345,7 @@ function backspace(editor: Editor, initialMode: BackspaceMode): boolean {
     }
   }
 
-  if (cursorBytes(editor).col <= 1) s.didAutoindent = false;
+  if (editor.inBytes(editor.cursor).col <= 1) s.didAutoindent = false;
   followDeletion(editor);
   return true;
 }
@@ -392,7 +384,7 @@ function deleteToShiftwidth(editor: Editor): void {
     if (!replacing(editor)) deleteChar(editor);
     else if (
       cursor.line !== s.start.line ||
-      cursorBytes(editor).col >= s.start.col
+      editor.inBytes(editor.cursor).col >= s.start.col
     )
       replaceDoBs(editor);
   }
@@ -434,7 +426,7 @@ function deleteBackward(
   } while (
     cursor.col > mincol &&
     (cursor.line !== s.startOrig.line ||
-      cursorBytes(editor).col !== s.startOrig.col)
+      editor.inBytes(editor.cursor).col !== s.startOrig.col)
   );
 }
 
@@ -518,7 +510,7 @@ function breakUndo(editor: Editor): void {
   editor.uSync();
   s.needUndo = true;
   s.updateStartOrig = false;
-  s.start = cursorBytes(editor);
+  s.start = editor.inBytes(editor.cursor);
 }
 
 /** `<Esc>`: Neovim's `ins_esc` and `stop_insert`. */

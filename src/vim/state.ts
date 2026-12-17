@@ -80,7 +80,10 @@ export interface UndoEntry {
 export interface UndoHeader {
   /** Entries, newest first. */
   readonly entries: readonly UndoEntry[];
-  /** Cursor when the change started (Neovim's `uh_cursor`). */
+  /**
+   * Cursor when the change started (Neovim's `uh_cursor`). The column is in
+   * UTF-8 bytes, as it can be used on another line than it was saved on.
+   */
   readonly cursor: Position;
   /** The buffer was empty before the change (Neovim's `UH_EMPTYBUF`). */
   readonly emptyBuffer: boolean;
