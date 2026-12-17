@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { GROUPS, allowedCommands, type GroupId } from "@/skills/catalog";
-import { createState, step, type EditorState } from "@/vim";
+import {
+  createState,
+  sameSelection,
+  selectedLines,
+  selectionOf,
+  selectionRows,
+  step,
+  withSelection,
+  type EditorState,
+} from "@/vim";
 import { MAX_EDIT_KEYS, idleGroups } from "./edit";
 import {
   MAX_KEYS,
@@ -21,6 +30,9 @@ function playHint(
 ): EditorState {
   const allowed = allowedCommands(groups);
   let state = createState(task.lines, from, PRACTICE_OPTIONS);
+  if (task.kind === "select" && task.from) {
+    state = withSelection(state, task.from);
+  }
   for (const s of hint) {
     for (const key of s.keys) {
       const result = step(state, key, (c) => allowed.has(c));
@@ -34,13 +46,22 @@ function playHint(
 function checkTask(task: Task, groups: readonly GroupId[]): void {
   expect(task.optimal).toBeGreaterThanOrEqual(MIN_KEYS);
   expect(task.optimal).toBeLessThanOrEqual(
-    task.kind === "move" ? MAX_KEYS : MAX_EDIT_KEYS,
+    task.kind === "edit" ? MAX_EDIT_KEYS : MAX_KEYS,
   );
   expect(task.hint.reduce((n, s) => n + s.keys.length, 0)).toBe(task.optimal);
   for (const g of task.groups) expect(groups).toContain(g);
   const end = playHint(task, groups);
-  expect(end.mode).toBe("normal");
   expect(end.pending).toEqual([]);
+  if (task.kind === "select") {
+    const selection = selectionOf(end);
+    expect(
+      selection && sameSelection(task.lines, selection, task.target, 4),
+    ).toBe(true);
+    expect(end.lines).toEqual(task.lines);
+    expect(createState(task.lines, end.cursor).cursor).toEqual(task.end);
+    return;
+  }
+  expect(end.mode).toBe("normal");
   expect(end.cursor).toEqual(task.end);
   if (task.kind === "move") {
     expect(end.cursor).toEqual(task.target);
@@ -66,9 +87,9 @@ function checkChain(tasks: readonly Task[]): void {
 const MOVEMENT = GROUPS.filter((g) => g.category === "movement").map(
   (g) => g.id,
 );
-const EDITING = GROUPS.filter((g) => g.category !== "movement").map(
-  (g) => g.id,
-);
+const EDITING = GROUPS.filter(
+  (g) => g.category !== "movement" && g.category !== "visual",
+).map((g) => g.id);
 
 // Each new text costs the solvers a cold start of a second or more.
 const SLOW = { timeout: 300_000 };
@@ -263,6 +284,179 @@ describe("TaskStream with editing", SLOW, () => {
       seededRandom(1),
     );
     for (let n = 0; n < 3; n++) expect(stream.next().kind).toBe("move");
+  });
+});
+
+describe("TaskStream with visual mode", SLOW, () => {
+  const MOVES: GroupId[] = ["basic-movement", "word-motions"];
+
+  function tasksOf(groups: GroupId[], count: number, seed = 31): Task[] {
+    const stream = new TaskStream(groups, seededRandom(seed));
+    const tasks = Array.from({ length: count }, () => stream.next());
+    for (const task of tasks) checkTask(task, groups);
+    checkChain(tasks);
+    return tasks;
+  }
+
+  it("asks for a selection in the mode of each group", () => {
+    for (const [g, mode] of [
+      ["visual-char", "visual"],
+      ["visual-line", "visual-line"],
+      ["visual-block", "visual-block"],
+    ] as const) {
+      const tasks = tasksOf([...MOVES, g], 12);
+      const selects = tasks.filter((t) => t.kind === "select");
+      expect(selects.length, g).toBeGreaterThan(0);
+      for (const task of selects) {
+        expect(task.target.mode).toBe(mode);
+        expect(task.from).toBeNull();
+        expect(task.groups).toContain(g);
+      }
+    }
+  });
+
+  it("never asks to select a single word", () => {
+    const tasks = tasksOf([...MOVES, "visual-char", "delete-operator"], 40);
+    let within = 0;
+    for (const task of tasks) {
+      if (task.kind !== "select") continue;
+      const { top, bottom } = selectedLines(task.target);
+      if (top !== bottom) continue;
+      within++;
+      const row = selectionRows(task.lines, task.target, 4).get(top);
+      expect(task.lines[top]?.slice(row?.from, row?.to)).toMatch(/\w\W+\w/);
+    }
+    expect(within).toBeGreaterThan(0);
+  });
+
+  it("splits a visual group's turns between selecting and editing", () => {
+    const groups: GroupId[] = ["basic-movement", "visual-line", "indent"];
+    const tasks = tasksOf(groups, 90);
+    const selects = tasks.filter((t) => t.kind === "select").length;
+    const edits = tasks.filter((t) => t.kind === "edit" && t.visual).length;
+    expect(selects + edits).toBeGreaterThanOrEqual(28);
+    expect(selects).toBeGreaterThanOrEqual(8);
+    expect(edits).toBeGreaterThanOrEqual(8);
+  });
+
+  it("edits several lines at once through a selection", () => {
+    const groups: GroupId[] = [
+      ...MOVES,
+      "visual-char",
+      "visual-line",
+      "visual-block",
+      "delete-operator",
+      "change-operator",
+      "yank-put",
+      "join",
+      "case-operators",
+      "increment",
+    ];
+    const edits = tasksOf(groups, 90).filter(
+      (t) => t.kind === "edit" && t.visual !== null,
+    );
+    expect(edits.length).toBeGreaterThan(5);
+    for (const task of edits) {
+      if (task.kind !== "edit" || !task.visual) continue;
+      const { selection } = task.visual.goal;
+      const { top, bottom } = selectedLines(selection);
+      expect(bottom).toBeGreaterThan(top);
+      expect(task.hint.some((s) => /^(v|V|<C-v>)$/.test(s.keys.join("")))).toBe(
+        true,
+      );
+    }
+  });
+
+  it("inserts in front of and after a block without other skills", () => {
+    const tasks = tasksOf(["basic-movement", "visual-block"], 30);
+    const commands = new Set(
+      tasks.flatMap((t) =>
+        t.kind === "edit" ? t.hint.map((s) => s.keys.join("")) : [],
+      ),
+    );
+    expect(commands).toContain("I");
+    expect(commands).toContain("A");
+  });
+
+  it("starts with a selection whose other end is wrong", () => {
+    const groups: GroupId[] = [
+      "basic-movement",
+      "visual-line",
+      "visual-extras",
+    ];
+    const adjusts = tasksOf(groups, 18).filter(
+      (t) => t.kind === "select" && t.from,
+    );
+    expect(adjusts.length).toBeGreaterThan(2);
+    for (const task of adjusts) {
+      if (task.kind !== "select" || !task.from) continue;
+      expect(task.from.cursor).toEqual(task.start);
+      expect(sameSelection(task.lines, task.from, task.target, 4)).toBe(false);
+      expect(task.hint.map((s) => s.keys.join(""))).toContain("o");
+    }
+  });
+
+  it("selects text objects when no operator takes them", () => {
+    const groups: GroupId[] = ["visual-char", "bracket-objects"];
+    const tasks = tasksOf(groups, 6);
+    for (const task of tasks) {
+      expect(task.kind).toBe("select");
+      expect(task.groups).toContain("bracket-objects");
+    }
+  });
+
+  it("needs something to extend a selection with", () => {
+    expect(idleGroups(["visual-char"])).toEqual(["visual-char"]);
+    expect(idleGroups(["visual-char", "find-in-line"])).toEqual([]);
+    expect(idleGroups(["visual-char", "quote-objects"])).toEqual([]);
+    // A block or whole lines need to leave the line.
+    expect(idleGroups(["visual-line", "visual-block", "find-in-line"])).toEqual(
+      ["visual-line", "visual-block"],
+    );
+    expect(idleGroups(["visual-extras", "basic-movement"])).toEqual([
+      "visual-extras",
+    ]);
+  });
+
+  it("puts selections in a document", () => {
+    const groups: GroupId[] = ["basic-movement", "visual-line"];
+    const tasks = taskDocument(groups, 10, seededRandom(3));
+    expect(tasks.some((t) => t.kind === "select")).toBe(true);
+    for (const task of tasks) checkTask(task, groups);
+    checkChain(tasks);
+  });
+
+  it("solves selections and edits through them from another cursor", () => {
+    const groups: GroupId[] = [
+      "basic-movement",
+      "visual-line",
+      "visual-block",
+      "delete-operator",
+    ];
+    const stream = new TaskStream(groups, seededRandom(37));
+    const seen = new Set<string>();
+    for (let n = 0; n < 16; n++) {
+      const task = stream.next();
+      if (task.kind !== "select" && !(task.kind === "edit" && task.visual))
+        continue;
+      const from = { line: task.start.line === 0 ? 1 : 0, col: 0 };
+      const result = resolveTask(groups, task, from);
+      expect(result).not.toBeNull();
+      if (!result) continue;
+      const again: Task = { ...task, start: from, ...result };
+      const end = playHint(again, groups);
+      if (again.kind === "edit") {
+        expect(end.lines).toEqual(again.target);
+        expect(end.cursor).toEqual(result.end);
+      } else if (again.kind === "select") {
+        const selection = selectionOf(end);
+        expect(
+          selection && sameSelection(again.lines, selection, again.target, 4),
+        ).toBe(true);
+      }
+      seen.add(task.kind);
+    }
+    expect([...seen].sort()).toEqual(["edit", "select"]);
   });
 });
 

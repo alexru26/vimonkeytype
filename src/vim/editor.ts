@@ -4,7 +4,7 @@
  * result back into a new state, so callers only ever see immutable states.
  */
 import type { Key } from "./keys";
-import type { LastFind, Pos } from "./motions";
+import { isBefore, type LastFind, type Pos } from "./motions";
 import type {
   EditorOptions,
   EditorState,
@@ -13,9 +13,13 @@ import type {
   Position,
   Registers,
   UndoEntry,
+  TabCursor,
   UndoHeader,
+  VisualMode,
+  VisualState,
 } from "./state";
 import {
+  byteLength,
   MAXCOL,
   charAt,
   charStart,
@@ -34,13 +38,30 @@ export const NEOVIM_OPTIONS: EditorOptions = {
 };
 
 type MutableInsert = { -readonly [K in keyof InsertSession]: InsertSession[K] };
+type MutableVisual = { -readonly [K in keyof VisualState]: VisualState[K] };
+
+/** No selection now or before. */
+const NO_VISUAL: VisualState = {
+  anchor: null,
+  last: null,
+  size: null,
+  redo: null,
+  startVcol: 0,
+  endVcol: 0,
+};
+
+export function isVisualMode(mode: Mode): mode is VisualMode {
+  return mode === "visual" || mode === "visual-line" || mode === "visual-block";
+}
 
 export class Editor {
   readonly options: EditorOptions;
   lines: string[];
   cursor: Pos;
   mode: Mode;
+  visual: MutableVisual;
   curswant: number;
+  tab: TabCursor | null;
   setCurswant: boolean;
   pending: Key[];
   lastFind: LastFind | null;
@@ -57,6 +78,13 @@ export class Editor {
    */
   stuffed = false;
   /**
+   * `.` is repeating a change made in Visual mode, on as much text as that
+   * one changed (Neovim's `redo_VIsual_busy`).
+   */
+  redoingVisual = false;
+  /** `.` is repeating `P` on a selection, which deletes into no register. */
+  blackHole = false;
+  /**
    * A command failed and flushed the keys still to be replayed (Neovim's
    * `beep_flush`).
    */
@@ -67,7 +95,9 @@ export class Editor {
     this.lines = [...state.lines];
     this.cursor = { ...state.cursor };
     this.mode = state.mode;
+    this.visual = { ...state.visual };
     this.curswant = state.curswant;
+    this.tab = state.tab;
     this.setCurswant = state.setCurswant;
     this.pending = [...state.pending];
     this.lastFind = state.lastFind;
@@ -86,7 +116,9 @@ export class Editor {
       lines: this.lines,
       cursor: { line: this.cursor.line, col: this.cursor.col },
       mode: this.mode,
+      visual: { ...this.visual },
       curswant: this.curswant,
+      tab: this.tab,
       setCurswant: this.setCurswant,
       pending: this.pending,
       lastFind: this.lastFind,
@@ -100,7 +132,12 @@ export class Editor {
 
   /** Insert or Replace mode, where the cursor may sit after the last character. */
   get inserting(): boolean {
-    return this.mode !== "normal";
+    return this.mode === "insert" || this.mode === "replace";
+  }
+
+  /** The cursor may sit on the end of the line, after its last character. */
+  get pastEnd(): boolean {
+    return this.inserting || isVisualMode(this.mode);
   }
 
   /** The cursor line. */
@@ -118,11 +155,83 @@ export class Editor {
     this.emptyBuffer = false;
   }
 
+  /** `pos` with its column in UTF-8 bytes, as Neovim keeps it. */
+  inBytes({ line, col }: Position): Position {
+    return {
+      line,
+      col: byteLength((this.lines[line] ?? "").slice(0, col)),
+    };
+  }
+
+  /** Remembers a Visual area for `gv`. */
+  saveArea(
+    mode: VisualMode,
+    start: Position,
+    end: Position,
+    curswant: number,
+  ): void {
+    this.visual.last = {
+      mode,
+      start: this.inBytes(start),
+      end: this.inBytes(end),
+      curswant,
+    };
+  }
+
+  /**
+   * Neovim's `mark_adjust` for the last Visual area: lines `line` up to
+   * `line + count - 1` were deleted, then `added` lines put in their place.
+   * A mark in a deleted line moves to where the first one was.
+   */
+  adjustMarks(line: number, count: number, added: number): void {
+    const last = this.visual.last;
+    if (!last || count === added) return;
+    const move = (pos: Position): Position => {
+      if (pos.line < line) return pos;
+      if (pos.line < line + count) return { line, col: pos.col };
+      return { line: pos.line + added - count, col: pos.col };
+    };
+    this.visual.last = {
+      ...last,
+      start: move(last.start),
+      end: move(last.end),
+    };
+  }
+
+  /**
+   * Neovim's `mark_col_adjust` for the last Visual area: text of line `line`
+   * from column `col` moved `lines` lines down and `cols` columns right, with
+   * `removed` blanks taken out before it. Columns are in UTF-8 bytes.
+   */
+  moveMarks(
+    line: number,
+    col: number,
+    lines: number,
+    cols: number,
+    removed = 0,
+  ): void {
+    const last = this.visual.last;
+    if (!last) return;
+    const move = (pos: Position): Position => {
+      if (pos.line !== line || pos.col < col) return pos;
+      let to = pos.col + cols;
+      if (cols < 0 && pos.col <= -cols) to = 0;
+      else if (pos.col < removed) to = cols + removed;
+      return { line: pos.line + lines, col: to };
+    };
+    this.visual.last = {
+      ...last,
+      start: move(last.start),
+      end: move(last.end),
+    };
+  }
+
   /** Inserts lines before line `at` (Neovim's `ml_append` after `at - 1`). */
   insertLines(at: number, texts: readonly string[]): void {
     if (texts.length === 0) return;
     this.lines.splice(at, 0, ...texts);
     this.emptyBuffer = false;
+    this.adjustMarks(at, 0, texts.length);
   }
 
   /**
@@ -136,6 +245,7 @@ export class Editor {
       this.lines.push("");
       this.emptyBuffer = true;
     }
+    this.adjustMarks(at, count, 0);
   }
 
   /** A failed command: keys still waiting to be replayed are dropped. */
@@ -154,14 +264,28 @@ export class Editor {
       this.text,
       this.cursor.col,
       this.options.tabstop,
-      this.inserting,
+      this.inserting || this.atOrBeforeAnchor(),
     );
+  }
+
+  /**
+   * In Visual mode the cursor is drawn on the first cell of a tab, not the
+   * last, when it is not after the start of the selection.
+   */
+  private atOrBeforeAnchor(): boolean {
+    const anchor = this.visual.anchor;
+    return anchor !== null && !isBefore(anchor, this.cursor);
   }
 
   /** Neovim's `update_curswant`. */
   updateCurswant(): void {
+    const { line, col } = this.cursor;
+    const tab = this.tab;
+    if (this.gchar() !== "\t") this.tab = null;
+    else if (tab?.line !== line || tab.col !== col || tab.text !== this.text)
+      this.tab = { line, col, text: this.text, vcol: this.virtcol() };
     if (this.setCurswant) {
-      this.curswant = this.virtcol();
+      this.curswant = this.tab?.vcol ?? this.virtcol();
       this.setCurswant = false;
     }
   }
@@ -172,7 +296,7 @@ export class Editor {
       this.text,
       wcol,
       this.options.tabstop,
-      this.inserting,
+      this.pastEnd,
     );
   }
 
@@ -201,7 +325,7 @@ export class Editor {
       this.lineCount - 1,
     );
     const text = this.text;
-    const max = this.inserting ? text.length : lastCol(text);
+    const max = this.pastEnd ? text.length : lastCol(text);
     this.cursor.col = charStart(
       text,
       Math.min(Math.max(this.cursor.col, 0), max),
@@ -220,14 +344,20 @@ export class Editor {
    * 0 otherwise. Starts a new undo header when none is open and adds an
    * entry to the open one otherwise.
    */
-  uSave(top: number, bot: number, newbot = 0): void {
+  uSave(
+    top: number,
+    bot: number,
+    newbot = 0,
+    cursor = this.inBytes(this.cursor),
+  ): void {
     const size = bot - top - 1;
     const lineCount = this.lineCount;
     if (!this.open) {
       this.open = {
         entries: [],
-        cursor: { ...this.cursor },
+        cursor,
         emptyBuffer: this.emptyBuffer,
+        visual: this.visual.last,
       };
       this.undone = [];
     } else {
@@ -245,10 +375,11 @@ export class Editor {
 
   /**
    * Neovim's `u_savedel`: `count` lines from 1-based `lnum` are about to be
-   * deleted.
+   * deleted. `cursor` is where undo goes back to, in bytes.
    */
-  uSaveDel(lnum: number, count: number): void {
-    this.uSave(lnum - 1, lnum + count, count === this.lineCount ? 2 : lnum);
+  uSaveDel(lnum: number, count: number, cursor?: Position): void {
+    const newbot = count === this.lineCount ? 2 : lnum;
+    this.uSave(lnum - 1, lnum + count, newbot, cursor);
   }
 
   /**
@@ -281,8 +412,9 @@ export class Editor {
         };
         const rest = (this.open?.entries ?? []).filter((e) => e !== uep);
         this.open = {
-          cursor: this.open?.cursor ?? this.cursor,
+          cursor: this.open?.cursor ?? this.inBytes(this.cursor),
           emptyBuffer: this.open?.emptyBuffer ?? false,
+          visual: this.open?.visual ?? null,
           entries: [reused, ...rest],
         };
         return true;
@@ -335,7 +467,9 @@ export function createState(
     lines,
     cursor,
     mode: "normal",
+    visual: NO_VISUAL,
     curswant: 0,
+    tab: null,
     setCurswant: true,
     pending: [],
     lastFind: null,

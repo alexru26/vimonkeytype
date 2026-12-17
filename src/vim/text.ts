@@ -149,6 +149,21 @@ export function byteLength(text: string): number {
   return bytes;
 }
 
+/**
+ * The column of the character that UTF-8 byte `byte` of `line` is part of, or
+ * the end of the line when it is shorter.
+ */
+export function colForByte(line: string, byte: number): number {
+  let col = 0;
+  let bytes = 0;
+  for (const ch of line) {
+    bytes += byteLength(ch);
+    if (bytes > byte) return charStart(line, col);
+    col += ch.length;
+  }
+  return line.length;
+}
+
 /** True for a space or a tab (Neovim's `ascii_iswhite`). */
 export function isWhite(ch: string): boolean {
   return ch === " " || ch === "\t";

@@ -34,6 +34,7 @@ import { Editor, createState } from "@/vim/editor";
 import { insertKey } from "@/vim/insert";
 import { normalKey, runNormal } from "@/vim/normal";
 import type { Registers } from "@/vim/state";
+import { TextCache } from "./cache";
 import {
   commonPrefix,
   commonSuffix,
@@ -42,9 +43,12 @@ import {
   hunks,
   linesDistance,
   occurrences,
+  sameLines,
   type Hunk,
 } from "./diff";
 import {
+  COMMAND_WEIGHT,
+  KEY_WEIGHT,
   MovementSolver,
   bestByPosition,
   planTo,
@@ -103,7 +107,7 @@ export interface SolveLimits {
  * Taken off the cost of a segment that uses the preferred group: more than
  * any command count and rank, less than a key.
  */
-const PREFER_BONUS = 100_000;
+export const PREFER_BONUS = 100_000;
 
 /** The most edits each shape allows. */
 function editLimit(limits: SolveLimits): number {
@@ -117,9 +121,6 @@ function editLimit(limits: SolveLimits): number {
   }
 }
 
-/** Keystrokes dominate, then command count, then rank (each below 1000). */
-const KEY_WEIGHT = 1_000_000;
-const COMMAND_WEIGHT = 1_000;
 /** The longest text typed in one insert. */
 const MAX_TYPED = 12;
 /** The most keys of `<BS>`, `<C-w>` and `<C-u>` before typing. */
@@ -170,10 +171,6 @@ function registerText(registers: Registers): string | null {
   if (!register) return null;
   const text = register.lines.join("\n");
   return text === "" ? null : text;
-}
-
-function sameLines(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((line, i) => line === b[i]);
 }
 
 function digits(count: number): Key[] {
@@ -497,6 +494,12 @@ interface Expansion {
 const MAX_RUNS = 400_000;
 
 /**
+ * Texts whose movement is kept: enough for the tasks made ahead and the one
+ * being typed, which may be solved again.
+ */
+const MAX_TEXTS = 12;
+
+/**
  * Solves edits with one set of allowed commands. Movement on each text is
  * solved once and shared by every search on it.
  */
@@ -510,9 +513,13 @@ export class EditSolver {
   private readonly singles: string[];
   private readonly eraseKeys: Key[];
   private readonly puts: boolean;
-  private readonly movers = new Map<string, MovementSolver>();
+  private readonly movers = new TextCache(
+    MAX_TEXTS,
+    (lines) => new MovementSolver(lines, this.allowed, this.options),
+  );
   private readonly emptyRegisters: Registers;
   private runs = 0;
+  private maxRuns = MAX_RUNS;
   private readonly templateCache = new WeakMap<Spot, Template[]>();
 
   constructor(allowed: ReadonlySet<NormalCommand>, options?: EditorOptions) {
@@ -565,14 +572,7 @@ export class EditSolver {
    * every solve on that text.
    */
   movement(lines: readonly string[]): MovementSolver {
-    const key = flatText(lines);
-    let solver = this.movers.get(key);
-    if (!solver) {
-      if (this.movers.size > 64) this.movers.clear();
-      solver = new MovementSolver(lines, this.allowed, this.options);
-      this.movers.set(key, solver);
-    }
-    return solver;
+    return this.movers.get(lines);
   }
 
   /**
@@ -591,6 +591,7 @@ export class EditSolver {
     // Batch costs are lower bounds on the segments they hold.
     const slack = limits.prefer ? PREFER_BONUS : 0;
     this.runs = 0;
+    this.maxRuns = Math.min(MAX_RUNS, limits.maxRuns ?? MAX_RUNS);
     heap.push({
       kind: "node",
       state: start,
@@ -635,7 +636,7 @@ export class EditSolver {
         });
         continue;
       }
-      if (this.runs > Math.min(MAX_RUNS, limits.maxRuns ?? MAX_RUNS)) break;
+      if (this.runs > this.maxRuns) break;
       const { node, expansion, length } = item;
       const out: Segment[] = [];
       this.batch(expansion, length, out);
@@ -715,6 +716,7 @@ export class EditSolver {
         state.lines.every(
           (line, i) => line.trimStart() === (target[i] ?? "").trimStart(),
         ),
+      approaches: new Map(),
       motionEditor: new Editor(base),
       regions: new Map(),
     };
@@ -813,6 +815,11 @@ export class EditSolver {
       const size = length - spot.keys;
       const left = expansion.remaining - spot.keys;
       for (const keys of this.commands(context, spot, size, left)) {
+        // A batch cut short may miss its best command, so it gives none.
+        if (this.runs > this.maxRuns) {
+          out.length = 0;
+          return;
+        }
         this.run(context, spot, keys, left, out);
       }
     }
@@ -1205,12 +1212,14 @@ export class EditSolver {
     if (editor.registers !== context.state.registers && register) {
       const length = register.lines.join("\n").length;
       const row = editor.cursor.line;
-      const start = register.linewise
-        ? (context.starts[row] ?? 0)
-        : (context.starts[row] ?? 0) + editor.cursor.col;
-      region = register.linewise
-        ? [start, start + length + 1, 0, length + 1]
-        : [start, start + length + 1, length, length];
+      const start =
+        register.type === "line"
+          ? (context.starts[row] ?? 0)
+          : (context.starts[row] ?? 0) + editor.cursor.col;
+      region =
+        register.type === "line"
+          ? [start, start + length + 1, 0, length + 1]
+          : [start, start + length + 1, length, length];
     }
     context.regions.set(key, region);
     return region;
@@ -1406,20 +1415,27 @@ export class EditSolver {
         context.moves &&
         editor.registers !== context.state.registers &&
         neededInRegister(editor.registers, after, context.targetText);
+      // Only a put may follow then, which needs something to bring back.
+      if (context.moves && !usefulRegister) return;
+      // An edit before the last must finish one place that differs, as a
+      // change repeated with `.` does, or move text a put can use.
       if (linesChanged) {
-        // An edit before the last must finish one place that differs, as
-        // a change repeated with `.` does, or move text a put can use.
-        const distance = linesDistance(
-          editor.lines,
-          context.target,
-          context.distance,
-        );
-        const finishesOne =
-          distance < context.distance &&
-          finishesPlace(context.text, after, context.targetText);
-        if (distance > context.distance || (!finishesOne && !usefulRegister)) {
-          return;
+        // Many commands make the same text.
+        let useful = context.approaches.get(after);
+        if (useful === undefined) {
+          const distance = linesDistance(
+            editor.lines,
+            context.target,
+            context.distance,
+          );
+          useful =
+            distance <= context.distance &&
+            (usefulRegister ||
+              (distance < context.distance &&
+                finishesPlace(context.text, after, context.targetText)));
+          context.approaches.set(after, useful);
         }
+        if (!useful) return;
       } else if (!usefulRegister) {
         return;
       }
@@ -1496,14 +1512,16 @@ interface SegmentContext {
   /** Whether the text differs from the target only in case, or in indent. */
   readonly caseOnly: boolean;
   readonly indentOnly: boolean;
+  /** Whether each text an edit made is closer to the target. */
+  readonly approaches: Map<string, boolean>;
   /** Runs motions alone, to bound what an operator with them changes. */
   readonly motionEditor: Editor;
   readonly regions: Map<string, Region | null>;
 }
 
-function press(editor: Editor, key: Key): void {
-  if (editor.mode === "normal") normalKey(editor, key);
-  else insertKey(editor, key);
+export function press(editor: Editor, key: Key): void {
+  if (editor.inserting) insertKey(editor, key);
+  else normalKey(editor, key);
 }
 
 function eraseKey(editor: Editor): string {
@@ -1529,7 +1547,7 @@ function neededInRegister(
   if (!register) return false;
   const content = register.lines.join("\n");
   if (content === "") return false;
-  if (register.linewise) {
+  if (register.type === "line") {
     const whole = `\n${content}\n`;
     return (
       occurrences(`\n${target}\n`, whole) > occurrences(`\n${text}\n`, whole)

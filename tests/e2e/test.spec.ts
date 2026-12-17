@@ -270,15 +270,13 @@ test("keys in the skill picker never reach vim, even after a switch", async ({
   expect(await cursor(page).boundingBox()).toEqual(start);
 });
 
-test("categories without tasks yet say so, and a click outside closes them", async ({
+test("another category switches the panel, and a click outside closes it", async ({
   page,
 }) => {
   await open(page);
-  const visual = bar(page).getByRole("button", { name: "visual" });
-  await expect(visual).toHaveAttribute("data-available", "false");
-  await visual.click();
+  await bar(page).getByRole("button", { name: "visual" }).click();
   const picker = page.getByRole("dialog", { name: "visual skills" });
-  await expect(picker).toContainText("visual tasks come in a later milestone");
+  await expect(picker.getByRole("checkbox")).toHaveCount(4);
   // Another category's button switches the panel.
   await bar(page).getByRole("button", { name: "movement" }).click();
   await expect(

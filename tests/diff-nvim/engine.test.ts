@@ -779,7 +779,567 @@ const EDITS: Record<string, string[]> = {
   ],
 };
 
+/** Visual mode, in which every case starts with a selection. */
+const VISUAL: Record<string, string[]> = {
+  selecting: [
+    "v",
+    "V",
+    "<C-v>",
+    "v<Esc>",
+    "vv",
+    "VV",
+    "<C-v><C-v>",
+    "vV",
+    "Vv",
+    "v<C-v>",
+    "ve<Esc>x",
+    "v3l",
+    "v99l",
+    "v99l<Esc>",
+    "v$",
+    "v$<Esc>",
+    "v$h",
+    "v$lj",
+    "vj",
+    "v2j$",
+    "Vjj",
+    "V99j",
+    "vk",
+    "vG",
+    "vgg",
+    "vw",
+    "v3w",
+    "vb",
+    "vge",
+    "ve",
+    "vE",
+    "v0",
+    "v^",
+    "vg_",
+    "v}",
+    "v{",
+    "v)",
+    "v(",
+    "v%",
+    "vj%",
+    "v50%",
+    "V%",
+    "<C-v>%",
+    "vfe",
+    "vte;",
+    "v$%",
+    "vl<BS><BS>",
+    "v<CR>",
+    "v+-",
+    "v9 ",
+    "<C-v>jl",
+    "<C-v>j$",
+    "<C-v>2jw",
+    "<C-v>k",
+    "$<C-v>j",
+    "3v",
+    "3V",
+    "3<C-v>",
+    "1v",
+    "99V",
+    "3v<Esc>",
+    "v3<Esc>x",
+    "v.",
+    "v<C-r>",
+    "vg<Esc>l",
+    "vi<Esc>l",
+    "vr<Esc>l",
+  ],
+  "other end and reselect": [
+    "vwo",
+    "vwoh",
+    "vwoo",
+    "vjohx",
+    "Vjok",
+    "Vkojd",
+    "<C-v>jlo",
+    "<C-v>jlO",
+    "<C-v>jlOO",
+    "<C-v>jlOo",
+    "<C-v>jlOh",
+    "<C-v>2jeOd",
+    "vwO",
+    "<C-v>j$O",
+    "<C-v>2j$od",
+    "<C-v>2j$hd",
+    "<C-v>2j$hAx<Esc>",
+    "gv",
+    "vw<Esc>gv",
+    "Vj<Esc>gv",
+    "<C-v>jl<Esc>gv",
+    "<C-v>j$<Esc>gv",
+    "vwdgv",
+    "Vjdgv",
+    "vwygv",
+    "vjd.gv",
+    "vw<Esc>jVgv",
+    "vw<Esc>jVgvgv",
+    "vlohh<Esc>gv",
+    "Vjyjvgvd",
+    "vjJgv",
+    "Vj>gv",
+    "Vj>gv>",
+    "vjcab<CR>c<Esc>gv",
+    "vwpgv",
+    "Vjdpgv",
+    "jVdkpgv",
+    "Vjygvyp",
+    "Vdugv",
+    "jVjdugv",
+    "vjdu<C-r>gv",
+    "VGdgv",
+    "Vj<Esc>Oab<Esc>gv",
+    "jVj<Esc>kddgv",
+    "jvj<Esc>kJgv",
+  ],
+  "sizes of the last area": [
+    "vwd1v",
+    "vwy1v",
+    "vwy2v",
+    "Vjy1v",
+    "Vjy2v",
+    "vjy1v",
+    "vj$y1v",
+    "v$y1v",
+    "<C-v>jly1v",
+    "<C-v>jly2v",
+    "<C-v>j$yj1v",
+    "vey3V",
+    "Vy2vd",
+  ],
+  delete: [
+    "vd",
+    "vx",
+    "vX",
+    "vD",
+    "vwd",
+    "vjd",
+    "v2jd",
+    "v$d",
+    "vj$d",
+    "Vd",
+    "Vx",
+    "VD",
+    "VX",
+    "Vjd",
+    "VGd",
+    "vGd",
+    "vggd",
+    "vGdp",
+    "<C-v>d",
+    "<C-v>jd",
+    "<C-v>jld",
+    "<C-v>2jex",
+    "<C-v>2jeX",
+    "<C-v>2jeD",
+    "<C-v>2j$d",
+    "<C-v>jdP",
+    "<C-v>jldp",
+    "w<C-v>kd",
+    "vjdu",
+    "<C-v>jldu",
+    "vwdp",
+    "Vdp",
+    "V2jdP",
+    "v%d",
+    "v3lhd",
+    "d%v<Esc>gv",
+    "d%gv",
+    "d%1v",
+  ],
+  yank: [
+    "vy",
+    "vwy",
+    "vwyP",
+    "vbyp",
+    "vjyp",
+    "v$yp",
+    "Vyp",
+    "Vjyjp",
+    "vY",
+    "vjYP",
+    "<C-v>jY",
+    "<C-v>jly",
+    "<C-v>jlyp",
+    "<C-v>jlyP",
+    "<C-v>jlyGp",
+    "<C-v>2jey$p",
+    "<C-v>2jey3p",
+    "<C-v>2jeyj2P",
+    "<C-v>2j$yP",
+    "<C-v>2j$y$p",
+    "<C-v>y$p",
+    "j<C-v>kyjp",
+    "<C-v>2jeyjjwP",
+    "<C-v>jlypu",
+    "<C-v>jlyp.",
+  ],
+  change: [
+    "vcx<Esc>",
+    "vwcx<Esc>",
+    "vsx<Esc>",
+    "vjcx<Esc>",
+    "v$cx<Esc>",
+    "Vcx<Esc>",
+    "Vjcx<Esc>",
+    "vCx<Esc>",
+    "vSx<Esc>",
+    "vRx<Esc>",
+    "VjRx<Esc>",
+    "<C-v>jcx<Esc>",
+    "<C-v>2jecxy<Esc>",
+    "<C-v>2jeCxy<Esc>",
+    "<C-v>2jeSxy<Esc>",
+    "<C-v>2j$cxy<Esc>",
+    "<C-v>2jscé<Esc>",
+    "<C-v>2jcx<CR>y<Esc>",
+    "<C-v>2jc<Esc>",
+    "<C-v>2jcab<BS>c<Esc>",
+    "<C-v>2jcx<Esc>u",
+    "<C-v>2jlcx<Esc>.",
+    "vwcx<Esc>w.",
+    "Vcab<Esc>j.",
+    "<C-v>jcx",
+  ],
+  "block insert": [
+    "<C-v>jIx<Esc>",
+    "<C-v>2jIxy<Esc>",
+    "<C-v>2jlIxy<Esc>",
+    "w<C-v>2jIxy<Esc>",
+    "$<C-v>2jIxy<Esc>",
+    "<C-v>2jAxy<Esc>",
+    "<C-v>2jlAxy<Esc>",
+    "<C-v>2jeAxy<Esc>",
+    "<C-v>2j$Axy<Esc>",
+    "w<C-v>2j$Axy<Esc>",
+    "$<C-v>2jAxy<Esc>",
+    "<C-v>Gwa<Esc>",
+    "<C-v>GI# <Esc>",
+    "<C-v>GA# <Esc>",
+    "<C-v>G$A;<Esc>",
+    "<C-v>2jIab<BS>c<Esc>",
+    "<C-v>2jIx<CR>y<Esc>",
+    "<C-v>2jAx<CR>y<Esc>",
+    "<C-v>2jI<Esc>",
+    "<C-v>2jA<Esc>",
+    "w<C-v>2jI<BS>x<Esc>",
+    "w<C-v>2jI<C-w>x<Esc>",
+    "w<C-v>2jI<C-u>x<Esc>",
+    "w<C-v>2jA<C-w>x<Esc>",
+    "w<C-v>2jA<C-u>x<Esc>",
+    "<C-v>2jI<Tab><Esc>",
+    "<C-v>2jA<Tab><Esc>",
+    "<C-v>2j3Ix<Esc>",
+    "<C-v>2j2Ax<Esc>",
+    "<C-v>2jIx<Esc>u",
+    "<C-v>2jIx<Esc>u<C-r>",
+    "<C-v>jIx<Esc>jj.",
+    "<C-v>jlAx<Esc>jj.",
+    "<C-v>j$Ax<Esc>j.",
+    "<C-v>jIx",
+    "<C-v>jIé<Esc>",
+    "<C-v>IX<Esc>",
+    "<C-v>AX<Esc>",
+    "G<C-v>2kIx<Esc>",
+    "G<C-v>2kAx<Esc>",
+    "vIx<Esc>",
+    "vAx<Esc>",
+    "vjIx<Esc>",
+    "vjAx<Esc>",
+    "vwA!<Esc>",
+    "v$A!<Esc>",
+    "VI!<Esc>",
+    "VA!<Esc>",
+    "VjI!<Esc>",
+    "VjA!<Esc>",
+    "v2Ix<Esc>",
+    "vwA!<Esc>j.",
+    "<C-v>2jIx<Esc>gv",
+  ],
+  replace: [
+    "vrx",
+    "vwrx",
+    "vjrx",
+    "v$rx",
+    "v2jrx",
+    "Vrx",
+    "Vjrx",
+    "<C-v>jrx",
+    "<C-v>2jerx",
+    "<C-v>2j$rx",
+    "<C-v>2jlr日",
+    "<C-v>2jer日",
+    "vwré",
+    "vwr<CR>",
+    "vjr<CR>",
+    "<C-v>jr<CR>",
+    "<C-v>2jlr<CR>",
+    "vwr<Tab>",
+    "<C-v>jr<Tab>",
+    "<C-v>2jr ",
+    "vwrxw.",
+    "<C-v>jlrxj.",
+    "vjrxu",
+  ],
+  case: [
+    "v~",
+    "vu",
+    "vU",
+    "vwU",
+    "vw~",
+    "vjU",
+    "vj$U",
+    "VU",
+    "V~",
+    "Vju",
+    "vg~",
+    "vjgu",
+    "VgU",
+    "<C-v>jU",
+    "<C-v>2jeU",
+    "<C-v>2j$~",
+    "<C-v>2je~",
+    "vwUw.",
+    "VUj.",
+    "<C-v>jUw.",
+  ],
+  indent: [
+    "v>",
+    "V>",
+    "Vj>",
+    "V<lt>",
+    "Vj<lt>",
+    "V3>",
+    "Vj2<lt>",
+    "vj>",
+    "vj$>",
+    "<C-v>j>",
+    "<C-v>2j>",
+    "w<C-v>2j>",
+    "w<C-v>2j2>",
+    "<C-v>2j<lt>",
+    "w<C-v>2j<lt>",
+    "w<C-v>2j2<lt>",
+    "$<C-v>2k>",
+    "Vj>.",
+    "Vj>j.",
+    "Vj2>j.",
+    "Vj>j3.",
+    "w<C-v>j>j.",
+    "Vj>u",
+  ],
+  join: [
+    "vJ",
+    "VJ",
+    "VjJ",
+    "V2jJ",
+    "V2jgJ",
+    "vjJ",
+    "v$J",
+    "VGJ",
+    "<C-v>jJ",
+    "VjJ.",
+    "V2jJu",
+    "V2jgJj.",
+  ],
+  increment: [
+    "v<C-a>",
+    "V<C-a>",
+    "v$<C-a>",
+    "V<C-x>",
+    "VG<C-a>",
+    "VG5<C-a>",
+    "VGg<C-a>",
+    "VG3g<C-a>",
+    "VGg<C-x>",
+    "VG2g<C-x>",
+    "<C-v>G<C-a>",
+    "<C-v>G$<C-a>",
+    "w<C-v>2j<C-x>",
+    "vw<C-a>",
+    "vj<C-x>",
+    "vG<C-a>",
+    "wv<C-a>",
+    "fov$<C-a>",
+    "f4vl<C-a>",
+    "f-v$<C-x>",
+    "jf5v<C-a>",
+    "jf5v9<C-x>",
+    "jf-v$9<C-a>",
+    "VG<C-a>.",
+    "VGg<C-a>gv<C-x>",
+  ],
+  put: [
+    "vyvp",
+    "ywwvep",
+    "ywwveP",
+    "ywwvepwvep",
+    "ywwveP$p",
+    "ywjVp",
+    "ywjVP",
+    "yyjvp",
+    "yyjvep",
+    "yyjVp",
+    "yyjVjp",
+    "yyVGp",
+    "yyVGP",
+    "ywVGp",
+    "ywjv$p",
+    "ywv2jp",
+    "yjjvjp",
+    "ywj<C-v>jp",
+    "ywj<C-v>jP",
+    "ywj<C-v>jl3p",
+    "yyj<C-v>jlp",
+    "yyj<C-v>jlP",
+    "vjyjvep",
+    "vjyj<C-v>jp",
+    "<C-v>jlyjVp",
+    "<C-v>jlyjvp",
+    "<C-v>jlyj<C-v>jp",
+    "<C-v>jlywvep",
+    "ywwve3p",
+    "yyjV2p",
+    "ywwvepu",
+    "yywvepu",
+    "ywwvep.",
+    "ywwvePw.",
+    "yyjVp.",
+    "yyjVPj.",
+    "ywv$p",
+    "ywj$vp",
+    "vp",
+    "VP",
+    "dwvep",
+    "ddVp",
+    "ywwvepgv",
+    "yyjVpgv",
+    "ywj<C-v>jpgv",
+  ],
+  "text objects": [
+    "viw",
+    "vaw",
+    "viW",
+    "vaW",
+    "viwiw",
+    "viwaw",
+    "vawaw",
+    "v3iw",
+    "v3aw",
+    "vliw",
+    "vhiw",
+    "vhhaw",
+    "vh2iw",
+    "Viw",
+    "Vliw",
+    "<C-v>iw",
+    "$viw",
+    "$vaw",
+    "vis",
+    "vas",
+    "visis",
+    "visas",
+    "vasas",
+    "v2is",
+    "v2as",
+    "vlis",
+    "vhis",
+    "vhas",
+    "vh2as",
+    "vhhhisis",
+    "vip",
+    "vap",
+    "vipip",
+    "vipap",
+    "vapap",
+    "v2ip",
+    "Vip",
+    "Vap",
+    "jVkip",
+    "Gvkap",
+    "vjip",
+    "vi(",
+    "va(",
+    "vibib",
+    "vabab",
+    "vi(i(",
+    "v2i(",
+    "vi[",
+    "va[",
+    "vi{",
+    "va{",
+    "vi{i{",
+    "vi{a{",
+    "vi<lt>",
+    "va<lt>",
+    "fxvi(",
+    "jf(vi(",
+    "jf(lvi(a(",
+    "jf(lvli(",
+    "jf(lvohi(",
+    "jjjf(vi(i(i(",
+    "jjf{vi{",
+    "jjf{Va{",
+    "vit",
+    "vat",
+    "vitit",
+    "vitat",
+    "vitatit",
+    "v2it",
+    "jwvitit",
+    "jfbvitit",
+    "jfbvititit",
+    "jjjvitat",
+    "jjjfevlit",
+    "jjjfevohit",
+    'vi"',
+    'va"',
+    'vi"i"',
+    'va"a"',
+    'v2i"',
+    'vli"',
+    'vha"',
+    'f"va"a"',
+    'f"lvli"',
+    'f"lvlohi"',
+    "vi'",
+    "va'",
+    "vi`",
+    "va`",
+    "vi`i`",
+    'Vi"',
+    'vji"',
+    "viwd",
+    "vawd",
+    "vipd",
+    "vapy",
+    "vi(d",
+    "va{d",
+    "vitd",
+    "viwcx<Esc>w.",
+    "viwp",
+    "ywwviwp",
+    "viwU",
+    "vip>",
+    "vipJ",
+    // Not a text object, but the cursor no longer wants the line end.
+    "<C-v>2j$ixd",
+    "<C-v>2j$axd",
+    "v$ixjd",
+  ],
+};
+
 const UNDO = [
+  // The cursor is saved on the line below the first one changed.
+  "ckx<Esc>u",
+  "ckx<Esc>u<C-r>",
+  "cjx<Esc>u",
+  "cjx<Esc>u<C-r>",
   "u",
   "<C-r>",
   "ihello<Esc>u",
@@ -876,6 +1436,34 @@ describe("engine matches Neovim", () => {
     });
   }
 
+  for (const [group, keys] of Object.entries(VISUAL)) {
+    describe(`visual: ${group}`, () => {
+      it.concurrent.each(casesFor(keys).map((c) => [caseName(c), c] as const))(
+        "%s",
+        async (_, c) => {
+          await expectSameAsNvim(c);
+        },
+      );
+    });
+  }
+
+  for (const [name, options] of Object.entries(OPTION_SETS)) {
+    describe(`visual with ${name}`, () => {
+      const keys = [
+        ...(VISUAL.indent ?? []),
+        ...(VISUAL["block insert"] ?? []),
+        ...(VISUAL.replace ?? []),
+      ];
+      it.concurrent.each(
+        casesFor(keys, undefined, options).map(
+          (c) => [caseName(c), c] as const,
+        ),
+      )("%s", async (_, c) => {
+        await expectSameAsNvim(c);
+      });
+    });
+  }
+
   describe("undo and redo", () => {
     it.concurrent.each(casesFor(UNDO).map((c) => [caseName(c), c] as const))(
       "%s",
@@ -931,15 +1519,105 @@ const OBJECTS = [
 ].flatMap((c) => [`i${c}`, `a${c}`]);
 const EDIT_KEYS = [..."xXDCsSYJpP~.".split(""), "gJ", "<C-a>", "<C-x>"];
 
+/**
+ * Neovim counts bytes when it copies the text typed in a block to its other
+ * lines, and cuts characters in two when `<BS>` deleted some. So only ASCII.
+ */
+const VISUAL_TYPED = TYPED.filter((key) => /^[\x20-\x7e]+$/.test(key));
+
+const VISUAL_OPERATIONS = [
+  ..."dxXDcsCSRyYuU~JpP<>IA".split("").map((c) => (c === "<" ? "<lt>" : c)),
+  "gu",
+  "gU",
+  "g~",
+  "gJ",
+  "<C-a>",
+  "<C-x>",
+  "g<C-a>",
+  "g<C-x>",
+];
+/** The operations that end in insert mode. */
+const VISUAL_INSERTS = new Set([..."csCSRIA".split("")]);
+
+/**
+ * Random keys that start Visual mode, change the selection and use it. A `%`
+ * without a match may go to where the last jump started, which the engine
+ * does not track, so `jumped` leaves `%` out.
+ */
+function visualKeys(
+  next: () => number,
+  pick: <T>(items: readonly T[]) => T,
+  char: () => string,
+  jumped: boolean,
+): string {
+  const modes = ["v", "V", "<C-v>"];
+  let mode = pick([...modes, "<C-v>"]);
+  let keys = mode;
+  // `gv` and text objects may select in another mode.
+  if (next() < 0.2) keys += "gv";
+  let modeKnown = keys === mode;
+  const moves = Math.floor(next() * 4);
+  let afterFind = false;
+  for (let n = 0; n < moves; n++) {
+    const roll = next();
+    const counted = next() < 0.2;
+    if (counted) keys += String(1 + Math.floor(next() * 3));
+    if (roll < 0.1) keys += pick(["o", "O"]);
+    else if (roll < 0.15) {
+      // The same mode key again would end Visual mode.
+      if (modeKnown) mode = pick(modes.filter((m) => m !== mode));
+      keys += modeKnown ? mode : "gv";
+    } else if (roll < 0.3) {
+      keys += pick(OBJECTS);
+      modeKnown = false;
+    } else if (roll < 0.4) keys += pick(FIND_KEYS) + char();
+    else {
+      let key = pick(NORMAL_KEYS.filter((k) => k !== "u" && k !== "<C-r>"));
+      if (key === "%" && (afterFind || (jumped && !counted))) key = "w";
+      if (key === "0" && counted) key = "w";
+      keys += key;
+      jumped ||= /[G(){}%]|gg/.test(key);
+    }
+    afterFind = roll >= 0.3 && roll < 0.4;
+  }
+  if (next() < 0.1) return keys + "<Esc>";
+  if (next() < 0.1) keys += String(2 + Math.floor(next() * 2));
+  // Batched input expands a `%` right after `r{char}` as a Visual mode
+  // mapping, so move in between.
+  if (next() < 0.1)
+    return keys + "r" + (next() < 0.2 ? pick(["<CR>", "<Tab>"]) : char()) + "l";
+  const operation = pick(VISUAL_OPERATIONS);
+  keys += operation;
+  if (VISUAL_INSERTS.has(operation)) {
+    const typed = Math.floor(next() * 4);
+    for (let t = 0; t < typed; t++) keys += pick(VISUAL_TYPED);
+    keys += "<Esc>";
+  }
+  return keys;
+}
+
 /** A random command sequence that sticks to what the engine supports. */
-function randomKeys(next: () => number, lines: readonly string[]): string {
+function randomKeys(
+  next: () => number,
+  lines: readonly string[],
+  visual: boolean,
+): string {
   const pick = <T>(items: readonly T[]): T =>
     items[Math.floor(next() * items.length)] as T;
   const chars = Array.from(lines.join(""));
+  const char = (): string => {
+    const target = chars.length > 0 ? pick(chars) : "x";
+    return target === "<" ? "<lt>" : target === "\t" ? "<Tab>" : target;
+  };
   let keys = "";
   let afterFind = false;
   const commands = 1 + Math.floor(next() * 8);
   for (let n = 0; n < commands; n++) {
+    if (visual && next() < 0.5) {
+      keys += visualKeys(next, pick, char, /[G(){}%]|gg/.test(keys));
+      afterFind = false;
+      continue;
+    }
     const counted = next() < 0.3;
     if (counted) keys += String(1 + Math.floor(next() * 4));
     const roll = next();
@@ -1013,10 +1691,8 @@ function randomKeys(next: () => number, lines: readonly string[]): string {
 describe("engine matches Neovim on random input", () => {
   const seed = Number(process.env.FUZZ_SEED ?? 20261214);
   const runs = Number(process.env.FUZZ_RUNS ?? 300);
-  const next = random(seed);
   const names = Object.keys(TEXTS);
-  const cases: EditorCase[] = [];
-  for (let n = 0; n < runs; n++) {
+  const randomCase = (next: () => number, visual: boolean): EditorCase => {
     const lines = text(names[Math.floor(next() * names.length)] ?? "go");
     const line = Math.floor(next() * lines.length);
     const chars = Array.from(lines[line] ?? "");
@@ -1026,17 +1702,23 @@ describe("engine matches Neovim on random input", () => {
     const options = [undefined, ...Object.values(OPTION_SETS)][
       Math.floor(next() * 3)
     ];
-    cases.push({
+    return {
       lines: [...lines],
       cursor: { line, col },
-      keys: randomKeys(next, lines),
+      keys: randomKeys(next, lines, visual),
       ...(options && { options }),
+    };
+  };
+  for (const [name, visual] of [
+    ["normal mode", false],
+    ["visual mode", true],
+  ] as const) {
+    const next = random(seed);
+    const cases = Array.from({ length: runs }, () => randomCase(next, visual));
+    it.concurrent.each(
+      cases.map((c, n) => [`#${n} ${caseName(c)}`, c] as const),
+    )(`${name}, seed ${seed}: %s`, async (_, c) => {
+      await expectSameAsNvim(c);
     });
   }
-  it.concurrent.each(cases.map((c, n) => [`#${n} ${caseName(c)}`, c] as const))(
-    `seed ${seed}: %s`,
-    async (_, c) => {
-      await expectSameAsNvim(c);
-    },
-  );
 });

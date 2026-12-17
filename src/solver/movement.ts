@@ -27,7 +27,9 @@ import {
 } from "@/vim";
 import { Editor, createState } from "@/vim/editor";
 import { searchChar, type LastFind } from "@/vim/motions";
-import { runNormal, type ParsedCommand } from "@/vim/normal";
+import { runNormal } from "@/vim/normal";
+import { runVisual } from "@/vim/visual";
+import type { MotionCommand, ParsedCommand } from "@/vim/commands";
 import { charAt, nextCol } from "@/vim/text";
 
 /** A cursor and the state movement commands carry between each other. */
@@ -95,8 +97,8 @@ const MAX_COUNT = 9999;
 const MOTION_SET = new Set<NormalCommand>(MOTIONS);
 
 /** Keystrokes dominate, then command count, then rank (each below 1000). */
-const KEY_WEIGHT = 1_000_000;
-const COMMAND_WEIGHT = 1_000;
+export const KEY_WEIGHT = 1_000_000;
+export const COMMAND_WEIGHT = 1_000;
 /** Bits of a state id that hold the remembered search. */
 const FIND_SLOTS = 4096;
 /** Room for each of a column and a desired column in a base state's key. */
@@ -214,6 +216,10 @@ export interface Reached {
 /**
  * Solves movement on one text with one set of allowed commands. Edges are
  * cached, so many searches on the same text share the work.
+ *
+ * With `visual` set the motions run in Visual mode, where the cursor can also
+ * go onto the end of a line. Where the selection started makes no difference
+ * to them, as hints never count `%`.
  */
 export class MovementSolver {
   private readonly editor: Editor;
@@ -243,6 +249,7 @@ export class MovementSolver {
     readonly lines: readonly string[],
     allowed: ReadonlySet<NormalCommand>,
     options?: EditorOptions,
+    private readonly visual = false,
   ) {
     this.editor = new Editor(createState(lines, { line: 0, col: 0 }, options));
     const movement = [...allowed].filter(
@@ -256,7 +263,8 @@ export class MovementSolver {
     this.plain = movement.filter(
       (c) => !FIND_COMMANDS.has(c) && !REPEAT_FIND.has(c),
     );
-    this.keepWant = movement.some((c) => WANT_READERS.has(c));
+    // In a block, wanting the line end (after `$`) changes the selection.
+    this.keepWant = visual || movement.some((c) => WANT_READERS.has(c));
     this.keepFind = this.repeats.length > 0;
   }
 
@@ -313,7 +321,18 @@ export class MovementSolver {
     editor.curswant = state.curswant;
     editor.setCurswant = state.setCurswant;
     editor.lastFind = state.lastFind;
-    runNormal(editor, parsed);
+    if (this.visual) {
+      editor.mode = "visual";
+      editor.visual.anchor = { ...editor.cursor };
+      const { count0, command, char } = parsed;
+      runVisual(editor, {
+        count0,
+        command: command as MotionCommand,
+        ...(char !== undefined && { char }),
+      });
+    } else {
+      runNormal(editor, parsed);
+    }
     return {
       line: editor.cursor.line,
       col: editor.cursor.col,

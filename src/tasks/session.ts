@@ -3,9 +3,10 @@
  * editor, finished tasks are recorded, and the test ends by time or goal.
  *
  * Each task gets a fresh editor on its text (no undo history, registers or
- * change to repeat from earlier tasks), with the cursor where the last task
- * left it. When that is not where the task was made to start, the task is
- * solved again from there (see `resolve`).
+ * change to repeat from earlier tasks) in normal mode, with the cursor where
+ * the last task left it. When that is not where the task was made to start,
+ * the task is solved again from there (see `resolve`). Only a task that
+ * starts with a selection to fix always starts the same.
  */
 import {
   COMMANDS,
@@ -13,11 +14,14 @@ import {
   group,
   type GroupId,
 } from "@/skills/catalog";
-import { flatText, linesDistance } from "@/solver/diff";
+import { flatText, linesDistance, sameLines } from "@/solver/diff";
 import { takenForPut } from "@/solver/edit";
 import {
   createState,
+  sameSelection,
+  selectionOf,
   step,
+  withSelection,
   type EditorState,
   type Key,
   type NormalCommand,
@@ -25,7 +29,7 @@ import {
 } from "@/vim";
 import { PRACTICE_OPTIONS } from "./movement";
 import type { Resolved } from "./stream";
-import { sameLines, targetLines, type Task } from "./task";
+import { targetLines, type Task } from "./task";
 
 export const TIME_PRESETS = [15, 30, 60, 120] as const;
 export const GOAL_PRESETS = [10, 25, 50] as const;
@@ -168,6 +172,10 @@ export function goalCount(test: TestConfig): number | null {
  * task's start on a new one.
  */
 function editorFor(task: Task, previous: EditorState | null): EditorState {
+  if (task.kind === "select" && task.from) {
+    const placed = createState(task.lines, task.start, PRACTICE_OPTIONS);
+    return withSelection(placed, task.from);
+  }
   const cursor =
     previous && sameLines(previous.lines, task.lines)
       ? previous.cursor
@@ -190,7 +198,17 @@ function samePosition(a: Position, b: Position): boolean {
 
 /** Whether `editor` has done what `task` asks. */
 function isDone(task: Task, editor: EditorState): boolean {
-  if (editor.mode !== "normal" || editor.pending.length > 0) return false;
+  if (editor.pending.length > 0) return false;
+  if (task.kind === "select") {
+    const selection = selectionOf(editor);
+    const { tabstop } = editor.options;
+    return (
+      selection !== null &&
+      sameLines(editor.lines, task.lines) &&
+      sameSelection(task.lines, selection, task.target, tabstop)
+    );
+  }
+  if (editor.mode !== "normal") return false;
   if (task.kind === "edit") return sameLines(editor.lines, task.target);
   return (
     samePosition(editor.cursor, task.target) &&
@@ -200,7 +218,8 @@ function isDone(task: Task, editor: EditorState): boolean {
 
 /**
  * Makes the task at `session.index` current, from the editor the last one
- * left. A move task whose target the cursor is already on is skipped.
+ * left, which ends any selection. A move task whose target the cursor is
+ * already on is skipped.
  */
 function begin(session: Session, previous: EditorState | null): Session {
   let index = session.index;
@@ -316,9 +335,9 @@ export function pressKey(session: Session, key: Key, now: number): Session {
       }
     : running.blocked;
   // A mistake is a complete change that leaves the text further from what
-  // the task wants; in a move task, that is any change. Undo and redo only
-  // step back and forth through changes already counted, and text taken
-  // out for a put to bring back elsewhere is on its way to the target.
+  // the task wants; in a move or select task, that is any change. Undo and
+  // redo only step back and forth through changes already counted, and text
+  // taken out for a put to bring back elsewhere is on its way to the target.
   let settled = running.settled ?? startSettled(task);
   let mistake = false;
   if (

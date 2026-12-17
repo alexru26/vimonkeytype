@@ -42,6 +42,7 @@ return {
   row = cursor[1] - 1,
   byte_col = cursor[2],
   mode = vim.api.nvim_get_mode().mode,
+  visual = vim.fn.getpos("v"),
   registers = registers,
 }
 `;
@@ -51,6 +52,8 @@ interface RawResult {
   row: number;
   byte_col: number;
   mode: string;
+  /** Buffer, 1-based line, 1-based byte column, offset. */
+  visual: [number, number, number, number];
   registers: Record<string, RegisterSnapshot>;
 }
 
@@ -129,6 +132,8 @@ async function runInFreshNvim({
       [...REGISTER_NAMES],
     ])) as RawResult;
     const endLine = raw.lines[raw.row] ?? "";
+    const mode = toMode(raw.mode);
+    const [, visualLine, visualByte] = raw.visual;
     const registers: Record<string, RegisterSnapshot> = {};
     for (const name of REGISTER_NAMES) {
       const register = raw.registers[name];
@@ -141,7 +146,13 @@ async function runInFreshNvim({
     return {
       lines: raw.lines,
       cursor: { line: raw.row, col: byteColToCol(endLine, raw.byte_col) },
-      mode: toMode(raw.mode),
+      visualStart: mode.startsWith("visual")
+        ? {
+            line: visualLine - 1,
+            col: byteColToCol(raw.lines[visualLine - 1] ?? "", visualByte - 1),
+          }
+        : null,
+      mode,
       registers,
     };
   } finally {

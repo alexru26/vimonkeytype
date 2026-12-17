@@ -26,13 +26,23 @@ describe("idleNotice", () => {
 
   it("names what groups without their partners need", () => {
     expect(idleNotice(["word-objects", "quote-objects"])).toBe(
-      "word objects and quote objects need delete operator, change operator, yank and put, case operators or indent too",
+      "word objects and quote objects need delete operator, change operator, yank and put, case operators, indent or characterwise visual too",
     );
     expect(idleNotice(["word-objects", "dot-repeat"])).toBe(
-      "word objects needs delete operator, change operator, yank and put, case operators or indent too. dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill too",
+      "word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too. dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill too",
     );
     expect(idleNotice(["insert-editing", "basic-movement"])).toBe(
       "insert-mode editing needs insert and append, open line or change operator too",
+    );
+  });
+
+  it("asks for something to extend a selection with", () => {
+    expect(idleNotice(["visual-char"])).toBe(
+      "characterwise visual needs a movement or text objects skill too",
+    );
+    expect(idleNotice(["visual-char", "find-in-line"])).toBeNull();
+    expect(idleNotice(["visual-extras", "basic-movement"])).toBe(
+      "visual extras needs characterwise visual, linewise visual or blockwise visual too",
     );
   });
 });

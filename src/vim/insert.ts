@@ -12,10 +12,11 @@
  * replace the ones under the cursor, and Neovim's replace stack remembers
  * them so `<BS>` can put them back.
  */
+import { finishBlockInsert } from "./block";
 import type { Editor } from "./editor";
 import { isPrintable, type Key } from "./keys";
 import { dec } from "./motions";
-import type { InsertCommand } from "./state";
+import type { BlockInsert, InsertCommand } from "./state";
 import {
   byteLength,
   charAt,
@@ -36,7 +37,8 @@ import {
  * Starts insert mode with `i`, `a`, `I`, `A`, `o` or `O`, after the delete
  * of `c`, Replace mode with `R`, or the insert that `r<CR>` uses.
  * `redoPrefix` holds the keys of the command, which `.` repeats together
- * with the keys typed. `didAutoindent` is set when `cc` kept the indent.
+ * with the keys typed. `didAutoindent` is set when `cc` kept the indent, and
+ * `block` when the text typed goes on every line of a block.
  */
 export function startInsert(
   editor: Editor,
@@ -44,6 +46,7 @@ export function startInsert(
   count: number,
   redoPrefix: readonly Key[],
   didAutoindent = false,
+  block: BlockInsert | null = null,
 ): void {
   switch (command) {
     case "A":
@@ -98,23 +101,16 @@ export function startInsert(
     needUndo: true,
     replaceStack: [],
     redoPrefix,
+    block,
   };
   editor.curswant = editor.virtcol();
   editor.setCurswant = false;
 }
 
-/** The cursor with a UTF-8 byte column, for comparing with `Insstart`. */
-function cursorBytes(editor: Editor): { line: number; col: number } {
-  return {
-    line: editor.cursor.line,
-    col: byteLength(editor.text.slice(0, editor.cursor.col)),
-  };
-}
-
 /** Neovim's `Insstart_orig` follows a deletion before it. */
 function followDeletion(editor: Editor): void {
   const s = session(editor);
-  const cur = cursorBytes(editor);
+  const cur = editor.inBytes(editor.cursor);
   if (cur.line === s.startOrig.line && cur.col < s.startOrig.col)
     s.startOrig = cur;
 }
@@ -319,6 +315,7 @@ function backspace(editor: Editor, initialMode: BackspaceMode): boolean {
       dec(editor.lines, cursor);
     } else {
       const prev = editor.lines[cursor.line - 1] ?? "";
+      editor.moveMarks(cursor.line, 0, -1, byteLength(prev));
       editor.setText(prev + editor.text, cursor.line - 1);
       editor.deleteLines(cursor.line, 1);
       cursor.line--;
@@ -348,7 +345,7 @@ function backspace(editor: Editor, initialMode: BackspaceMode): boolean {
     }
   }
 
-  if (cursorBytes(editor).col <= 1) s.didAutoindent = false;
+  if (editor.inBytes(editor.cursor).col <= 1) s.didAutoindent = false;
   followDeletion(editor);
   return true;
 }
@@ -387,7 +384,7 @@ function deleteToShiftwidth(editor: Editor): void {
     if (!replacing(editor)) deleteChar(editor);
     else if (
       cursor.line !== s.start.line ||
-      cursorBytes(editor).col >= s.start.col
+      editor.inBytes(editor.cursor).col >= s.start.col
     )
       replaceDoBs(editor);
   }
@@ -429,7 +426,7 @@ function deleteBackward(
   } while (
     cursor.col > mincol &&
     (cursor.line !== s.startOrig.line ||
-      cursorBytes(editor).col !== s.startOrig.col)
+      editor.inBytes(editor.cursor).col !== s.startOrig.col)
   );
 }
 
@@ -513,7 +510,7 @@ function breakUndo(editor: Editor): void {
   editor.uSync();
   s.needUndo = true;
   s.updateStartOrig = false;
-  s.start = cursorBytes(editor);
+  s.start = editor.inBytes(editor.cursor);
 }
 
 /** `<Esc>`: Neovim's `ins_esc` and `stop_insert`. */
@@ -540,6 +537,7 @@ function escape(editor: Editor): void {
   if (cursor.col !== 0) cursor.col = prevCol(editor.text, cursor.col);
   editor.mode = "normal";
   editor.insert = null;
+  if (s.block) finishBlockInsert(editor, s.block, s.start, s.startOrig);
   // `.` repeats the command with the keys typed. `r<CR>` has no `<Esc>`.
   editor.redo = [
     ...s.redoPrefix,

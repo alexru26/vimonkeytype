@@ -110,72 +110,62 @@ export function SkillPicker({
         <div className="picker-body" key={shown.id}>
           <header className="picker-header">
             <h2>{shown.name}</h2>
-            {groups.length > 0 && (
-              <span className="picker-links">
-                <button
-                  type="button"
-                  className="picker-link"
-                  onClick={() =>
-                    onChange(
-                      ordered(
-                        new Set([...selected, ...groups.map((g) => g.id)]),
-                      ),
-                    )
-                  }
-                >
-                  all
-                </button>
-                <button
-                  type="button"
-                  className="picker-link"
-                  onClick={() =>
-                    onChange(
-                      selected.filter((id) => !groups.some((g) => g.id === id)),
-                    )
-                  }
-                >
-                  none
-                </button>
-              </span>
-            )}
+            <span className="picker-links">
+              <button
+                type="button"
+                className="picker-link"
+                onClick={() =>
+                  onChange(
+                    ordered(new Set([...selected, ...groups.map((g) => g.id)])),
+                  )
+                }
+              >
+                all
+              </button>
+              <button
+                type="button"
+                className="picker-link"
+                onClick={() =>
+                  onChange(
+                    selected.filter((id) => !groups.some((g) => g.id === id)),
+                  )
+                }
+              >
+                none
+              </button>
+            </span>
           </header>
-          {groups.length === 0 ? (
-            <p className="picker-coming">
-              {shown.name} tasks come in a later milestone
-            </p>
-          ) : (
-            sections(groups).map(([section, list]) => (
-              <section key={section} className="picker-section">
-                <h3>{section}</h3>
-                <ul className="picker-grid">
-                  {list.map((g) => (
-                    <li key={g.id}>
-                      <label className="picker-group">
-                        <input
-                          type="checkbox"
-                          className="picker-input"
-                          checked={chosen.has(g.id)}
-                          onChange={(event) => {
-                            const next = new Set(selected);
-                            if (event.target.checked) next.add(g.id);
-                            else next.delete(g.id);
-                            onChange(ordered(next));
-                          }}
-                        />
-                        <span className="picker-check" aria-hidden="true" />
-                        <span className="picker-name">{g.name}</span>
-                        <span className="picker-keys">
-                          {g.keys.map((k) => (
-                            <kbd key={k}>{k}</kbd>
-                          ))}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))
-          )}
+          {sections(groups).map(([section, list]) => (
+            <section key={section} className="picker-section">
+              <h3>{section}</h3>
+              <ul className="picker-grid">
+                {list.map((g) => (
+                  <li key={g.id}>
+                    <label className="picker-group">
+                      <input
+                        type="checkbox"
+                        className="picker-input"
+                        checked={chosen.has(g.id)}
+                        onChange={(event) => {
+                          const next = new Set(selected);
+                          if (event.target.checked) next.add(g.id);
+                          else next.delete(g.id);
+                          onChange(ordered(next));
+                        }}
+                      />
+                      <span className="picker-check" aria-hidden="true" />
+                      <span className="picker-name">{g.name}</span>
+                      <span className="picker-keys">
+                        {g.keys.map((k) => (
+                          <kbd key={k}>{k}</kbd>
+                        ))}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
           {idle && (
             <p className="picker-notice" data-testid="picker-notice">
               {idle}
