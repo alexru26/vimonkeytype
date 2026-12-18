@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { open, presetSettings, press, solveTask } from "./practice";
+import { open, presetSettings, press, seedRandom, solveTask } from "./practice";
 
 /** Struck-out text to delete and ghosted text to add, of an edit task. */
 const diff = (page: Page) =>
@@ -28,12 +28,17 @@ test("an editing test shows each change to make, and typing the hints is perfect
 test("a change away from the target flashes as a mistake, and undo does not", async ({
   page,
 }) => {
+  // A fixed task, to delete a line. Text typed where a task inserts can stand
+  // in for that insert, so the distance need not grow and it is no mistake.
+  await seedRandom(page, 3);
   await presetSettings(page, {
     groups: ["delete-operator", "insert-append"],
     test: { mode: "goal", kind: "tasks", count: 3 },
   });
   await open(page);
-  await expect(diff(page).first()).toBeVisible();
+  await expect
+    .poll(async () => (await diff(page).allTextContents()).join(""))
+    .toBe("from functools import wraps↵");
   const text = await page.locator(".lines").textContent();
   const buffer = page.locator(".buffer");
   await expect(buffer).toHaveAttribute("data-mistakes", "0");
