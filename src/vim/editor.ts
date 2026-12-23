@@ -18,6 +18,8 @@ import type {
   TabCursor,
   UndoHeader,
   Cmdline,
+  MacroState,
+  Recording,
   SearchState,
   View,
   VisualMode,
@@ -167,7 +169,16 @@ export class Editor {
   view: MutableView;
   search: SearchState;
   cmdline: Cmdline | null;
+  recording: Recording | null;
+  macro: MacroState;
   message: string | null;
+  /**
+   * Keys from a register run with `@` are being handled: mappings apply to
+   * them, unlike to the keys `.` replays.
+   */
+  executing = false;
+  /** Keys replayed so far for the key being handled (see `stuffKeys`). */
+  stuffedKeys = 0;
   /** Neovim's `no_smartcase`, set while `*` and `#` search. */
   searchNoSmartcase = false;
   /**
@@ -215,6 +226,8 @@ export class Editor {
     this.view = { ...state.view };
     this.search = state.search;
     this.cmdline = state.cmdline;
+    this.recording = state.recording;
+    this.macro = state.macro;
     this.message = state.message;
   }
 
@@ -241,6 +254,8 @@ export class Editor {
       view: { ...this.view },
       search: this.search,
       cmdline: this.cmdline,
+      recording: this.recording,
+      macro: this.macro,
       message: this.message,
     };
   }
@@ -756,6 +771,8 @@ export function createState(
       noHlsearch: false,
     },
     cmdline: null,
+    recording: null,
+    macro: { lastExecuted: null, lastRecorded: null },
     message: null,
   });
   const line = lines[cursor.line];

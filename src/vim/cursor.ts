@@ -300,9 +300,10 @@ export function runMotion(
       right(editor, oap, count1, true);
       return true;
     case "j":
+    case "<NL>":
     case "k":
       oap.motionType = "line";
-      return command === "j"
+      return command !== "k"
         ? cursorDown(editor, count1)
         : cursorUp(editor, count1);
     // Neovim's `nv_down` and `nv_up` with `cap->arg` set: the line move,

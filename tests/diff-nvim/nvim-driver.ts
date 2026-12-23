@@ -76,6 +76,8 @@ return {
   },
   cmdtype = vim.fn.getcmdtype(),
   cmdline = vim.fn.getcmdline(),
+  recording = vim.fn.reg_recording(),
+  recorded = vim.fn.reg_recorded(),
 }
 `;
 
@@ -96,6 +98,8 @@ interface RawResult {
   search: { pattern: string; hlsearch: number; forward: number };
   cmdtype: string;
   cmdline: string;
+  recording: string;
+  recorded: string;
 }
 
 /** A `getpos()` result as a mark, or null when the mark is not set. */
@@ -181,11 +185,13 @@ async function runInFreshNvim({
     // are processed.
     //
     // All keys arrive at once, as if typed faster than Neovim can process
-    // them. That differs from a person typing in one known case: after
-    // `f{char}` (also `F`, `t`, `T`) Neovim peeks at the next key with
-    // mappings enabled, and if the find fails, the beep flushes the
-    // expanded mapping. So `fx%` with no `x` on the line drops the `%`,
-    // while a person typing it sees `%` run. Cases avoid that sequence.
+    // them. That differs from a person typing in two known cases, both
+    // because after `f{char}` (also `F`, `t`, `T`) Neovim peeks at the next
+    // key with mappings enabled. If the find fails, the beep flushes the
+    // expanded mapping: `fx%` with no `x` on the line drops the `%`, while
+    // a person typing it sees `%` run. And while recording a macro, the peek
+    // records an extra internal key when another command follows. Cases
+    // avoid both.
     await nvim.input(keys);
     // Waiting for the rest of a command (`d2`, `di`, `dg`), Neovim reads keys
     // without serving requests, so only the fast nvim_get_mode answers.
@@ -243,6 +249,7 @@ async function runInFreshNvim({
       },
       cmdline:
         mode === "cmdline" ? { type: raw.cmdtype, text: raw.cmdline } : null,
+      macro: { recording: raw.recording, recorded: raw.recorded },
     };
   } finally {
     // A blocked Neovim would not handle a quit request either.

@@ -22,12 +22,19 @@ import {
   isSearchCommand,
   type ParsedCommand,
   type ParsedMotion,
+  type ParseContext,
   type ParsedVisual,
 } from "./commands";
 import { cmdlineKey, openCmdline } from "./cmdline";
 import { cursorDown, runMotion } from "./cursor";
 import { isVisualMode, type Editor } from "./editor";
 import { insertKey, startInsert } from "./insert";
+import {
+  executeRegister,
+  replayRecorded,
+  startRecording,
+  stopRecording,
+} from "./macro";
 import { jumpThroughList, setMark } from "./marks";
 import { insertCheck, runScroll } from "./screen";
 import type { Key } from "./keys";
@@ -37,6 +44,7 @@ import {
   doPendingOperator,
   doPut,
   newOpArg,
+  newVisualRegion,
   replaceChars,
   swapChars,
   type OpArg,
@@ -122,6 +130,9 @@ const SHORTHANDS: Readonly<
   Y: { op: "y", motion: "$" },
 };
 
+/** How many replayed keys one typed key may run, as if `<C-c>` stopped them. */
+const MAX_STUFFED_KEYS = 100_000;
+
 /**
  * Feeds `keys` as if Neovim read them from its stuff buffer: not mapped,
  * not filtered, and stopped by a failing command.
@@ -132,12 +143,19 @@ function stuffKeys(editor: Editor, keys: readonly Key[]): void {
   editor.flushed = false;
   for (const key of keys) {
     if (editor.flushed) break;
+    // A macro that runs itself never ends in Neovim, until `<C-c>`.
+    if (++editor.stuffedKeys > MAX_STUFFED_KEYS) {
+      editor.stuffQueue = [];
+      editor.beepFlush();
+      break;
+    }
     // Neovim's `insert_check` runs before every key, even replayed ones.
     if (editor.insert) insertCheck(editor);
     anyKey(editor, key);
     runStuffed(editor);
   }
-  editor.pending = [];
+  // A command a macro leaves unfinished waits for the keys typed next.
+  if (!editor.executing) editor.pending = [];
   editor.flushed = false;
   editor.stuffed = wasStuffed;
 }
@@ -381,6 +399,20 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       if (!jumpThroughList(editor, command === "<C-o>" ? -count1 : count1))
         editor.beepFlush();
       break;
+    case "q":
+      // Neovim's `nv_record`.
+      if (editor.recording !== null) stopRecording(editor);
+      else if (!startRecording(editor, parsed.char ?? "")) editor.beepFlush();
+      break;
+    case "@":
+      if (!executeRegister(editor, parsed.char ?? "", count1))
+        editor.beepFlush();
+      break;
+    case "Q":
+      // Vim's `defaults.vim` maps it to `gq`, which the engine does not have.
+      if (editor.options.flavor === "vim" || !replayRecorded(editor, count1))
+        editor.beepFlush();
+      break;
     case "<C-l>":
       // Neovim maps it to also stop highlighting matches (`:nohlsearch`).
       if (editor.options.flavor === "neovim")
@@ -459,12 +491,47 @@ function cmdlineInput(editor: Editor, key: Key): void {
   );
 }
 
+/**
+ * Neovim's linewise Visual mode `@{reg}` and `Q` mappings, which run
+ * `:normal! @{reg}` on each selected line: from the start of the line, with
+ * whatever the keys leave unfinished ended as by `<Esc>`, and an error only
+ * stopping that line. `Q` runs the register recorded last.
+ */
+function macroOnLines(editor: Editor, regname: string | null): void {
+  const anchor = editor.visual.anchor ?? editor.cursor;
+  const top = Math.min(anchor.line, editor.cursor.line);
+  const bottom = Math.max(anchor.line, editor.cursor.line);
+  // `:` is an operator on the selection, which ends Visual mode.
+  const oap = newOpArg(null, anchor);
+  oap.visual = newVisualRegion("visual-line");
+  doPendingOperator(editor, oap, editor.curswant, []);
+  for (let line = top; line <= bottom; line++) {
+    editor.cursor = { line: Math.min(line, editor.lineCount - 1), col: 0 };
+    if (regname !== null) stuffKeys(editor, ["@", regname]);
+    if (
+      editor.pending.length > 0 ||
+      editor.inserting ||
+      editor.mode === "cmdline"
+    )
+      stuffKeys(editor, ["<Esc>"]);
+  }
+  editor.setCurswant = true;
+}
+
+/** What the parser needs to know about `editor`. */
+export function parseContext(editor: {
+  readonly recording: unknown;
+  readonly stuffed?: boolean;
+}): ParseContext {
+  return { bareQ: editor.recording !== null || editor.stuffed === true };
+}
+
 /** Handles one key in Visual mode, once `editor.pending` has it. */
 function visualKey(
   editor: Editor,
   allows: CommandFilter,
 ): NormalCommand | null {
-  const result = parseVisual(editor.pending);
+  const result = parseVisual(editor.pending, parseContext(editor));
   if (result.status === "incomplete") return null;
   editor.pending = [];
   if (result.status === "invalid") {
@@ -475,6 +542,17 @@ function visualKey(
   const part = visualPart(result.parsed);
   if (part !== null && !allows(part)) return part;
   const { command, count0 } = result.parsed;
+  if (
+    (command === "@" || command === "Q") &&
+    editor.mode === "visual-line" &&
+    editor.options.flavor === "neovim"
+  ) {
+    macroOnLines(
+      editor,
+      command === "Q" ? editor.macro.lastRecorded : (result.parsed.char ?? ""),
+    );
+    return null;
+  }
   if (
     (command === "*" || command === "#") &&
     editor.options.flavor === "neovim"
@@ -503,7 +581,7 @@ export function normalKey(
   if (!editor.stuffed) editor.uSync();
   editor.pending = [...editor.pending, key];
   if (isVisualMode(editor.mode)) return visualKey(editor, allows);
-  const result = parseNormal(editor.pending);
+  const result = parseNormal(editor.pending, parseContext(editor));
   if (result.status === "incomplete") return null;
   editor.pending = [];
   if (result.status === "invalid") {

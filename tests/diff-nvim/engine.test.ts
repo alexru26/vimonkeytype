@@ -86,6 +86,9 @@ function caseName(c: EditorCase): string {
 
 const MOTIONS: Record<string, string[]> = {
   "basic movement": [
+    "<NL>",
+    "3<NL>",
+    "d<NL>",
     "h",
     "4h",
     "l",
@@ -1175,6 +1178,93 @@ const EDITS: Record<string, string[]> = {
     "d2ix",
     "diw.",
   ],
+  macros: [
+    // Recording and running.
+    "qa",
+    "qaq",
+    "qadwq",
+    "qadwqj@a",
+    "qadwqj@aj@@",
+    "qadwq2@a",
+    "qaxjq@a",
+    "qaxjq3@a",
+    "qaihi<Esc>q",
+    "qaihi<Esc>qj@a",
+    "qaA;<Esc>jq3@a",
+    "qaihi<BS>o<Esc>qj@a",
+    "qaI- <Esc>jq@a@@",
+    "qawq5@a",
+    "qa3wq@a",
+    "qaddq@a",
+    "qaddq@au",
+    "qaddq2@au",
+    "qaddq@au<C-r>",
+    "qadwq.",
+    "qadwq@a.",
+    "qaciwX<Esc>wq@a",
+    "qaciwX<Esc>wq@a.",
+    "qa}q@a",
+    "qa*q@a",
+    "qa/e<CR>q@a",
+    "qa/e<CR>xq3@a",
+    "qavjdq@a",
+    "qaVyPq@a",
+    "qa<C-v>jIx<Esc>q@a",
+    // A failing command stops the macro, and with a count, all runs.
+    "qafzq@a",
+    "qadwjfzq@a",
+    "qaxjq99@a",
+    "qajxq99@a",
+    "qahxq@a",
+    // Appending, and registers that hold text.
+    "qadwqqAjq@a",
+    '"ayiwqAxq@a',
+    "qaxqqAxq@a",
+    // Text typed as commands, then run from a register.
+    'Odwj<Esc>0"ay$u@a',
+    'Odwj<Esc>"ayyu@a',
+    'Odwj<Esc>yyu@"',
+    "Ox<Esc>yiwu@0",
+    'qadwq"ap',
+    'qaihi<Esc>q"ap',
+    // Other registers.
+    "qbdwq@b",
+    "q1xq@1",
+    'q"lq@0',
+    "qqxjq@q",
+    "@a",
+    "@@",
+    "@!",
+    "q!",
+    "q<Esc>",
+    "qq",
+    "qaq@a",
+    // `Q` runs the register recorded last.
+    "Q",
+    "qaxqQ",
+    "qaxq2Q",
+    "qaxq@aQ@@",
+    "qaxqqbdwqQ",
+    "qaqqbq@@",
+    // With an operator, they cancel it.
+    "d@a",
+    "dq",
+    "dQ",
+    "qadwqd@a",
+    // In Visual mode.
+    "vqaq",
+    "vjqadq",
+    "qaxqv@a",
+    "qadwqVj@a",
+    "qadwqVjQ",
+    "qa0xjqVj@a",
+    "qaA;<Esc>qVjj@a",
+    "qaixqVj@a",
+    "qaddqVjj@a",
+    "qadwqVj2@a",
+    "qadwq<C-v>j@a",
+    "qa3xqvj@a",
+  ],
   "dot repeat": [
     "dw.",
     "dw..",
@@ -2017,6 +2107,8 @@ describe("engine matches Neovim", () => {
           keys,
         ]),
       ),
+      // Vim's `defaults.vim` maps `Q` to `gq`.
+      "editing: macros": (EDITS.macros ?? []).filter((k) => !k.includes("Q")),
       "visual: selecting": VISUAL.selecting ?? [],
       "visual: join": VISUAL.join ?? [],
       "undo and redo": UNDO,
@@ -2100,6 +2192,8 @@ const NORMAL_KEYS = [
 const MOTION_KEYS = NORMAL_KEYS.filter(
   (k) => k !== "u" && k !== "<C-r>" && !k.startsWith("m"),
 );
+/** Registers macros record into, apart from those yanks use. */
+const MACRO_REGISTERS = ["q", "w"];
 const VISUAL_MOVES = NORMAL_KEYS.filter(
   (k) => !["u", "<C-r>", "*", "#"].includes(k),
 );
@@ -2129,6 +2223,8 @@ const OBJECTS = [
   ">",
 ].flatMap((c) => [`i${c}`, `a${c}`]);
 const EDIT_KEYS = [..."xXDCsSYJpP~.".split(""), "gJ", "<C-a>", "<C-x>"];
+/** Edits that stay in normal mode, so the `q` after them stops recording. */
+const MACRO_EDITS = EDIT_KEYS.filter((k) => !"CsS".includes(k));
 
 /**
  * Neovim counts bytes when it copies the text typed in a block to its other
@@ -2262,6 +2358,19 @@ function randomKeys(
     const roll = next();
     if (roll < 0.05) {
       keys += searchKeys(next, pick, chars);
+      afterFind = false;
+    } else if (roll < 0.08) {
+      // Record a few commands, or run a recording. A recording never runs
+      // a register, so a macro cannot run itself forever.
+      if (next() < 0.5) {
+        keys += "q" + pick(MACRO_REGISTERS);
+        const recorded = 1 + Math.floor(next() * 3);
+        for (let r = 0; r < recorded; r++)
+          keys += next() < 0.3 ? pick(MACRO_EDITS) : pick(MOTION_KEYS);
+        keys += "q";
+      } else {
+        keys += pick([...MACRO_REGISTERS.map((r) => "@" + r), "@@", "Q"]);
+      }
       afterFind = false;
     } else if (roll < 0.55) {
       let key = pick(NORMAL_KEYS);

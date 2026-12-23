@@ -20,7 +20,7 @@ import {
   type CommandFilter,
   type NormalCommand,
 } from "./commands";
-import { anyKey, runStuffed } from "./normal";
+import { anyKey, parseContext, runStuffed } from "./normal";
 import { insertCheck, updateTopline, validateCursor } from "./screen";
 import type { EditorState } from "./state";
 
@@ -46,6 +46,12 @@ export function step(
 ): StepResult {
   const editor = new Editor(state);
   let blocked: NormalCommand | null = null;
+  // Neovim records the keys as typed, before mappings and commands.
+  if (editor.recording !== null)
+    editor.recording = {
+      ...editor.recording,
+      keys: [...editor.recording.keys, key],
+    };
   if (editor.inserting) {
     const insertCommand = `i_${key}`;
     // A register name after `<C-r>` is no command of its own.
@@ -61,6 +67,7 @@ export function step(
     blocked = anyKey(editor, key, allows);
   }
   runStuffed(editor);
+  editor.executing = false;
   // Neovim's `normal_check` and `insert_check` show the cursor before the
   // next key, except while typing the text of a counted insert. The command
   // line keeps the window as it was (see `incsearch` for its view).
@@ -75,7 +82,7 @@ export function step(
 /** True while an operator waits for its motion, as after `d` or `c2`. */
 export function operatorPending(state: EditorState): boolean {
   if (state.mode !== "normal" || state.pending.length === 0) return false;
-  const result = parseNormal(state.pending);
+  const result = parseNormal(state.pending, parseContext(state));
   return result.status === "incomplete" && result.operator;
 }
 

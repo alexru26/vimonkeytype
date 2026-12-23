@@ -13,6 +13,7 @@ export const MOTIONS = [
   "j",
   "k",
   "l",
+  "<NL>",
   "<BS>",
   "<C-h>",
   " ",
@@ -186,6 +187,9 @@ export const NORMAL_COMMANDS = [
   "<C-o>",
   "<Tab>",
   "<C-l>",
+  "q",
+  "@",
+  "Q",
   ...SCROLL_COMMANDS,
   ...VISUAL_MODES,
   "gv",
@@ -219,7 +223,18 @@ const SINGLE_KEY = new Set<string>(
       (c.length === 1 || c.startsWith("<")),
   ),
 );
-const CHAR_ARG = new Set<string>(["f", "F", "t", "T", "r", "m", "'", "`"]);
+const CHAR_ARG = new Set<string>(["f", "F", "t", "T", "r", "m", "'", "`", "@"]);
+/** Commands that take a character but cancel a pending operator. */
+const NO_OPERATOR = new Set<string>(["r", "m", "q", "@", "Q"]);
+
+/** What the parser needs to know about the editor. */
+export interface ParseContext {
+  /**
+   * Keys are being recorded, or a register run: `q` takes no register name
+   * then (Neovim's `normal_cmd_needs_more_chars`).
+   */
+  readonly bareQ?: boolean;
+}
 /** `g` commands that take a character: the marks `g'` and `` g` ``. */
 const G_CHAR_ARG = new Set<string>(["g'", "g`"]);
 
@@ -353,9 +368,17 @@ function readChar(
 }
 
 /** Reads one command name, with its character argument if it takes one. */
-function readCommand(keys: readonly Key[], i: number): ReadResult {
+function readCommand(
+  keys: readonly Key[],
+  i: number,
+  context: ParseContext = {},
+): ReadResult {
   const first = keys[i];
   if (first === undefined) return "incomplete";
+  if (first === "q")
+    return context.bareQ
+      ? { command: "q", next: i + 1 }
+      : readChar(keys, "q", i + 1);
   const second = keys[i + 1];
   if (first === "g") {
     if (second === undefined) return "incomplete";
@@ -395,12 +418,15 @@ function doubled(
 }
 
 /** Parses the keys of a normal-mode command typed so far. */
-export function parseNormal(keys: readonly Key[]): ParseResult {
+export function parseNormal(
+  keys: readonly Key[],
+  context: ParseContext = {},
+): ParseResult {
   const prefix = readPrefix(keys);
   if (prefix === "incomplete") return { status: "incomplete", operator: false };
   if (prefix === "invalid") return { status: "invalid" };
   const { count: count0, next } = prefix;
-  const first = readCommand(keys, next);
+  const first = readCommand(keys, next, context);
   if (first === "incomplete") return { status: "incomplete", operator: false };
   if (first === "invalid") return { status: "invalid" };
   if (first === "quiet") return { status: "invalid", quiet: true };
@@ -438,9 +464,9 @@ export function parseNormal(keys: readonly Key[]): ParseResult {
   const line = doubled(keys, i, op);
   if (line === "incomplete") return pending;
   if (line) return complete({ count0: inner.count, command: "line" });
-  // `r` and `m` take their character only without an operator (Neovim's
-  // `NV_NCH_NOP`), so after one they cancel at once.
-  if (k === "r" || k === "m") return { status: "invalid" };
+  // `r`, `m`, `q` and `@` take their character only without an operator
+  // (Neovim's `NV_NCH_NOP`), so after one they cancel at once, as `Q` does.
+  if (NO_OPERATOR.has(k)) return { status: "invalid" };
   const motion = readCommand(keys, i);
   if (motion === "incomplete") return pending;
   if (
@@ -577,6 +603,9 @@ export type VisualCommand =
   | VisualChange
   | ScrollCommand
   | "m"
+  | "q"
+  | "@"
+  | "Q"
   | "<Esc>";
 
 export function isVisualOperation(
@@ -608,7 +637,10 @@ export type VisualParseResult =
   | { status: "complete"; parsed: ParsedVisual };
 
 /** Parses the keys of a Visual mode command typed so far. */
-export function parseVisual(keys: readonly Key[]): VisualParseResult {
+export function parseVisual(
+  keys: readonly Key[],
+  context: ParseContext = {},
+): VisualParseResult {
   const prefix = readPrefix(keys);
   if (prefix === "incomplete") return { status: "incomplete" };
   if (prefix === "invalid") return { status: "invalid" };
@@ -626,6 +658,12 @@ export function parseVisual(keys: readonly Key[]): VisualParseResult {
     },
   });
   if (first === "<Esc>") return complete(first);
+  if (first === "q" || first === "Q") {
+    const read = readCommand(keys, i, context);
+    if (read === "incomplete") return { status: "incomplete" };
+    if (typeof read === "string") return { status: "invalid" };
+    return complete(read.command, read.char);
+  }
   // `<C-l>` redraws, and Neovim maps it only in normal mode.
   if (first === "<C-l>") return { status: "invalid", quiet: true };
   if (first === "g" && G_CHAR_ARG.has(`g${second}`)) {
@@ -679,7 +717,7 @@ export function visualPart(parsed: ParsedVisual): NormalCommand | null {
   if (isVisualOperation(command)) return VISUAL_OPERATIONS[command];
   if (Object.hasOwn(VISUAL_CHANGES, command))
     return VISUAL_CHANGES[command as VisualChange];
-  return command as MotionCommand | TextObject;
+  return command as NormalCommand;
 }
 
 /** Decides whether a complete command may run. */

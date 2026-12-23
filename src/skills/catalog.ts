@@ -373,6 +373,13 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   "<BS>": { group: "basic-movement", alias: true, count: "repeat", rank: 9 },
   "<C-h>": { group: "basic-movement", alias: true, count: "repeat", rank: 9 },
   " ": { group: "basic-movement", alias: true, count: "repeat", rank: 9 },
+  "<NL>": {
+    group: "basic-movement",
+    alias: true,
+    count: "repeat",
+    countsLines: true,
+    rank: 9,
+  },
   "+": {
     group: "basic-movement",
     count: "repeat",
@@ -463,6 +470,10 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   "g*": { group: null, count: "repeat", rank: 4 },
   "g#": { group: null, count: "repeat", rank: 4 },
   "<C-l>": { group: null, count: "none", rank: 5 },
+  // Macros get their group with their tasks.
+  q: { group: null, count: "none", rank: 3 },
+  "@": { group: null, count: "repeat", rank: 3 },
+  Q: { group: null, count: "repeat", rank: 4 },
   i: { group: "insert-append", count: "repeat", rank: 2 },
   a: { group: "insert-append", count: "repeat", rank: 2 },
   I: { group: "insert-append", count: "repeat", rank: 2 },

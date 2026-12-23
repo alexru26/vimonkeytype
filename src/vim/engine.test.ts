@@ -129,7 +129,7 @@ describe("parseNormal", () => {
     expect(parseNormal(["d", "r"])).toEqual({ status: "invalid" });
     expect(parseNormal(["g", "x"])).toEqual({ status: "invalid" });
     expect(parseNormal(["f", "<Esc>"])).toEqual({ status: "invalid" });
-    expect(parseNormal(["Q"])).toEqual({ status: "invalid" });
+    expect(parseNormal(["K"])).toEqual({ status: "invalid" });
   });
 
   it("caps the count like Neovim", () => {

@@ -94,6 +94,8 @@ export interface EditorSnapshot {
   search: { pattern: string; hlsearch: boolean; forward: boolean };
   /** The open command line, `getcmdtype()` and `getcmdline()`. */
   cmdline: { type: string; text: string } | null;
+  /** `reg_recording()` and `reg_recorded()`, "" for none. */
+  macro: { recording: string; recorded: string };
 }
 
 export interface EditorDriver {

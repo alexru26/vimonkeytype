@@ -371,6 +371,22 @@ export interface Cmdline {
   readonly command: unknown;
 }
 
+/** A recording started with `q{reg}`. */
+export interface Recording {
+  /** The register named after `q`. */
+  readonly register: string;
+  /** The keys typed since, up to and including the `q` that stops. */
+  readonly keys: readonly string[];
+}
+
+/** The registers `@@` and `Q` run. */
+export interface MacroState {
+  /** The register run last with `@` (Neovim's `execreg_lastc`). */
+  readonly lastExecuted: string | null;
+  /** The register recorded last (Neovim's `reg_recorded`). */
+  readonly lastRecorded: string | null;
+}
+
 /** The window onto the buffer (Neovim's `w_topline` and its validity). */
 export interface View {
   /** The first line in the window, zero-based. */
@@ -436,6 +452,9 @@ export interface EditorState {
   readonly search: SearchState;
   /** The open command line, in `cmdline` mode. */
   readonly cmdline: Cmdline | null;
+  /** The keys being recorded with `q{reg}`, or null. */
+  readonly recording: Recording | null;
+  readonly macro: MacroState;
   /** The message last shown below the text, such as an error. */
   readonly message: string | null;
 }

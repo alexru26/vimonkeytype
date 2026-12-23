@@ -24,6 +24,12 @@ import {
 import { cursorDown, runMotion } from "./cursor";
 import { MAXCOL, isVisualMode, type Editor } from "./editor";
 import type { Key } from "./keys";
+import {
+  executeRegister,
+  replayRecorded,
+  startRecording,
+  stopRecording,
+} from "./macro";
 import { samePos } from "./motions";
 import {
   doPendingOperator,
@@ -321,6 +327,19 @@ export function runVisual(editor: Editor, parsed: ParsedVisual): void {
     reselect(editor);
   } else if (command === "m") {
     if (!setMark(editor, char ?? "")) editor.beepFlush();
+  } else if (command === "q") {
+    if (editor.recording !== null) stopRecording(editor);
+    else if (!startRecording(editor, char ?? "")) editor.beepFlush();
+  } else if (command === "@") {
+    if (!executeRegister(editor, char ?? "", Math.max(count0, 1)))
+      editor.beepFlush();
+  } else if (command === "Q") {
+    // Vim's `defaults.vim` maps it to `gq`, which the engine does not have.
+    if (
+      editor.options.flavor === "vim" ||
+      !replayRecorded(editor, Math.max(count0, 1))
+    )
+      editor.beepFlush();
   } else if (SCROLL_SET.has(command)) {
     runScroll(editor, command as ScrollCommand, count0);
   } else if (MOTION_SET.has(command)) {

@@ -80,6 +80,10 @@ export function createEngineDriver(): EditorDriver {
         cmdline: state.cmdline
           ? { type: state.cmdline.type, text: state.cmdline.text }
           : null,
+        macro: {
+          recording: state.recording?.register ?? "",
+          recorded: state.macro.lastRecorded ?? "",
+        },
       });
     },
     close: () => Promise.resolve(),
