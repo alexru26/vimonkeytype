@@ -159,12 +159,6 @@ export interface InsertSession {
   /** The next change starts a new undo block (Neovim's `ins_need_undo`). */
   readonly needUndo: boolean;
   /**
-   * Neovim's replace stack, for `<BS>` in Replace mode: a `null` (Neovim's
-   * NUL) for every typed character, followed by the character it replaced,
-   * if any.
-   */
-  readonly replaceStack: readonly (string | null)[];
-  /**
    * The keys of the command that started the insert, so leaving it can
    * record the whole change for `.`.
    */
@@ -197,14 +191,43 @@ export interface Registers {
   readonly previous: RegisterName | null;
 }
 
-/** Indent options, named and behaving as in Neovim. */
+/**
+ * Whose defaults the engine follows: Neovim's, or Vim's with `defaults.vim`
+ * (what `vim` shows without a vimrc of its own). Besides the options below,
+ * the flavor decides the default mappings and plugins: Neovim maps `Y` to
+ * `y$`, `Q` replays the last recording, `gc` comments and matchit drives
+ * `%`, while in Vim `Y` is `yy` and `%` is the built-in one.
+ */
+export type Flavor = "neovim" | "vim";
+
+/** Options, named and behaving as in Neovim. */
 export interface EditorOptions {
+  readonly flavor: Flavor;
   /** Width of a tab character. */
   readonly tabstop: number;
   /** Width of one indent level, used by `<Tab>` and `<BS>` in the indent. */
   readonly shiftwidth: number;
   /** Indent with spaces only, so `<Tab>` inserts spaces. */
   readonly expandtab: boolean;
+  /** A new line takes the indent of the line it was opened from. */
+  readonly autoindent: boolean;
+  /** `<Tab>` and `<BS>` in the indent work in 'shiftwidth' steps. */
+  readonly smarttab: boolean;
+  /**
+   * Line jumps (`gg`, `G`, `<C-d>`, ...) and linewise deletes and shifts go
+   * to the first non-blank, rather than keeping the column.
+   */
+  readonly startofline: boolean;
+  /** `J` puts two spaces after a `.`, `!` or `?`. */
+  readonly joinspaces: boolean;
+  /** Flags of 'formatoptions'. Only `j` (remove comment leaders on join) is used. */
+  readonly formatoptions: string;
+  /** Lines kept visible above and below the cursor. */
+  readonly scrolloff: number;
+  /** Rows of the window the text is shown in. */
+  readonly height: number;
+  /** The comment format `gc` uses, with `%s` for the text; "" for none. */
+  readonly commentstring: string;
 }
 
 /**
@@ -242,4 +265,11 @@ export interface EditorState {
    * `ML_EMPTY`). Deleting from such a buffer does nothing.
    */
   readonly emptyBuffer: boolean;
+  /**
+   * Neovim's replace stack, for `<BS>` in Replace mode: a `null` (Neovim's
+   * NUL) for every typed character, followed by the character it replaced,
+   * if any. Leaving insert mode empties it, but `r` fills it too and leaves
+   * it, so a later Replace mode can find old entries.
+   */
+  readonly replaceStack: readonly (string | null)[];
 }

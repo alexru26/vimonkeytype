@@ -1,3 +1,5 @@
+import type { EditorOptions } from "@/vim";
+
 /**
  * Shared contract for the differential tests. The vim engine (M1+) and a real
  * headless Neovim both implement `EditorDriver`, the same cases run through
@@ -20,12 +22,8 @@ export interface Position {
   col: number;
 }
 
-/** Indent options set before the keys run. */
-export interface IndentOptions {
-  tabstop: number;
-  shiftwidth: number;
-  expandtab: boolean;
-}
+/** Options set before the keys run; the flavor's defaults fill in the rest. */
+export type CaseOptions = Partial<EditorOptions>;
 
 export interface EditorCase {
   /** Initial buffer contents, one entry per line. Must not be empty. */
@@ -37,8 +35,8 @@ export interface EditorCase {
    * A literal `<` is written `<lt>`.
    */
   keys: string;
-  /** Indent options. Neovim's defaults when left out. */
-  options?: IndentOptions;
+  /** Options. Neovim's defaults when left out. */
+  options?: CaseOptions;
 }
 
 /** A register's contents, as Vim's `getreg(name, 1, 1)` and `getregtype()`. */

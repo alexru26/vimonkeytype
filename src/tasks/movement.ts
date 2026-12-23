@@ -16,16 +16,21 @@ import {
   placedCursor,
   planTo,
 } from "@/solver/movement";
-import type { EditorOptions, Position } from "@/vim";
+import {
+  flavorOptions,
+  type EditorOptions,
+  type Flavor,
+  type Position,
+} from "@/vim";
 import { pick, pickWeighted, shuffle, type Random } from "./random";
 import type { MoveTask } from "./task";
 
-/** Indent settings of the practice editor: four spaces. */
-export const PRACTICE_OPTIONS: EditorOptions = {
-  tabstop: 4,
-  shiftwidth: 4,
-  expandtab: true,
-};
+/** The practice editor's options: the flavor's, indenting with four spaces. */
+export function practiceOptions(flavor: Flavor = "neovim"): EditorOptions {
+  return flavorOptions({ flavor, tabstop: 4, shiftwidth: 4, expandtab: true });
+}
+
+export const PRACTICE_OPTIONS: EditorOptions = practiceOptions();
 
 export const MIN_KEYS = 2;
 /** The longest move task. */

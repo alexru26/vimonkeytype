@@ -384,6 +384,7 @@ export function doPendingOperator(
   // With 'nostartofline' a linewise shift or delete goes back to the column
   // the command started in.
   if (
+    !editor.options.startofline &&
     oap.motionType === "line" &&
     !oap.endAdjusted &&
     (oap.op === "<" || oap.op === ">" || oap.op === "d")
@@ -563,9 +564,14 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
       editor.uSaveCursor();
       // 'autoindent' keeps the indent; leaving insert mode without typing
       // removes it again.
-      editor.beginlineWhite(false);
+      const keepIndent = editor.options.autoindent;
+      if (keepIndent) editor.beginlineWhite(false);
+      else {
+        editor.cursor.col = 0;
+        editor.setCurswant = true;
+      }
       truncateLine(editor, false);
-      return true;
+      return keepIndent;
     }
     delLines(editor, oap.lineCount, true);
     editor.beginlineWhite(true);
@@ -1031,7 +1037,8 @@ function skipComment(
 /**
  * Neovim's `do_join`: joins `count` lines from the cursor line. With
  * `insertSpace` (`J`) leading white space is removed and a space put
- * between the parts; `useFormatOptions` removes comment leaders ('fo' `j`).
+ * between the parts (two after a sentence with 'joinspaces');
+ * `useFormatOptions` removes comment leaders when 'formatoptions' has `j`.
  */
 export function doJoin(
   editor: Editor,
@@ -1046,13 +1053,16 @@ export function doJoin(
   const spaces: number[] = [];
   const removed: number[] = [];
   let endcurr1 = "";
+  let endcurr2 = "";
   let sumsize = 0;
   let prevWasComment = false;
+  const removeComments =
+    useFormatOptions && editor.options.formatoptions.includes("j");
   for (let t = 0; t < count; t++) {
     const whole = editor.lines[first + t] ?? "";
     let curr = whole;
     spaces.push(0);
-    if (useFormatOptions) {
+    if (removeComments) {
       const skipped = skipComment(curr, t > 0 && prevWasComment, insertSpace);
       curr = skipped.rest;
       prevWasComment = skipped.isComment;
@@ -1065,14 +1075,29 @@ export function doJoin(
         sumsize !== 0 &&
         endcurr1 !== "\t"
       ) {
-        if (endcurr1 !== " ") spaces[t] = 1;
+        // No space after a line that ends in one.
+        let n = 0;
+        if (endcurr1 === " ") endcurr1 = endcurr2;
+        else n++;
+        // 'joinspaces' adds one after the end of a sentence.
+        if (
+          editor.options.joinspaces &&
+          (endcurr1 === "." || endcurr1 === "?" || endcurr1 === "!")
+        )
+          n++;
+        spaces[t] = n;
       }
     }
     parts.push(curr);
     removed.push(whole.length - curr.length - (spaces[t] ?? 0));
     sumsize += curr.length + (spaces[t] ?? 0);
     endcurr1 = "";
-    if (insertSpace && curr.length > 0) endcurr1 = charAt(curr, lastCol(curr));
+    endcurr2 = "";
+    if (insertSpace && curr.length > 0) {
+      const end = lastCol(curr);
+      endcurr1 = charAt(curr, end);
+      if (end > 0) endcurr2 = charAt(curr, prevCol(curr, end));
+    }
   }
   const joined = parts
     .map((part, t) => " ".repeat(spaces[t] ?? 0) + part)
@@ -1614,6 +1639,12 @@ export function replaceChars(
     end = nextCol(text, end);
   }
   editor.uSaveCursor();
+  // Neovim replaces each character in Replace mode, which pushes the old
+  // ones onto the replace stack and leaves them there.
+  const stack = [...editor.replaceStack];
+  for (let col = cursor.col; col < end; col = nextCol(text, col))
+    stack.push(null, charAt(text, col));
+  editor.replaceStack = stack;
   editor.setText(
     text.slice(0, cursor.col) + ch.repeat(count) + text.slice(end),
   );

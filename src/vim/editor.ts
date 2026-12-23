@@ -30,12 +30,47 @@ import {
   lastCol,
 } from "./text";
 
-/** Neovim's defaults: 'tabstop' and 'shiftwidth' 8, no 'expandtab'. */
+/**
+ * Neovim's defaults, in a window 16 rows high: 'tabstop' and 'shiftwidth' 8,
+ * no 'expandtab', and no 'commentstring', as for a buffer without a filetype.
+ */
 export const NEOVIM_OPTIONS: EditorOptions = {
+  flavor: "neovim",
   tabstop: 8,
   shiftwidth: 8,
   expandtab: false,
+  autoindent: true,
+  smarttab: true,
+  startofline: false,
+  joinspaces: false,
+  formatoptions: "tcqj",
+  scrolloff: 0,
+  height: 16,
+  commentstring: "",
 };
+
+/** Vim's defaults with `defaults.vim`, in a window 16 rows high. */
+export const VIM_OPTIONS: EditorOptions = {
+  ...NEOVIM_OPTIONS,
+  flavor: "vim",
+  autoindent: false,
+  smarttab: false,
+  startofline: true,
+  joinspaces: true,
+  formatoptions: "tcq",
+  scrolloff: 5,
+};
+
+/**
+ * The options of a flavor, with some of them changed. The flavor's defaults
+ * fill in whatever `options` leaves out.
+ */
+export function flavorOptions(
+  options: Partial<EditorOptions> = {},
+): EditorOptions {
+  const base = options.flavor === "vim" ? VIM_OPTIONS : NEOVIM_OPTIONS;
+  return { ...base, ...options };
+}
 
 type MutableInsert = { -readonly [K in keyof InsertSession]: InsertSession[K] };
 type MutableVisual = { -readonly [K in keyof VisualState]: VisualState[K] };
@@ -72,6 +107,7 @@ export class Editor {
   registers: Registers;
   redo: readonly Key[] | null;
   emptyBuffer: boolean;
+  replaceStack: readonly (string | null)[];
   /**
    * Keys are being replayed by `.` (Neovim's `KeyStuffed`): they are not
    * mapped, do not sync undo and do not change the last `f` search.
@@ -108,6 +144,7 @@ export class Editor {
     this.registers = state.registers;
     this.redo = state.redo;
     this.emptyBuffer = state.emptyBuffer;
+    this.replaceStack = state.replaceStack;
   }
 
   toState(): EditorState {
@@ -127,6 +164,7 @@ export class Editor {
       registers: this.registers,
       redo: this.redo,
       emptyBuffer: this.emptyBuffer,
+      replaceStack: this.replaceStack,
     };
   }
 
@@ -300,9 +338,13 @@ export class Editor {
     );
   }
 
-  /** Neovim's `beginline(BL_SOL | BL_FIX)` with 'nostartofline'. */
+  /**
+   * Neovim's `beginline(BL_SOL | BL_FIX)`: the desired column with
+   * 'nostartofline', otherwise the first non-blank.
+   */
   beginlineSol(): void {
-    this.coladvance(this.curswant);
+    if (this.options.startofline) this.beginlineWhite(true);
+    else this.coladvance(this.curswant);
   }
 
   /**
@@ -454,16 +496,21 @@ export class Editor {
 export function createState(
   lines: readonly string[],
   cursor: Position,
-  options: EditorOptions = NEOVIM_OPTIONS,
+  changed: Partial<EditorOptions> = {},
 ): EditorState {
   if (lines.length === 0) throw new Error("A buffer has at least one line");
-  for (const name of ["tabstop", "shiftwidth"] as const) {
+  const options = flavorOptions(changed);
+  for (const name of ["tabstop", "shiftwidth", "height"] as const) {
     const value = options[name];
     if (!Number.isInteger(value) || value < 1)
       throw new Error(`'${name}' must be a positive integer, not ${value}`);
   }
+  if (!Number.isInteger(options.scrolloff) || options.scrolloff < 0)
+    throw new Error(
+      `'scrolloff' must not be negative, not ${options.scrolloff}`,
+    );
   const editor = new Editor({
-    options: { ...options },
+    options,
     lines,
     cursor,
     mode: "normal",
@@ -478,6 +525,7 @@ export function createState(
     registers: { values: {}, previous: null },
     redo: null,
     emptyBuffer: false,
+    replaceStack: [],
   });
   const line = lines[cursor.line];
   if (line === undefined) {

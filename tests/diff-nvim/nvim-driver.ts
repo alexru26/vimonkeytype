@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { attach } from "neovim";
+import { flavorOptions, type EditorOptions } from "@/vim";
 import {
   REGISTER_NAMES,
   type EditorCase,
@@ -10,16 +11,31 @@ import {
 } from "./editor-driver";
 
 /**
- * Loads matchit's autoload script, as in a session where `%` was already
- * used (the first load resets the cursor's desired column), sets any given
- * indent options, fills the buffer with `undolevels=-1`, so the setup itself
+ * Sets the window size and options, removes Neovim's default mappings for
+ * Vim flavor, loads matchit's autoload script for Neovim flavor, as in a
+ * session where `%` was already used (the first load resets the cursor's
+ * desired column), fills the buffer with `undolevels=-1`, so the setup itself
  * cannot be undone by `u`, then places the cursor.
  */
 const SETUP_LUA = `
-local lines, row, byte_col, options = ...
-vim.cmd.runtime("autoload/matchit.vim")
+local lines, row, byte_col, options, vim_flavor = ...
+vim.o.columns = 200
+vim.o.lines = options.height + 2
 for name, value in pairs(options) do
-  vim.bo[name] = value
+  if name ~= "height" then
+    vim.o[name] = value
+  end
+end
+if vim_flavor then
+  for _, map in ipairs({
+    { "n", "Y" }, { "i", "<C-W>" }, { "n", "gc" }, { "x", "gc" },
+    { "o", "gc" }, { "n", "gcc" }, { "x", "*" }, { "x", "#" },
+    { "x", "@" }, { "x", "Q" }, { "n", "&" },
+  }) do
+    pcall(vim.keymap.del, map[1], map[2])
+  end
+else
+  vim.cmd.runtime("autoload/matchit.vim")
 end
 vim.bo.undolevels = -1
 vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
@@ -57,6 +73,13 @@ interface RawResult {
   registers: Record<string, RegisterSnapshot>;
 }
 
+/** The engine's options as Neovim option names and values. */
+function nvimOptions(options: EditorOptions): Record<string, unknown> {
+  const { flavor, ...rest } = options;
+  void flavor;
+  return rest;
+}
+
 function byteColToCol(line: string, byteCol: number): number {
   return Buffer.from(line, "utf8").subarray(0, byteCol).toString("utf8").length;
 }
@@ -88,9 +111,20 @@ async function runInFreshNvim({
   if (startLine === undefined) {
     throw new Error(`Cursor line ${cursor.line} is outside the buffer`);
   }
+  const resolved = flavorOptions(options);
+  const vimFlavor = resolved.flavor === "vim";
   const proc = spawn(
     "nvim",
-    ["--embed", "--headless", "--clean", "-n", "-i", "NONE"],
+    [
+      "--embed",
+      "--headless",
+      "--clean",
+      "-n",
+      "-i",
+      "NONE",
+      // Vim does not load matchit by default.
+      ...(vimFlavor ? ["--cmd", "let g:loaded_matchit = 1"] : []),
+    ],
     { stdio: ["pipe", "pipe", "inherit"] },
   );
   const exited = new Promise<void>((resolve) => {
@@ -107,7 +141,8 @@ async function runInFreshNvim({
       lines,
       cursor.line,
       colToByteCol(startLine, cursor.col),
-      options ?? {},
+      nvimOptions(resolved),
+      vimFlavor,
     ]);
     // Keys go through nvim_input, exactly as if typed, so Neovim's default
     // mappings (such as `Y` and matchit's `%`) apply and a case may end in

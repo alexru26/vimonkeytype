@@ -146,9 +146,9 @@ function replaceCommand(
     }
     end = nextCol(text, end);
   }
-  if (char === "\t") {
-    // With 'smarttab' a tab goes through Replace mode, to get the indent
-    // right.
+  if (char === "\t" && (editor.options.expandtab || editor.options.smarttab)) {
+    // With 'expandtab' or 'smarttab' a tab goes through Replace mode, to get
+    // the indent right.
     stuffKeys(editor, [...countKeys(count1), "R", "<Tab>", "<Esc>"]);
     return;
   }
@@ -227,7 +227,11 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
     editor.checkCursor();
     return;
   }
-  const shorthand = SHORTHANDS[command];
+  // Neovim maps `Y` to `y$`; in Vim it is `yy`.
+  const shorthand =
+    command === "Y" && editor.options.flavor === "vim"
+      ? ({ op: "y", motion: "line" } as const)
+      : SHORTHANDS[command];
   if (shorthand) {
     runOperator(
       editor,

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { TEXTS, text } from "./corpus";
-import type { EditorCase, IndentOptions, Position } from "./editor-driver";
+import type { EditorCase, CaseOptions, Position } from "./editor-driver";
 import { createEngineDriver } from "./engine-driver";
 import { createNvimDriver } from "./nvim-driver";
 
@@ -42,7 +42,7 @@ function cursors(lines: readonly string[]): Position[] {
  * Indent settings besides Neovim's defaults: the practice editor's four
  * spaces, and a 'shiftwidth' below 'tabstop' that mixes tabs and spaces.
  */
-const OPTION_SETS: Readonly<Record<string, IndentOptions>> = {
+const OPTION_SETS: Readonly<Record<string, CaseOptions>> = {
   "et sw=4": { tabstop: 4, shiftwidth: 4, expandtab: true },
   "noet sw=4": { tabstop: 8, shiftwidth: 4, expandtab: false },
 };
@@ -50,7 +50,7 @@ const OPTION_SETS: Readonly<Record<string, IndentOptions>> = {
 function casesFor(
   keyLists: readonly string[],
   names = Object.keys(TEXTS),
-  options?: IndentOptions,
+  options?: CaseOptions,
 ): EditorCase[] {
   return names.flatMap((name) =>
     cursors(text(name)).flatMap((cursor) =>
@@ -68,9 +68,14 @@ function caseName(c: EditorCase): string {
   const name = Object.entries(TEXTS).find(
     ([, lines]) => lines.join("\n") === c.lines.join("\n"),
   )?.[0];
-  const options = Object.entries(OPTION_SETS).find(
-    ([, o]) => o === c.options,
+  const indent = Object.entries(OPTION_SETS).find(
+    ([, o]) =>
+      o.tabstop === c.options?.tabstop &&
+      o.shiftwidth === c.options?.shiftwidth &&
+      o.expandtab === c.options?.expandtab,
   )?.[0];
+  const flavor = c.options?.flavor === "vim" ? "vim" : undefined;
+  const options = [indent, flavor].filter(Boolean).join(", ");
   return `${name ?? "text"}${options ? ` (${options})` : ""} @${c.cursor.line}:${c.cursor.col} ${JSON.stringify(c.keys)}`;
 }
 
@@ -1464,6 +1469,34 @@ describe("engine matches Neovim", () => {
     });
   }
 
+  // Vim flavor: Vim's option defaults and mappings, and the built-in `%`.
+  describe("vim flavor", () => {
+    const vim: CaseOptions = { flavor: "vim" };
+    const groups: Record<string, readonly string[]> = {
+      "line jumps": MOTIONS["line jumps"] ?? [],
+      "matching pair": MOTIONS["matching pair"] ?? [],
+      insertion: INSERTS,
+      ...Object.fromEntries(
+        Object.entries(EDITS).map(([group, keys]) => [
+          `editing: ${group}`,
+          keys,
+        ]),
+      ),
+      "visual: selecting": VISUAL.selecting ?? [],
+      "visual: join": VISUAL.join ?? [],
+      "undo and redo": UNDO,
+    };
+    for (const [group, keys] of Object.entries(groups)) {
+      describe(group, () => {
+        it.concurrent.each(
+          casesFor(keys, undefined, vim).map((c) => [caseName(c), c] as const),
+        )("%s", async (_, c) => {
+          await expectSameAsNvim(c);
+        });
+      });
+    }
+  });
+
   describe("undo and redo", () => {
     it.concurrent.each(casesFor(UNDO).map((c) => [caseName(c), c] as const))(
       "%s",
@@ -1699,9 +1732,11 @@ describe("engine matches Neovim on random input", () => {
     const col = chars
       .slice(0, Math.floor(next() * Math.max(chars.length, 1)))
       .join("").length;
-    const options = [undefined, ...Object.values(OPTION_SETS)][
+    const indent = [undefined, ...Object.values(OPTION_SETS)][
       Math.floor(next() * 3)
     ];
+    const options =
+      next() < 0.3 ? { ...indent, flavor: "vim" as const } : indent;
     return {
       lines: [...lines],
       cursor: { line, col },

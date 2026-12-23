@@ -3,7 +3,14 @@
  * options a state is created with. States are immutable: `feed` returns a
  * new state and never changes the one it was given.
  */
-import { Editor, NEOVIM_OPTIONS, createState, isVisualMode } from "./editor";
+import {
+  Editor,
+  NEOVIM_OPTIONS,
+  VIM_OPTIONS,
+  createState,
+  flavorOptions,
+  isVisualMode,
+} from "./editor";
 import { insertKey } from "./insert";
 import { parseKeys, type Key } from "./keys";
 import {
@@ -69,7 +76,13 @@ export function feedKeys(state: EditorState, notation: string): EditorState {
   return parseKeys(notation).reduce(feed, state);
 }
 
-export { NEOVIM_OPTIONS, createState, isVisualMode };
+export {
+  NEOVIM_OPTIONS,
+  VIM_OPTIONS,
+  createState,
+  flavorOptions,
+  isVisualMode,
+};
 export { formatKeys, isPrintable, parseKeys, type Key } from "./keys";
 export {
   INSERT_KEYS,
@@ -95,6 +108,7 @@ export {
 export type {
   EditorOptions,
   EditorState,
+  Flavor,
   Mode,
   Position,
   Register,

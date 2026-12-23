@@ -4,6 +4,7 @@
  */
 import type { MotionCommand } from "./commands";
 import { MAXCOL, isVisualMode, type Editor } from "./editor";
+import { findMatch } from "./findmatch";
 import {
   bckWord,
   bckendWord,
@@ -217,6 +218,28 @@ function matchitVisual(editor: Editor, count0: number): void {
   editor.setCurswant = true;
 }
 
+/** The built-in `%`: Neovim's `nv_percent` without matchit. */
+function builtinPercent(editor: Editor, oap: OpArg, count0: number): boolean {
+  const cursor = editor.cursor;
+  oap.inclusive = true;
+  if (count0 !== 0) {
+    if (count0 > 100) return false;
+    oap.motionType = "line";
+    cursor.line = percentLine(editor.lineCount, count0);
+    editor.beginlineSol();
+    return true;
+  }
+  oap.motionType = "char";
+  oap.useRegOne = true;
+  const match = findMatch(editor.lines, cursor);
+  if (!match) return false;
+  if (match.linewise) oap.motionType = "line";
+  cursor.line = match.pos.line;
+  cursor.col = match.pos.col;
+  editor.setCurswant = true;
+  return true;
+}
+
 /**
  * Runs a motion, moving the cursor and recording in `oap` how an operator
  * uses it. Returns false when it failed (Neovim's `clearopbeep`).
@@ -359,6 +382,8 @@ export function runMotion(
       return true;
     }
     case "%":
+      if (editor.options.flavor === "vim")
+        return builtinPercent(editor, oap, count0);
       if (editor.visual.anchor) {
         matchitVisual(editor, count0);
         return true;
