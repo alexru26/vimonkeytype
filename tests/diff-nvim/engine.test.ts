@@ -16,6 +16,11 @@ async function expectSameAsNvim(testCase: EditorCase): Promise<void> {
     engine.run(testCase),
     nvim.run(testCase),
   ]);
+  if (expected.mode === "cmdline") {
+    // While 'incsearch' shows a match on another line, Neovim's
+    // `getjumplist()` has an entry for the start, which no command made.
+    actual.jumplist = expected.jumplist;
+  }
   expect(actual, JSON.stringify(testCase)).toEqual(expected);
 }
 
@@ -211,6 +216,399 @@ const MOTIONS: Record<string, string[]> = {
     "G$gg",
     "0jj",
   ],
+  "screen and scrolling": [
+    "H",
+    "M",
+    "L",
+    "3H",
+    "3L",
+    "99H",
+    "99L",
+    "GH",
+    "GM",
+    "ggL",
+    "dL",
+    "dH",
+    "yM",
+    "<C-e>",
+    "3<C-e>",
+    "20<C-e>",
+    "99<C-e>",
+    "<C-e>k",
+    "<C-y>",
+    "G<C-y>",
+    "G5<C-y>",
+    "G99<C-y>",
+    "<C-d>",
+    "<C-d><C-d>",
+    "<C-d><C-d><C-d><C-d>",
+    "3<C-d>",
+    "3<C-d><C-d>",
+    "G<C-d>",
+    "<C-u>",
+    "G<C-u>",
+    "G<C-u><C-u>",
+    "G4<C-u><C-u>",
+    "<C-f>",
+    "<C-f><C-f>",
+    "2<C-f>",
+    "<C-f><C-f><C-f><C-f><C-f>",
+    "<C-b>",
+    "G<C-b>",
+    "G<C-b><C-b>",
+    "<C-f><C-b>",
+    "<C-f>j<C-b>",
+    "$<C-d>",
+    "$<C-f>",
+    "zt",
+    "zz",
+    "zb",
+    "Gzt",
+    "Gzz",
+    "Gzb",
+    "20Gzt",
+    "20Gzz",
+    "20Gzb",
+    "30zt",
+    "30zz",
+    "30zb",
+    "z<CR>",
+    "z.",
+    "z-",
+    "z+",
+    "z^",
+    "40z^",
+    "40z+",
+    "20Gz+",
+    "zh",
+    "zl",
+    "z<Space>j",
+    "dzt",
+    "d<C-d>",
+    "vzt",
+    "v<C-d>d",
+    "vjj<C-e>y",
+    "V<C-f>d",
+    "vL<Esc>",
+    "<C-d>''",
+    "L``",
+    "<C-e><C-o>",
+    "30Gzt<C-d>",
+    "Gdgg",
+    "G3dd",
+    "20Gddzt",
+    "20G<C-e><C-e>dd",
+    "Gzt<C-y>dd",
+    "Gzbu",
+    "G<C-u>ix<Esc>",
+    "<C-f>otyped<Esc>",
+    "Lo<Esc>",
+    "LO<Esc>",
+    "Lj",
+    "L3j",
+    "Hk",
+    "<C-f>H3k",
+    "Gzt5k",
+    "20Gzbj",
+    "30G.",
+    "Lix<CR><CR><CR><Esc>",
+    "Lyy10p",
+    "Lyy10P",
+    "Ldd.",
+    "LdGu",
+  ],
+  "marks and jumps": [
+    // Setting and jumping to marks.
+    "ma",
+    "majj'a",
+    "mallj`a",
+    "maGmb'a'b`a",
+    "mAjj'A",
+    "m0G`0",
+    "llmzgg`z",
+    "jjmag'a",
+    "jjmag`a",
+    "'a",
+    "`b",
+    "'0",
+    "m!",
+    "m<Esc>",
+    "'<Esc>",
+    "'!",
+    // The previous context mark.
+    "''",
+    "G''",
+    "G``",
+    "G''''",
+    "Gk``",
+    "3G''",
+    "ggG''",
+    "m'jj''",
+    "jm`G``",
+    "}''",
+    "}}``",
+    ")``",
+    "(``",
+    "%``",
+    "50%``",
+    "jj``",
+    "dib``",
+    "vib<Esc>``",
+    "das``",
+    "vas<Esc>''",
+    "dit``",
+    "'{",
+    "'}",
+    "`)",
+    "`(",
+    "G'{",
+    // Visual marks.
+    "vjj<Esc>gg'<lt>",
+    "vjj<Esc>gg'>",
+    "vjj<Esc>gg`>",
+    "Vj<Esc>G`>",
+    "Vj<Esc>G`<lt>",
+    "jjvk<Esc>`<lt>",
+    "jm<lt>Gm>'<lt>",
+    // The jumplist.
+    "<C-o>",
+    "<Tab>",
+    "<C-i>",
+    "G<C-o>",
+    "G<C-o><Tab>",
+    "G<C-o><C-o>",
+    "Ggg<C-o><C-o>",
+    "Ggg<C-o><C-o><Tab><Tab>",
+    "Ggg2<C-o>",
+    "Ggg2<C-o>2<Tab>",
+    "}}}<C-o><C-o>",
+    "3G5G<C-o>j<C-o>",
+    "G<C-o>G",
+    "G<C-o>gg<C-o>",
+    "jjmaG'a<C-o>",
+    "G''<C-o>",
+    "d<C-o>",
+    "v<C-o>",
+    // With operators.
+    "jjmaggd'a",
+    "jjllmaggd`a",
+    "jjllmaggy`a",
+    "jmaGd'a",
+    "Gd''",
+    "ld``",
+    "jjmakd`a",
+    "dma",
+    "c'ax<Esc>",
+    "jjmaggv'ad",
+    "jjmaggv`ay",
+    "jmavk'a",
+    // Marks follow the text.
+    "jjmaggOx<Esc>'a",
+    "jjmaggdd'a",
+    "jjmadd'a",
+    "jjmadd`a",
+    "jjmaggddu'a",
+    "jjmaddu'a",
+    "jjmaddu<C-r>'a",
+    "jjmakJ'a",
+    "jjmakJ`a",
+    "jjllmakJu`a",
+    "jjmaggyyp'a",
+    "jjmaggyyP'a",
+    "jjmaggp'a",
+    "jjmaggOx<Esc>u'a",
+    "jjmakdj'a",
+    "jjmakdju'a",
+    "jjma2Gdw'a",
+    "jjllmax`a",
+    "jjmaGddu''",
+    "jjmaGdd<C-o>",
+    "Gggdd<C-o>",
+    "jGddkk<C-o>",
+    "jjmaccx<Esc>'a",
+    "jjmaccx<Esc>u'a",
+    "jjmakA<CR>x<Esc>'a",
+    "jjmakA<BS><Esc>'a",
+    "jjllmak$x`a",
+    "jjmAggdd'A",
+    "jjmAdd'A",
+    "jjmAddu'A",
+    "jjmaGu",
+    "ixx<Esc>Gu``",
+    "ixx<Esc>Gu<C-o>",
+  ],
+  search: [
+    // Searching forward and backward, again and the other way.
+    "/e<CR>",
+    "/e<CR>n",
+    "/e<CR>nN",
+    "/e<CR>3n",
+    "3/e<CR>",
+    "?e<CR>",
+    "?e<CR>n",
+    "?e<CR>N",
+    "/in<CR>nnn",
+    "/the<CR>",
+    "/name<CR>",
+    "/xyz<CR>",
+    "/xyz<CR>n",
+    "n",
+    "N",
+    "/<CR>",
+    "/e<CR>/<CR>",
+    "/e<CR>?<CR>",
+    "/e<CR>//<CR>",
+    "/e<CR>gg/<CR>",
+    "/ <CR>n",
+    // Patterns.
+    "/^<CR>",
+    "/$<CR>n",
+    "/^$<CR>",
+    "/^\\s*$<CR>n",
+    "/\\<lt>t<CR>n",
+    "/e\\><CR>",
+    "/[aeiou]\\{2}<CR>n",
+    "/[^a-z ]<CR>n",
+    "/\\d\\+<CR>",
+    "/\\u<CR>n",
+    "/\\v(a|e)n<CR>n",
+    "/\\vt(h|o)<CR>",
+    "/\\Ve.<CR>",
+    "/.<CR>",
+    "/.*<CR>n",
+    "/\\w\\+<CR>3n",
+    "/e\\zsn<CR>",
+    "/\\(<CR>",
+    "/[<CR>",
+    "/a**<CR>",
+    "/\\%(e<CR>",
+    "/\\cE<CR>",
+    "/\\CE<CR>",
+    "/E<CR>",
+    // Offsets.
+    "/e/e<CR>",
+    "/e/e<CR>n",
+    "/in/e+1<CR>nn",
+    "/in/e-1<CR>n",
+    "/in/s+1<CR>n",
+    "/in/b-1<CR>N",
+    "/e/+1<CR>",
+    "/e/-<CR>n",
+    "/e/3<CR>",
+    "?e?e<CR>n",
+    "?in?s-1<CR>nn",
+    "/e/e<CR>/<CR>",
+    "/e/e<CR>//<CR>",
+    "/e/;/n<CR>",
+    "/e/e;?a<CR>",
+    "/e/;x<CR>",
+    // The word under the cursor.
+    "*",
+    "#",
+    "*n",
+    "#N",
+    "2*",
+    "g*",
+    "g#",
+    "w*",
+    "ww#",
+    "$*",
+    "*`'",
+    "*``",
+    "*<C-o>",
+    // Operators.
+    "d/e<CR>",
+    "d/e<CR>.",
+    "d/e/e<CR>",
+    "d/e/+1<CR>",
+    "d/e/-1<CR>",
+    "c/e<CR>X<Esc>",
+    "c/e<CR>X<Esc>n.",
+    "y/e<CR>P",
+    "d?e<CR>",
+    "d?e?e<CR>",
+    "dn",
+    "/e<CR>dn",
+    "/e<CR>dN",
+    "d*",
+    "d#",
+    "c*X<Esc>",
+    "y#",
+    "d/xyz<CR>",
+    "d2/e<CR>",
+    "2d/e<CR>",
+    "gU/e<CR>",
+    "d/e<CR>u",
+    "d/$<CR>",
+    "d/^<CR>",
+    // Visual mode.
+    "v/e<CR>",
+    "v/e<CR>d",
+    "vj/e<CR>y",
+    "v?e<CR>d",
+    "V/e<CR>d",
+    "<C-v>/e<CR>d",
+    "v/e/e<CR>d",
+    "vn",
+    "/e<CR>ggvnd",
+    "/e<CR>GvNd",
+    // Neovim's Visual mode `*` and `#` search for the selected text, which
+    // has to stay in one line (the engine has no multi-line patterns).
+    "v*",
+    "v#",
+    "vl*",
+    "vl#",
+    "lvl#",
+    "vl2*",
+    "viw*",
+    "viw#",
+    "V*",
+    "V#",
+    "<C-v>l*",
+    "<C-v>l#",
+    "v/e<CR><Esc>gv",
+    // Typing the pattern.
+    "/en<BS><CR>",
+    "/e<BS><BS>",
+    "/e<BS><BS>x",
+    "/e<Esc>",
+    "/e<Esc>n",
+    "/e<C-h><C-h>",
+    "/a b<C-w><CR>",
+    "/a b<C-w><C-w><CR>",
+    "/a(<C-w><CR>",
+    "/ab<C-u>e<CR>",
+    "/ab<C-u><BS>",
+    "/<C-w><BS>",
+    "d/e<Esc>",
+    "d/e<BS><BS>x",
+    "v/e<Esc>d",
+    "yiw/<C-r>0<CR>",
+    'yiw/<C-r>"<CR>',
+    "yy/<C-r>0<CR>",
+    "yj/<C-r>0<CR>",
+    "/e<CR>/<C-r>/<CR>",
+    "/e<CR>/<C-r><C-r>/n<CR>",
+    "/<C-r>/<CR>",
+    "/<C-r>a<CR>",
+    "/<C-r><Esc>e<CR>",
+    "/e<C-v><Tab><CR>",
+    // Typing still in progress, with the match shown.
+    "/e",
+    "/in",
+    "/xyz",
+    "3/e",
+    "?e",
+    "/e/e",
+    "d/e",
+    "v/e",
+    "/e<CR>/n",
+    // Highlighting.
+    "/e<CR><C-l>",
+    "/e<CR><C-l>n",
+    "<C-l>",
+    "*<C-l>",
+  ],
 };
 
 const INSERTS = [
@@ -280,6 +678,54 @@ const INSERTS = [
 
 /** Editing commands, with the registers they fill compared too. */
 const EDITS: Record<string, string[]> = {
+  "insert put": [
+    "xR<C-r>-<Esc>",
+    "x$R<C-r>-<Esc>",
+    "dwlR<C-r>-<Esc>",
+    "xjR<C-r>-<C-r>-<Esc>",
+    "dwR<C-r>-<BS><BS><Esc>",
+    "dw$R<C-r>-<Esc>",
+    "xjR<C-r>-<Esc>k.",
+    "dwjlR<C-r>-<Esc>j.",
+    '"-yyo<C-r>-<Esc>',
+    '"-yjjA<C-r>-<Esc>',
+    '"-yjjR<C-r>-<Esc>u',
+    '"-y}o<C-r>-<Esc>',
+    '"-y}jR<C-r>-<Esc>',
+    '"-yyo<C-r>-<Esc>u',
+    '"-yjo<C-r>-<Esc>.',
+    "Goa<CR>b<CR>c<Esc>",
+    "Lo<C-r>0<Esc>",
+    "yiwA <C-r>0<Esc>",
+    'yiwA <C-r>"<Esc>',
+    '"ayiwo<C-r>a<Esc>',
+    '"ayyo<C-r>a<Esc>',
+    '"ayjGo<C-r>a<Esc>',
+    '"ay2wjI<C-r>a<Esc>',
+    '"Ayiwo<C-r>A<Esc>',
+    "yiwi<C-r>0<C-r>0<Esc>",
+    "yiwi<C-r><Esc>x",
+    "yiwi<C-r>!x<Esc>",
+    "yiwi<C-r>zx<Esc>",
+    "yiwi<C-r>_x<Esc>",
+    "dwi<C-r>-<Esc>",
+    "dwi<C-r>-<Esc>j.",
+    "dwA <C-r>1<Esc>",
+    "ddO<C-r>1<Esc>",
+    "yiwA <C-r>0<Esc>j.",
+    "yiw3A <C-r>0<Esc>",
+    "yiwA <C-r>0<Esc>u",
+    "yiwA <C-r>0<Esc>u<C-r>",
+    "yiwR<C-r>0<Esc>",
+    "yiwR<C-r>0<BS><BS><Esc>",
+    "dwR<C-r>-<Esc>",
+    "yyA<C-r>0x<Esc>",
+    "<C-v>jly$o<C-r>0<Esc>",
+    "yiwi<C-r><C-r>0<Esc>",
+    "yiwcw<C-r>0<C-r>0<Esc>w.",
+    '"qyiwA<C-r>q<Esc>',
+    "yiwA<C-r>0<C-w><Esc>",
+  ],
   registers: [
     '"ayw',
     '"ayy',
@@ -1562,6 +2008,8 @@ describe("engine matches Neovim", () => {
     const groups: Record<string, readonly string[]> = {
       "line jumps": MOTIONS["line jumps"] ?? [],
       "matching pair": MOTIONS["matching pair"] ?? [],
+      "screen and scrolling": MOTIONS["screen and scrolling"] ?? [],
+      search: MOTIONS.search ?? [],
       insertion: INSERTS,
       ...Object.fromEntries(
         Object.entries(EDITS).map(([group, keys]) => [
@@ -1616,7 +2064,45 @@ const NORMAL_KEYS = [
   "<C-r>",
   "<BS>",
   " ",
+  ..."HML".split(""),
+  "<C-e>",
+  "<C-y>",
+  "<C-d>",
+  "<C-u>",
+  "<C-f>",
+  "<C-b>",
+  "zt",
+  "zz",
+  "zb",
+  "z.",
+  "z-",
+  "z<CR>",
+  "z+",
+  "z^",
+  "zh",
+  "ma",
+  "mb",
+  "'a",
+  "`b",
+  "''",
+  "``",
+  "<C-o>",
+  "<Tab>",
+  "n",
+  "N",
+  "*",
+  "#",
+  "g*",
+  "g#",
+  "<C-l>",
 ];
+/** The keys that may follow an operator. */
+const MOTION_KEYS = NORMAL_KEYS.filter(
+  (k) => k !== "u" && k !== "<C-r>" && !k.startsWith("m"),
+);
+const VISUAL_MOVES = NORMAL_KEYS.filter(
+  (k) => !["u", "<C-r>", "*", "#"].includes(k),
+);
 const FIND_KEYS = ["f", "F", "t", "T"];
 const INSERT_KEYS = ["i", "a", "I", "A", "o", "O"];
 const TYPED = [
@@ -1627,6 +2113,11 @@ const TYPED = [
   "<C-u>",
   "<Tab>",
   "  ",
+  "<C-r>a",
+  "<C-r>0",
+  "<C-r>-",
+  '<C-r>"',
+  "<C-r><C-r>1",
 ];
 
 const OPERATORS = ["d", "c", "y", "g~", "gu", "gU", ">", "<lt>"];
@@ -1671,6 +2162,7 @@ function visualKeys(
   next: () => number,
   pick: <T>(items: readonly T[]) => T,
   char: () => string,
+  chars: readonly string[],
   jumped: boolean,
 ): string {
   const modes = ["v", "V", "<C-v>"];
@@ -1695,7 +2187,10 @@ function visualKeys(
       modeKnown = false;
     } else if (roll < 0.4) keys += pick(FIND_KEYS) + char();
     else {
-      let key = pick(NORMAL_KEYS.filter((k) => k !== "u" && k !== "<C-r>"));
+      // Neovim's Visual `*` and `#` may search for text over several lines,
+      // which the engine does not support.
+      let key =
+        next() < 0.1 ? searchKeys(next, pick, chars) : pick(VISUAL_MOVES);
       if (key === "%" && (afterFind || (jumped && !counted))) key = "w";
       if (key === "0" && counted) key = "w";
       keys += key;
@@ -1720,6 +2215,26 @@ function visualKeys(
   return keys;
 }
 
+/**
+ * A search for one to three letters or digits from the text, sometimes with
+ * an offset. Other characters could make patterns the engine does not
+ * support.
+ */
+function searchKeys(
+  next: () => number,
+  pick: <T>(items: readonly T[]) => T,
+  chars: readonly string[],
+): string {
+  const letters = chars.filter((c) => /^[a-zA-Z0-9]$/.test(c));
+  const dir = next() < 0.7 ? "/" : "?";
+  let keys = dir;
+  const length = 1 + Math.floor(next() * 3);
+  for (let n = 0; n < length; n++)
+    keys += letters.length > 0 ? pick(letters) : "e";
+  if (next() < 0.2) keys += dir + pick(["e", "s+1", "b-1", "e-1", "+1", "-"]);
+  return keys + "<CR>";
+}
+
 /** A random command sequence that sticks to what the engine supports. */
 function randomKeys(
   next: () => number,
@@ -1738,20 +2253,24 @@ function randomKeys(
   const commands = 1 + Math.floor(next() * 8);
   for (let n = 0; n < commands; n++) {
     if (visual && next() < 0.5) {
-      keys += visualKeys(next, pick, char, /[G(){}%]|gg/.test(keys));
+      keys += visualKeys(next, pick, char, chars, /[G(){}%]|gg/.test(keys));
       afterFind = false;
       continue;
     }
     const counted = next() < 0.3;
     if (counted) keys += String(1 + Math.floor(next() * 4));
     const roll = next();
-    if (roll < 0.55) {
+    if (roll < 0.05) {
+      keys += searchKeys(next, pick, chars);
+      afterFind = false;
+    } else if (roll < 0.55) {
       let key = pick(NORMAL_KEYS);
       // After a count, `0` would extend the count instead of moving.
       while (counted && key === "0") key = pick(NORMAL_KEYS);
-      // A failed find right before `%` differs only for batched input; see
-      // the note in nvim-driver.ts.
-      while (afterFind && !counted && key === "%") key = pick(NORMAL_KEYS);
+      // A failed find right before a mapping (`%`, `<C-l>`) differs only for
+      // batched input; see the note in nvim-driver.ts.
+      while (afterFind && ((!counted && key === "%") || key === "<C-l>"))
+        key = pick(NORMAL_KEYS);
       keys += key;
       afterFind = false;
     } else if (roll < 0.65) {
@@ -1766,8 +2285,11 @@ function randomKeys(
       if (next() < 0.2) keys += '"' + pick(REGISTERS);
       keys += op;
       const kind = next();
-      if (kind < 0.4) {
-        let key = pick(NORMAL_KEYS.filter((k) => k !== "u" && k !== "<C-r>"));
+      if (kind < 0.05) {
+        keys += searchKeys(next, pick, chars);
+      } else if (kind < 0.4) {
+        // `m` cancels an operator, and the mark name would run as a command.
+        let key = pick(MOTION_KEYS);
         while (afterFind && key === "%") key = "w";
         keys += key;
       } else if (kind < 0.8) {

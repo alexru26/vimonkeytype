@@ -4,7 +4,7 @@ import type { LastFind } from "./motions";
 /** Visual mode by character, by line or by block (`v`, `V`, `<C-v>`). */
 export type VisualMode = "visual" | "visual-line" | "visual-block";
 
-export type Mode = "normal" | "insert" | "replace" | VisualMode;
+export type Mode = "normal" | "insert" | "replace" | VisualMode | "cmdline";
 
 /** A zero-based position. `col` is a JavaScript string index into the line. */
 export interface Position {
@@ -89,6 +89,8 @@ export interface UndoHeader {
   readonly emptyBuffer: boolean;
   /** The last Visual area before the change (Neovim's `uh_visual`). */
   readonly visual: VisualArea | null;
+  /** Marks `a` to `z` before the change (Neovim's `uh_namedm`). */
+  readonly marks: Marks;
 }
 
 export interface UndoHistory {
@@ -164,6 +166,19 @@ export interface InsertSession {
    */
   readonly redoPrefix: readonly Key[];
   readonly block: BlockInsert | null;
+  /**
+   * After `<C-r>`, waiting for a register name: "" for `<C-r>{reg}`, or the
+   * second key of `<C-r><C-r>`, `<C-r><C-o>` and `<C-r><C-p>`. Null when
+   * not waiting.
+   */
+  readonly ctrlR: "" | "<C-r>" | "<C-o>" | "<C-p>" | null;
+  /**
+   * The topline after the last key (-1 before the first) and whether the
+   * key was a backspace, for Neovim's scroll after a line break on the
+   * last row (see `insertCheck`).
+   */
+  readonly oldTopline: number;
+  readonly didBackspace: boolean;
 }
 
 /** A named register, `"a` to `"z` (`"A` to `"Z` append to them). */
@@ -266,8 +281,16 @@ export interface EditorOptions {
   readonly scrolloff: number;
   /** Rows of the window the text is shown in. */
   readonly height: number;
+  /** Cells of text in one row of the window; longer lines wrap. */
+  readonly columns: number;
   /** The comment format `gc` uses, with `%s` for the text; "" for none. */
   readonly commentstring: string;
+  /** Highlight every match of the last search pattern. */
+  readonly hlsearch: boolean;
+  /** Patterns match either case. */
+  readonly ignorecase: boolean;
+  /** With 'ignorecase', a pattern with an uppercase letter matches case. */
+  readonly smartcase: boolean;
 }
 
 /**
@@ -279,6 +302,101 @@ export interface EditorOptions {
 export interface TabCursor extends Position {
   readonly text: string;
   readonly vcol: number;
+}
+
+/**
+ * Marks set with `m`: `a` to `z` belong to the buffer (Neovim's
+ * `b_namedm`), `A` to `Z` and `0` to `9` are file marks (`namedfm`), here
+ * always in the one buffer. Columns are UTF-8 bytes, as Neovim keeps them
+ * when the text changes.
+ */
+export type Marks = Readonly<Partial<Record<string, Position>>>;
+
+/**
+ * Where jumps went from: the previous context mark (`''`) and the jumplist
+ * (`<C-o>`, `<C-i>`). Columns are UTF-8 bytes.
+ */
+export interface Jumps {
+  /** Neovim's `w_pcmark`, or null before the first jump. */
+  readonly pcmark: Position | null;
+  /** Neovim's `w_prev_pcmark`, kept until the command that set it ends. */
+  readonly prevPcmark: Position | null;
+  /** Oldest first, at most 100 entries (Neovim's `w_jumplist`). */
+  readonly list: readonly Position[];
+  /** Where `<C-o>` and `<C-i>` are in the list; its length after a jump. */
+  readonly index: number;
+}
+
+/** What follows a search pattern, as `/foo/e+1` (Neovim's `SearchOffset`). */
+export interface SearchOffset {
+  /** The direction of the last search: `/` forward, `?` backward. */
+  readonly dir: "/" | "?";
+  /** The offset is in lines (`/foo/+1`). */
+  readonly line: boolean;
+  /** The offset counts from the end of the match (`/foo/e`). */
+  readonly end: boolean;
+  readonly off: number;
+}
+
+/** The last search (Neovim's `spats[0]` and `no_hlsearch`). */
+export interface SearchState {
+  /** The last search pattern, the `"/` register; null before any search. */
+  readonly pattern: string | null;
+  /** The pattern came from `*` or `#`, which never use 'smartcase'. */
+  readonly noSmartcase: boolean;
+  readonly offset: SearchOffset;
+  /** Search highlighting is off until the next search (`:nohlsearch`). */
+  readonly noHlsearch: boolean;
+}
+
+/**
+ * The command line, open while a search pattern is typed after `/` or `?`.
+ * The command that typed it waits in `command` and runs with the text when
+ * the line is entered.
+ */
+export interface Cmdline {
+  readonly type: "/" | "?";
+  /** The text typed so far; the cursor is always at its end. */
+  readonly text: string;
+  /**
+   * A key that waits for the next one: `<C-r>` and `<C-r><C-r>` for a
+   * register name, `<C-v>` for a character to insert as it is.
+   */
+  readonly waiting: "<C-r>" | "<C-r><C-r>" | "<C-v>" | null;
+  /** The mode to go back to: normal or Visual. */
+  readonly mode: Mode;
+  /** The count the search will use, for 'incsearch'. */
+  readonly count: number;
+  /** The waiting command, as the engine parsed it (opaque here). */
+  readonly command: unknown;
+}
+
+/** The window onto the buffer (Neovim's `w_topline` and its validity). */
+export interface View {
+  /** The first line in the window, zero-based. */
+  readonly topline: number;
+  /**
+   * Neovim's `VALID_TOPLINE`: the topline was checked against the cursor,
+   * and stays until the cursor goes to another line or the text above it
+   * changes. Scrolling sets it, so the window does not jump back.
+   */
+  readonly valid: boolean;
+  /** The cursor line `valid` was checked with (Neovim's `w_valid_cursor`). */
+  readonly validLine: number;
+  /** The 'scroll' option: how many lines `<C-d>` and `<C-u>` scroll. */
+  readonly scroll: number;
+  /**
+   * Neovim's `b_mod_set`: the text changed since the screen was last drawn.
+   * The reference Neovim has no screen to draw, so it stays set once the
+   * text changes.
+   */
+  readonly changed: boolean;
+  /**
+   * The cursor's screen column and row when they were last computed
+   * (Neovim's `w_wcol` and `w_wrow`, set by `validate_cursor`).
+   */
+  readonly wcol: number;
+  readonly wrow: number;
 }
 
 export interface EditorState {
@@ -312,4 +430,12 @@ export interface EditorState {
    * it, so a later Replace mode can find old entries.
    */
   readonly replaceStack: readonly (string | null)[];
+  readonly marks: Marks;
+  readonly jumps: Jumps;
+  readonly view: View;
+  readonly search: SearchState;
+  /** The open command line, in `cmdline` mode. */
+  readonly cmdline: Cmdline | null;
+  /** The message last shown below the text, such as an error. */
+  readonly message: string | null;
 }

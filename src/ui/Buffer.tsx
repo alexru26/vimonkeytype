@@ -21,6 +21,7 @@ const MODE_NAMES: Record<Mode, string> = {
   visual: "VISUAL",
   "visual-line": "V-LINE",
   "visual-block": "V-BLOCK",
+  cmdline: "COMMAND",
 };
 
 function CellView({ cell }: { cell: Cell }): ReactNode {

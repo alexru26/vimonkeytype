@@ -13,10 +13,12 @@
  * them so `<BS>` can put them back.
  */
 import { finishBlockInsert } from "./block";
+import { insertCheck } from "./screen";
 import type { Editor } from "./editor";
-import { isPrintable, type Key } from "./keys";
+import { isPrintable, textKeys, type Key } from "./keys";
 import { dec } from "./motions";
-import type { BlockInsert, InsertCommand } from "./state";
+import { isRegisterChar, putRegister } from "./registers";
+import type { BlockInsert, InsertCommand, Register } from "./state";
 import {
   byteLength,
   charAt,
@@ -99,6 +101,9 @@ export function startInsert(
     needUndo: true,
     redoPrefix,
     block,
+    ctrlR: null,
+    oldTopline: -1,
+    didBackspace: true,
   };
   editor.curswant = editor.virtcol();
   editor.setCurswant = false;
@@ -519,7 +524,13 @@ function escape(editor: Editor): void {
     const keys = [...prefix, ...s.typed];
     while (s.repeat > 0) {
       s.repeat--;
-      for (const key of keys) insertKey(editor, key);
+      // Neovim replays the keys, and then an `<Esc>`, through the stuff
+      // buffer, checking the window before each.
+      for (const key of keys) {
+        insertCheck(editor);
+        insertKey(editor, key);
+      }
+      insertCheck(editor);
       if (s.updateStartOrig) s.startOrig = s.start;
     }
     updateInsertCurswant(editor);
@@ -533,6 +544,8 @@ function escape(editor: Editor): void {
   editor.insert = null;
   editor.replaceStack = [];
   if (s.block) finishBlockInsert(editor, s.block, s.start, s.startOrig);
+  // The command that started insert mode ends now (`normal_finish_command`).
+  editor.checkPcmark();
   // `.` repeats the command with the keys typed. `r<CR>` has no `<Esc>`.
   editor.redo = [
     ...s.redoPrefix,
@@ -573,6 +586,20 @@ export function insertKey(editor: Editor, key: Key): void {
   const record = (): void => {
     if (!s.replaying) s.typed = [...s.typed, key];
   };
+  if (s.ctrlR !== null) {
+    const literally = s.ctrlR;
+    if (
+      literally === "" &&
+      (key === "<C-r>" || key === "<C-o>" || key === "<C-p>")
+    ) {
+      s.ctrlR = key;
+      return;
+    }
+    s.ctrlR = null;
+    insertRegister(editor, key, literally);
+    if (!s.replaying) updateInsertCurswant(editor);
+    return;
+  }
   switch (key) {
     case "<Esc>":
       escape(editor);
@@ -584,22 +611,28 @@ export function insertKey(editor: Editor, key: Key): void {
       break;
     case "<BS>":
     case "<C-h>":
-      if (backspace(editor, "char")) record();
+      s.didBackspace = backspace(editor, "char");
+      if (s.didBackspace) record();
       break;
     case "<C-w>":
       // Only Neovim maps `<C-w>`; `defaults.vim` maps just `<C-u>`.
       if (!s.replaying && !editor.stuffed && editor.options.flavor === "neovim")
         breakUndo(editor);
-      if (backspace(editor, "word")) record();
+      s.didBackspace = backspace(editor, "word");
+      if (s.didBackspace) record();
       break;
     case "<C-u>":
       if (!s.replaying && !editor.stuffed) breakUndo(editor);
-      if (backspace(editor, "line")) record();
+      s.didBackspace = backspace(editor, "line");
+      if (s.didBackspace) record();
       break;
     case "<Tab>":
       record();
       tab(editor);
       break;
+    case "<C-r>":
+      s.ctrlR = "";
+      return;
     default:
       if (!isPrintable(key)) return;
       record();
@@ -607,6 +640,115 @@ export function insertKey(editor: Editor, key: Key): void {
   }
   // A replay only needs the column after its last key (see `escape`).
   if (!s.replaying) updateInsertCurswant(editor);
+}
+
+/**
+ * `<C-r>{reg}` and `<C-r><C-r>{reg}`: Neovim's `ins_reg` and `insert_reg`.
+ * The register's text is typed, line breaks and all, from the stuff buffer,
+ * so `.` repeats the text rather than the `<C-r>`; with `<C-r><C-r>` its
+ * control characters are inserted as they are. `"-` is put instead (see
+ * `putSmallDelete`), unless it holds a block, which is typed. `<C-r><C-o>` and `<C-r><C-p>` are not supported and
+ * insert nothing.
+ */
+function insertRegister(
+  editor: Editor,
+  key: Key,
+  literally: "" | "<C-r>" | "<C-o>" | "<C-p>",
+): void {
+  if (!isPrintable(key) || !isRegisterChar(key)) return;
+  if (literally === "<C-o>" || literally === "<C-p>") return;
+  const register = putRegister(editor, key);
+  if (key === "_" || !register) return;
+  if (key === "-" && register.type !== "block") {
+    putSmallDelete(editor, register);
+    return;
+  }
+  const keys: Key[] = [];
+  register.lines.forEach((line, i) => {
+    keys.push(...textKeys(line, literally === "<C-r>"));
+    if (register.type === "line" || i < register.lines.length - 1)
+      keys.push("<NL>");
+  });
+  editor.stuffQueue = [...editor.stuffQueue, ...keys];
+}
+
+/**
+ * `<C-r>-`: Neovim's `insert_reg` puts the small delete register rather
+ * than typing it, leaving the cursor after the text, and `.` puts it again.
+ * In Replace mode it first deletes as many characters as the first line
+ * has, and those do not come back with `<BS>`. Like Neovim, it puts the
+ * whole register once for each of its lines, and types a line break
+ * between them, and after the last for whole lines.
+ */
+function putSmallDelete(editor: Editor, register: Register): void {
+  const s = session(editor);
+  const cursor = editor.cursor;
+  const first = register.lines[0] ?? "";
+  register.lines.forEach((_, i) => {
+    let forward = false;
+    if (editor.mode === "replace") {
+      editor.uSaveCursor();
+      // Neovim's `del_chars` with `fixpos`.
+      const line = editor.text;
+      let end = cursor.col;
+      for (
+        let k = 0;
+        k < first.length && end < line.length;
+        k = nextCol(first, k)
+      )
+        end = nextCol(line, end);
+      if (end > cursor.col) {
+        editor.setText(line.slice(0, cursor.col) + line.slice(end));
+        if (end >= line.length && cursor.col > 0)
+          cursor.col = prevCol(line, cursor.col);
+      }
+      // Neovim's `oneright` fails on the last character.
+      forward = nextCol(editor.text, cursor.col) >= editor.text.length;
+    }
+    if (!s.replaying) s.typed = [...s.typed, "<C-r>", "-"];
+    putCursorEnd(editor, register, forward);
+    if (register.type === "line" || i < register.lines.length - 1)
+      editor.stuffQueue = [...editor.stuffQueue, "<NL>"];
+  });
+}
+
+/**
+ * Neovim's `do_put` with `PUT_CURSEND`, in insert mode: the cursor ends up
+ * just after the text, or on the line below whole lines.
+ */
+function putCursorEnd(
+  editor: Editor,
+  register: Register,
+  forward: boolean,
+): void {
+  const cursor = editor.cursor;
+  const y = register.lines;
+  editor.uSave(cursor.line + 1, cursor.line + 2);
+  if (register.type === "line") {
+    const at = forward ? cursor.line + 1 : cursor.line;
+    if (editor.lineCount === 1 && editor.text === "") editor.uSave(0, 2);
+    else editor.uSave(at, at + 1);
+    editor.insertLines(at, y);
+    cursor.line = at + y.length;
+    cursor.col = 0;
+    return;
+  }
+  editor.uSaveCursor();
+  let col = cursor.col;
+  if (forward && col < editor.text.length) col = nextCol(editor.text, col);
+  const line = editor.text;
+  const before = line.slice(0, col);
+  const after = line.slice(col);
+  const last = y[y.length - 1] ?? "";
+  if (y.length === 1) {
+    editor.setText(before + last + after);
+    cursor.col = col + last.length;
+    return;
+  }
+  editor.setText(before + (y[0] ?? ""));
+  editor.insertLines(cursor.line + 1, [...y.slice(1, -1), last + after]);
+  cursor.line += y.length - 1;
+  cursor.col = last.length;
 }
 
 /** In insert mode the wanted column follows the cursor after every key. */

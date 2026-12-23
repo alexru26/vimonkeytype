@@ -325,12 +325,16 @@ function inMacro(opt: string, s: string): boolean {
   return false;
 }
 
-/** `(` and `)` (Neovim's `findsent`). Moves `cursor` and returns success. */
+/**
+ * `(` and `)` (Neovim's `findsent`). Moves `cursor` and returns success.
+ * `jump` runs just before the cursor moves, where Neovim calls `setpcmark`.
+ */
 export function findSent(
   lines: Lines,
   cursor: Pos,
   forward: boolean,
   count: number,
+  jump?: () => void,
 ): boolean {
   const func = forward ? incl : decl;
   const pos: Pos = { ...cursor };
@@ -418,17 +422,22 @@ export function findSent(
       count++;
     }
   }
+  jump?.();
   cursor.line = pos.line;
   cursor.col = pos.col;
   return true;
 }
 
-/** `{` and `}` (Neovim's `findpar`). Moves `cursor` and returns success. */
+/**
+ * `{` and `}` (Neovim's `findpar`). Moves `cursor` and returns success.
+ * `jump` runs just before the cursor moves, where Neovim calls `setpcmark`.
+ */
 export function findPar(
   lines: Lines,
   cursor: Pos,
   forward: boolean,
   count: number,
+  jump?: () => void,
 ): boolean {
   const dir = forward ? 1 : -1;
   let curr = cursor.line;
@@ -445,6 +454,7 @@ export function findPar(
       }
     }
   }
+  jump?.();
   cursor.line = curr;
   const text = lineAt(lines, curr);
   cursor.col = curr === lines.length - 1 && forward ? lastCol(text) : 0;
@@ -586,9 +596,14 @@ function groupTokens(
 /**
  * `%` as Neovim runs it by default, through the matchit plugin: jump to the
  * other end of the bracket, comment or `#if` block under or after the cursor.
- * Unlike Vim's built-in `%`, quotes and escapes are not special.
+ * Unlike Vim's built-in `%`, quotes and escapes are not special. `onWord`
+ * runs when there is a word to match, before searching for its other end.
  */
-export function matchPair(lines: Lines, cursor: Pos): boolean {
+export function matchPair(
+  lines: Lines,
+  cursor: Pos,
+  onWord?: () => void,
+): boolean {
   const line = lineAt(lines, cursor.line);
   // Prefer a match that covers the cursor and starts closest to it, else the
   // first match after the cursor.
@@ -610,6 +625,8 @@ export function matchPair(lines: Lines, cursor: Pos): boolean {
     }
   }
   if (!chosen) return false;
+  // matchit sets the jump mark with `m'` once it has a word to match.
+  onWord?.();
 
   const forward = chosen.role !== "fin";
   const found = searchPair(

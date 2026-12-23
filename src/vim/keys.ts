@@ -88,3 +88,25 @@ export function formatKeys(keys: readonly Key[]): string {
 export function isPrintable(key: Key): boolean {
   return key.length > 0 && !(key.startsWith("<") && key.length > 1);
 }
+
+/**
+ * The keys that type `text`, as Neovim's `stuffescaped` feeds a register to
+ * insert mode: control characters act as the keys they are (`\x1b` is
+ * `<Esc>`), unless `literally`, when they are inserted as they are. A tab is
+ * always `<Tab>`.
+ */
+export function textKeys(text: string, literally: boolean): Key[] {
+  const keys: Key[] = [];
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (ch === "\t") keys.push("<Tab>");
+    else if (code >= 0x20 && code !== 0x7f) keys.push(ch);
+    else if (literally || code === 0x7f || code === 0) keys.push(ch);
+    else if (code === 0x08) keys.push("<C-h>");
+    else {
+      const name = String.fromCharCode(code + 0x40).toLowerCase();
+      keys.push(normalizeSpecial(`C-${name}`) ?? ch);
+    }
+  }
+  return keys;
+}

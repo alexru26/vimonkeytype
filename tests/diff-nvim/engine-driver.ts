@@ -1,7 +1,16 @@
-import { createState, feedKeys, isVisualMode, operatorPending } from "@/vim";
+import {
+  cleanJumplist,
+  createState,
+  feedKeys,
+  incsearch,
+  isVisualMode,
+  operatorPending,
+} from "@/vim";
 import type { EditorState, Register } from "@/vim";
 import {
+  MARK_NAMES,
   REGISTER_NAMES,
+  type MarkSnapshot,
   type EditorCase,
   type EditorDriver,
   type EditorSnapshot,
@@ -29,17 +38,48 @@ function registers(state: EditorState): Record<string, RegisterSnapshot> {
   return result;
 }
 
+function mark(pos: { line: number; col: number } | null | undefined) {
+  return pos ? { line: pos.line, byte: pos.col } : null;
+}
+
+function marks(state: EditorState): Record<string, MarkSnapshot | null> {
+  return Object.fromEntries(
+    MARK_NAMES.map((name) => [name, mark(state.marks[name])]),
+  );
+}
+
 /** Runs cases through the vim engine, for comparison with Neovim. */
 export function createEngineDriver(): EditorDriver {
   return {
     run({ lines, cursor, keys, options }: EditorCase): Promise<EditorSnapshot> {
       const state = feedKeys(createState(lines, cursor, options), keys);
+      // While a pattern is typed, Neovim shows the cursor after the match.
+      const match = incsearch(state);
       return Promise.resolve({
         lines: [...state.lines],
-        cursor: { ...state.cursor },
+        cursor: match ? { ...match.end } : { ...state.cursor },
         visualStart: isVisualMode(state.mode) ? state.visual.anchor : null,
         mode: operatorPending(state) ? "operator-pending" : state.mode,
         registers: registers(state),
+        marks: marks(state),
+        pcmark: mark(state.jumps.pcmark),
+        jumplist: (() => {
+          const { list, index } = cleanJumplist(state.jumps, state.cursor.line);
+          return {
+            list: list.map((pos) => ({ line: pos.line, byte: pos.col })),
+            index,
+          };
+        })(),
+        topline: match ? match.topline : state.view.topline,
+        scroll: state.view.scroll,
+        search: {
+          pattern: state.search.pattern ?? "",
+          hlsearch: state.options.hlsearch && !state.search.noHlsearch,
+          forward: state.search.offset.dir === "/",
+        },
+        cmdline: state.cmdline
+          ? { type: state.cmdline.type, text: state.cmdline.text }
+          : null,
       });
     },
     close: () => Promise.resolve(),

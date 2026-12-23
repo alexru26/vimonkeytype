@@ -19,12 +19,17 @@ import {
   type MotionCommand,
   type NormalCommand,
   type Operator,
+  isSearchCommand,
   type ParsedCommand,
   type ParsedMotion,
+  type ParsedVisual,
 } from "./commands";
+import { cmdlineKey, openCmdline } from "./cmdline";
 import { cursorDown, runMotion } from "./cursor";
 import { isVisualMode, type Editor } from "./editor";
 import { insertKey, startInsert } from "./insert";
+import { jumpThroughList, setMark } from "./marks";
+import { insertCheck, runScroll } from "./screen";
 import type { Key } from "./keys";
 import {
   addSub,
@@ -36,6 +41,7 @@ import {
   swapChars,
   type OpArg,
 } from "./operators";
+import { visualSearchKeys } from "./search";
 import { selectObject } from "./textobjects";
 import { nextCol } from "./text";
 import { redo, undo } from "./undo";
@@ -87,6 +93,7 @@ function runOperator(
       motion.command as MotionCommand,
       total0,
       motion.char,
+      motion.text,
     );
   }
   if (!ok) {
@@ -125,12 +132,26 @@ function stuffKeys(editor: Editor, keys: readonly Key[]): void {
   editor.flushed = false;
   for (const key of keys) {
     if (editor.flushed) break;
-    if (editor.inserting) insertKey(editor, key);
-    else normalKey(editor, key);
+    // Neovim's `insert_check` runs before every key, even replayed ones.
+    if (editor.insert) insertCheck(editor);
+    anyKey(editor, key);
+    runStuffed(editor);
   }
   editor.pending = [];
   editor.flushed = false;
   editor.stuffed = wasStuffed;
+}
+
+/**
+ * Runs the keys a command put in the stuff buffer (`editor.stuffQueue`),
+ * which Neovim reads before any other key.
+ */
+export function runStuffed(editor: Editor): void {
+  while (editor.stuffQueue.length > 0) {
+    const keys = editor.stuffQueue;
+    editor.stuffQueue = [];
+    stuffKeys(editor, keys);
+  }
 }
 
 /** `r{char}`: Neovim's `nv_replace`. */
@@ -242,7 +263,16 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
   }
   if (MOTION_SET.has(command)) {
     const oap = newOpArg(null, cursor);
-    if (!runMotion(editor, oap, command as MotionCommand, count0, parsed.char))
+    if (
+      !runMotion(
+        editor,
+        oap,
+        command as MotionCommand,
+        count0,
+        parsed.char,
+        parsed.text,
+      )
+    )
       editor.beepFlush();
     editor.checkCursor();
     return;
@@ -327,11 +357,106 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
     case ".":
       dot(editor, count0, parsed.register);
       return;
+    case "m":
+      if (!setMark(editor, parsed.char ?? "")) editor.beepFlush();
+      break;
+    case "<C-e>":
+    case "<C-y>":
+    case "<C-d>":
+    case "<C-u>":
+    case "<C-f>":
+    case "<C-b>":
+    case "zt":
+    case "zz":
+    case "zb":
+    case "z<CR>":
+    case "z.":
+    case "z-":
+    case "z+":
+    case "z^":
+      runScroll(editor, command, count0);
+      break;
+    case "<C-o>":
+    case "<Tab>":
+      if (!jumpThroughList(editor, command === "<C-o>" ? -count1 : count1))
+        editor.beepFlush();
+      break;
+    case "<C-l>":
+      // Neovim maps it to also stop highlighting matches (`:nohlsearch`).
+      if (editor.options.flavor === "neovim")
+        editor.search = { ...editor.search, noHlsearch: true };
+      break;
     default:
       // Motions, operators and their shorthands are handled above.
       break;
   }
   editor.checkCursor();
+}
+
+/** A command waiting for the command line, kept in `Cmdline.command`. */
+type WaitingCommand =
+  | { readonly visual: false; readonly parsed: ParsedCommand }
+  | { readonly visual: true; readonly parsed: ParsedVisual };
+
+/** The `/` or `?` that `parsed` runs, if it opens the command line. */
+function searchOf(parsed: ParsedCommand): "/" | "?" | null {
+  if (parsed.motion) {
+    const { command, text } = parsed.motion;
+    return isSearchCommand(command) && text === undefined ? command : null;
+  }
+  return isSearchCommand(parsed.command) && parsed.text === undefined
+    ? parsed.command
+    : null;
+}
+
+/** Runs a normal-mode command, then checks the jump it made. */
+function runChecked(editor: Editor, parsed: ParsedCommand): void {
+  const search = searchOf(parsed);
+  if (search !== null) {
+    const waiting: WaitingCommand = { visual: false, parsed };
+    const count0 = parsed.motion
+      ? totalCount(parsed.count0, parsed.motion.count0)
+      : parsed.count0;
+    openCmdline(editor, search, Math.max(count0, 1), waiting);
+    return;
+  }
+  runNormal(editor, parsed);
+  // Insert mode runs inside the command that starts it, so the command
+  // ends, and checks the jump, only when insert mode does.
+  if (!editor.inserting) editor.checkPcmark();
+}
+
+/** Runs a Visual mode command, then checks the jump it made. */
+function runVisualChecked(editor: Editor, parsed: ParsedVisual): void {
+  if (isSearchCommand(parsed.command) && parsed.text === undefined) {
+    const waiting: WaitingCommand = { visual: true, parsed };
+    openCmdline(editor, parsed.command, Math.max(parsed.count0, 1), waiting);
+    return;
+  }
+  runVisual(editor, parsed);
+  if (!editor.inserting) editor.checkPcmark();
+}
+
+/**
+ * Handles one key on the command line. `<CR>` runs the command that
+ * opened it with the text typed; `<Esc>` drops it.
+ */
+function cmdlineInput(editor: Editor, key: Key): void {
+  const waiting = editor.cmdline?.command as WaitingCommand | undefined;
+  const result = cmdlineKey(editor, key);
+  if (result.done !== "execute" || waiting === undefined) return;
+  const { text } = result;
+  if (waiting.visual) {
+    runVisualChecked(editor, { ...waiting.parsed, text });
+    return;
+  }
+  const { parsed } = waiting;
+  runChecked(
+    editor,
+    parsed.motion
+      ? { ...parsed, motion: { ...parsed.motion, text } }
+      : { ...parsed, text },
+  );
 }
 
 /** Handles one key in Visual mode, once `editor.pending` has it. */
@@ -344,12 +469,22 @@ function visualKey(
   editor.pending = [];
   if (result.status === "invalid") {
     if (result.setCurswant) editor.setCurswant = true;
-    else editor.beepFlush();
+    else if (!result.quiet) editor.beepFlush();
     return null;
   }
   const part = visualPart(result.parsed);
   if (part !== null && !allows(part)) return part;
-  runVisual(editor, result.parsed);
+  const { command, count0 } = result.parsed;
+  if (
+    (command === "*" || command === "#") &&
+    editor.options.flavor === "neovim"
+  ) {
+    // Neovim maps them to search for the selected text.
+    const keys = visualSearchKeys(editor, command === "*", Math.max(count0, 1));
+    editor.stuffQueue = [...editor.stuffQueue, ...keys];
+    return null;
+  }
+  runVisualChecked(editor, result.parsed);
   return null;
 }
 
@@ -373,11 +508,26 @@ export function normalKey(
   editor.pending = [];
   if (result.status === "invalid") {
     if (result.setCurswant) editor.setCurswant = true;
-    else if (key !== "<Esc>") editor.beepFlush();
+    else if (key !== "<Esc>" && !result.quiet) editor.beepFlush();
     return null;
   }
   const blocked = commandParts(result.parsed).find((part) => !allows(part));
   if (blocked !== undefined) return blocked;
-  runNormal(editor, result.parsed);
+  runChecked(editor, result.parsed);
+  return null;
+}
+
+/**
+ * Handles one key in whatever mode the editor is in. Only normal and
+ * Visual mode commands go through `allows`.
+ */
+export function anyKey(
+  editor: Editor,
+  key: Key,
+  allows?: CommandFilter,
+): NormalCommand | null {
+  if (editor.inserting) insertKey(editor, key);
+  else if (editor.mode === "cmdline") cmdlineInput(editor, key);
+  else return normalKey(editor, key, allows);
   return null;
 }

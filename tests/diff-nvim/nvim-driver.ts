@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { attach } from "neovim";
 import { flavorOptions, type EditorOptions } from "@/vim";
 import {
+  MARK_NAMES,
   REGISTER_NAMES,
   type EditorCase,
   type EditorDriver,
@@ -19,7 +20,6 @@ import {
  */
 const SETUP_LUA = `
 local lines, row, byte_col, options, vim_flavor = ...
-vim.o.columns = 200
 vim.o.lines = options.height + 2
 for name, value in pairs(options) do
   if name ~= "height" then
@@ -30,7 +30,7 @@ if vim_flavor then
   for _, map in ipairs({
     { "n", "Y" }, { "i", "<C-W>" }, { "n", "gc" }, { "x", "gc" },
     { "o", "gc" }, { "n", "gcc" }, { "x", "*" }, { "x", "#" },
-    { "x", "@" }, { "x", "Q" }, { "n", "&" },
+    { "x", "@" }, { "x", "Q" }, { "n", "&" }, { "n", "<C-L>" },
   }) do
     pcall(vim.keymap.del, map[1], map[2])
   end
@@ -44,8 +44,12 @@ vim.api.nvim_win_set_cursor(0, { row + 1, byte_col })
 `;
 
 const READ_STATE_LUA = `
-local names = ...
 local cursor = vim.api.nvim_win_get_cursor(0)
+local names, mark_names = ...
+local marks = {}
+for _, c in ipairs(mark_names) do
+  marks[c] = vim.fn.getpos("'" .. c)
+end
 local registers = {}
 for _, name in ipairs(names) do
   registers[name] = {
@@ -60,6 +64,18 @@ return {
   mode = vim.api.nvim_get_mode().mode,
   visual = vim.fn.getpos("v"),
   registers = registers,
+  marks = marks,
+  pcmark = vim.fn.getpos("''"),
+  jumplist = vim.fn.getjumplist(),
+  topline = vim.fn.winsaveview().topline,
+  scroll = vim.wo.scroll,
+  search = {
+    pattern = vim.fn.getreg("/"),
+    hlsearch = vim.v.hlsearch,
+    forward = vim.v.searchforward,
+  },
+  cmdtype = vim.fn.getcmdtype(),
+  cmdline = vim.fn.getcmdline(),
 }
 `;
 
@@ -71,6 +87,20 @@ interface RawResult {
   /** Buffer, 1-based line, 1-based byte column, offset. */
   visual: [number, number, number, number];
   registers: Record<string, RegisterSnapshot>;
+  /** `getpos()` of each mark: buffer, 1-based line, 1-based byte, offset. */
+  marks: Record<string, [number, number, number, number]>;
+  pcmark: [number, number, number, number];
+  jumplist: [{ lnum: number; col: number }[] | object, number];
+  topline: number;
+  scroll: number;
+  search: { pattern: string; hlsearch: number; forward: number };
+  cmdtype: string;
+  cmdline: string;
+}
+
+/** A `getpos()` result as a mark, or null when the mark is not set. */
+function markFromPos([, lnum, col]: [number, number, number, number]) {
+  return lnum > 0 ? { line: lnum - 1, byte: col - 1 } : null;
 }
 
 /** The engine's options as Neovim option names and values. */
@@ -165,6 +195,7 @@ async function runInFreshNvim({
     }
     const raw = (await nvim.lua(READ_STATE_LUA, [
       [...REGISTER_NAMES],
+      [...MARK_NAMES],
     ])) as RawResult;
     const endLine = raw.lines[raw.row] ?? "";
     const mode = toMode(raw.mode);
@@ -189,6 +220,29 @@ async function runInFreshNvim({
         : null,
       mode,
       registers,
+      marks: Object.fromEntries(
+        MARK_NAMES.map((name) => {
+          const pos = raw.marks[name];
+          return [name, pos ? markFromPos(pos) : null];
+        }),
+      ),
+      pcmark: markFromPos(raw.pcmark),
+      jumplist: {
+        // An empty Lua table comes back as an object, not an array.
+        list: (Array.isArray(raw.jumplist[0]) ? raw.jumplist[0] : []).map(
+          ({ lnum, col }) => ({ line: lnum - 1, byte: col }),
+        ),
+        index: raw.jumplist[1],
+      },
+      topline: raw.topline - 1,
+      scroll: raw.scroll,
+      search: {
+        pattern: raw.search.pattern,
+        hlsearch: raw.search.hlsearch === 1,
+        forward: raw.search.forward === 1,
+      },
+      cmdline:
+        mode === "cmdline" ? { type: raw.cmdtype, text: raw.cmdline } : null,
     };
   } finally {
     // A blocked Neovim would not handle a quit request either.

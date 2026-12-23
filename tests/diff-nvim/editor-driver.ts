@@ -57,6 +57,19 @@ export const REGISTER_NAMES = [
   ..."abcdefghijklmnopqrstuvwxyz",
 ] as const;
 
+/** A mark position: zero-based line and UTF-8 byte column. */
+export interface MarkSnapshot {
+  line: number;
+  byte: number;
+}
+
+/** The marks `m` sets: buffer marks `a` to `z`, file marks and digits. */
+export const MARK_NAMES = [
+  ..."abcdefghijklmnopqrstuvwxyz",
+  ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  ..."0123456789",
+] as const;
+
 export interface EditorSnapshot {
   lines: string[];
   cursor: Position;
@@ -64,6 +77,23 @@ export interface EditorSnapshot {
   visualStart: Position | null;
   mode: Mode;
   registers: Record<string, RegisterSnapshot>;
+  /** Every mark in `MARK_NAMES`, null when not set. */
+  marks: Record<string, MarkSnapshot | null>;
+  /** The previous context mark (`''`), null when not set. */
+  pcmark: MarkSnapshot | null;
+  /** The jumplist as `getjumplist()` gives it, after its clean-up. */
+  jumplist: { list: MarkSnapshot[]; index: number };
+  /** The first line in the window, zero-based. */
+  topline: number;
+  /** The 'scroll' option. */
+  scroll: number;
+  /**
+   * The last search: the `"/` register, `v:hlsearch` and
+   * `v:searchforward`.
+   */
+  search: { pattern: string; hlsearch: boolean; forward: boolean };
+  /** The open command line, `getcmdtype()` and `getcmdline()`. */
+  cmdline: { type: string; text: string } | null;
 }
 
 export interface EditorDriver {

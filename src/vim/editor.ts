@@ -9,15 +9,21 @@ import type {
   EditorOptions,
   EditorState,
   InsertSession,
+  Jumps,
+  Marks,
   Mode,
   Position,
   Registers,
   UndoEntry,
   TabCursor,
   UndoHeader,
+  Cmdline,
+  SearchState,
+  View,
   VisualMode,
   VisualState,
 } from "./state";
+import { updateTopline, validateCursor } from "./screen";
 import {
   byteLength,
   MAXCOL,
@@ -46,7 +52,11 @@ export const NEOVIM_OPTIONS: EditorOptions = {
   formatoptions: "tcqj",
   scrolloff: 0,
   height: 16,
+  columns: 73,
   commentstring: "",
+  hlsearch: true,
+  ignorecase: false,
+  smartcase: false,
 };
 
 /** Vim's defaults with `defaults.vim`, in a window 16 rows high. */
@@ -59,6 +69,7 @@ export const VIM_OPTIONS: EditorOptions = {
   joinspaces: true,
   formatoptions: "tcq",
   scrolloff: 5,
+  hlsearch: false,
 };
 
 /**
@@ -74,6 +85,49 @@ export function flavorOptions(
 
 type MutableInsert = { -readonly [K in keyof InsertSession]: InsertSession[K] };
 type MutableVisual = { -readonly [K in keyof VisualState]: VisualState[K] };
+type MutableView = { -readonly [K in keyof View]: View[K] };
+
+/**
+ * The jumps of a buffer just opened: no previous context mark, and the
+ * start of the buffer on the jumplist, as in a Neovim just started.
+ */
+const NO_JUMPS: Jumps = {
+  pcmark: null,
+  prevPcmark: null,
+  list: [{ line: 0, col: 0 }],
+  index: 1,
+};
+
+/** Neovim's `JUMPLISTSIZE`. */
+const JUMPLIST_SIZE = 100;
+
+/**
+ * Neovim's `cleanup_jumplist`: of entries on the same line only the newest
+ * stays, and below the last jump an entry on the cursor line goes.
+ */
+export function cleanJumplist(jumps: Jumps, cursorLine: number): Jumps {
+  const { list, index } = jumps;
+  const kept: Position[] = [];
+  let at = index;
+  for (let from = 0; from < list.length; from++) {
+    if (index === from) at = kept.length;
+    const entry = list[from];
+    if (!entry) continue;
+    if (!list.slice(from + 1).some((later) => later.line === entry.line))
+      kept.push(entry);
+  }
+  if (index === list.length) at = kept.length;
+  const last = kept[kept.length - 1];
+  if (last && at === kept.length && last.line === cursorLine) {
+    kept.pop();
+    at--;
+  }
+  return { ...jumps, list: kept, index: at };
+}
+
+function samePosition(a: Position | null, b: Position | null): boolean {
+  return a !== null && b !== null && a.line === b.line && a.col === b.col;
+}
 
 /** No selection now or before. */
 const NO_VISUAL: VisualState = {
@@ -108,11 +162,24 @@ export class Editor {
   redo: readonly Key[] | null;
   emptyBuffer: boolean;
   replaceStack: readonly (string | null)[];
+  marks: Marks;
+  jumps: Jumps;
+  view: MutableView;
+  search: SearchState;
+  cmdline: Cmdline | null;
+  message: string | null;
+  /** Neovim's `no_smartcase`, set while `*` and `#` search. */
+  searchNoSmartcase = false;
   /**
    * Keys are being replayed by `.` (Neovim's `KeyStuffed`): they are not
    * mapped, do not sync undo and do not change the last `f` search.
    */
   stuffed = false;
+  /**
+   * Keys a command put in Neovim's stuff buffer, such as the text of a
+   * register for `<C-r>`, run as soon as the command returns.
+   */
+  stuffQueue: Key[] = [];
   /**
    * `.` is repeating a change made in Visual mode, on as much text as that
    * one changed (Neovim's `redo_VIsual_busy`).
@@ -143,6 +210,12 @@ export class Editor {
     this.redo = state.redo;
     this.emptyBuffer = state.emptyBuffer;
     this.replaceStack = state.replaceStack;
+    this.marks = state.marks;
+    this.jumps = state.jumps;
+    this.view = { ...state.view };
+    this.search = state.search;
+    this.cmdline = state.cmdline;
+    this.message = state.message;
   }
 
   toState(): EditorState {
@@ -163,6 +236,12 @@ export class Editor {
       redo: this.redo,
       emptyBuffer: this.emptyBuffer,
       replaceStack: this.replaceStack,
+      marks: this.marks,
+      jumps: this.jumps,
+      view: { ...this.view },
+      search: this.search,
+      cmdline: this.cmdline,
+      message: this.message,
     };
   }
 
@@ -189,6 +268,17 @@ export class Editor {
   setText(text: string, line = this.cursor.line): void {
     this.lines[line] = text;
     this.emptyBuffer = false;
+    this.changedLine(line);
+  }
+
+  /**
+   * A change at line `line` makes the topline need checking again when it
+   * is above or on the cursor line (Neovim's `changed_line_abv_curs` and
+   * `changed_cline_bef_curs`).
+   */
+  changedLine(line: number): void {
+    if (line <= this.cursor.line) this.view.valid = false;
+    this.view.changed = true;
   }
 
   /** `pos` with its column in UTF-8 bytes, as Neovim keeps it. */
@@ -215,29 +305,51 @@ export class Editor {
   }
 
   /**
-   * Neovim's `mark_adjust` for the last Visual area: lines `line` up to
-   * `line + count - 1` were deleted, then `added` lines put in their place.
-   * A mark in a deleted line moves to where the first one was.
+   * Neovim's `mark_adjust`: lines `line` up to `line + count - 1` were
+   * deleted, then `added` lines put in their place. A named or previous
+   * context mark in a deleted line is deleted; the last Visual area and the
+   * jumplist move to where the first deleted line was.
    */
   adjustMarks(line: number, count: number, added: number): void {
-    const last = this.visual.last;
-    if (!last || count === added) return;
-    const move = (pos: Position): Position => {
+    if (count === added) return;
+    const keep = (pos: Position): Position => {
       if (pos.line < line) return pos;
       if (pos.line < line + count) return { line, col: pos.col };
       return { line: pos.line + added - count, col: pos.col };
     };
-    this.visual.last = {
-      ...last,
-      start: move(last.start),
-      end: move(last.end),
+    const drop = (pos: Position | null): Position | null =>
+      pos === null || (pos.line >= line && pos.line < line + count)
+        ? null
+        : keep(pos);
+    const last = this.visual.last;
+    if (last) {
+      this.visual.last = {
+        ...last,
+        start: keep(last.start),
+        end: keep(last.end),
+      };
+    }
+    // File marks are never deleted (Neovim's `ONE_ADJUST_NODEL`).
+    const marks: Record<string, Position> = {};
+    for (const [name, pos] of Object.entries(this.marks)) {
+      if (!pos) continue;
+      const moved = /^[a-z]$/.test(name) ? drop(pos) : keep(pos);
+      if (moved) marks[name] = moved;
+    }
+    this.marks = marks;
+    const { jumps } = this;
+    this.jumps = {
+      pcmark: drop(jumps.pcmark),
+      prevPcmark: drop(jumps.prevPcmark),
+      list: jumps.list.map(keep),
+      index: jumps.index,
     };
   }
 
   /**
-   * Neovim's `mark_col_adjust` for the last Visual area: text of line `line`
-   * from column `col` moved `lines` lines down and `cols` columns right, with
-   * `removed` blanks taken out before it. Columns are in UTF-8 bytes.
+   * Neovim's `mark_col_adjust`: text of line `line` from column `col` moved
+   * `lines` lines down and `cols` columns right, with `removed` blanks taken
+   * out before it. Columns are in UTF-8 bytes.
    */
   moveMarks(
     line: number,
@@ -246,8 +358,7 @@ export class Editor {
     cols: number,
     removed = 0,
   ): void {
-    const last = this.visual.last;
-    if (!last) return;
+    if (lines === 0 && cols === 0) return;
     const move = (pos: Position): Position => {
       if (pos.line !== line || pos.col < col) return pos;
       let to = pos.col + cols;
@@ -255,19 +366,110 @@ export class Editor {
       else if (pos.col < removed) to = cols + removed;
       return { line: pos.line + lines, col: to };
     };
-    this.visual.last = {
-      ...last,
-      start: move(last.start),
-      end: move(last.end),
+    const maybe = (pos: Position | null): Position | null =>
+      pos === null ? null : move(pos);
+    const last = this.visual.last;
+    if (last) {
+      this.visual.last = {
+        ...last,
+        start: move(last.start),
+        end: move(last.end),
+      };
+    }
+    const marks: Record<string, Position> = {};
+    for (const [name, pos] of Object.entries(this.marks))
+      if (pos) marks[name] = move(pos);
+    this.marks = marks;
+    const { jumps } = this;
+    this.jumps = {
+      pcmark: maybe(jumps.pcmark),
+      prevPcmark: maybe(jumps.prevPcmark),
+      list: jumps.list.map(move),
+      index: jumps.index,
     };
   }
 
+  /**
+   * Neovim's `setpcmark`: the cursor (or `at`) becomes the previous context
+   * mark and goes on the jumplist.
+   */
+  setPcmark(at: Position = this.cursor): void {
+    const pcmark = this.inBytes(at);
+    let list = [...this.jumps.list, pcmark];
+    if (list.length > JUMPLIST_SIZE) list = list.slice(1);
+    this.jumps = {
+      pcmark,
+      prevPcmark: this.jumps.pcmark,
+      list,
+      index: list.length,
+    };
+  }
+
+  /**
+   * `m'`: Neovim's `setmark_pos` for the previous context mark, which keeps
+   * the new mark even when the cursor does not move.
+   */
+  markContext(): void {
+    this.setPcmark();
+    this.jumps = { ...this.jumps, prevPcmark: this.jumps.pcmark };
+  }
+
+  /**
+   * Neovim's `checkpcmark`, after every command: a jump that did not move
+   * the cursor gives the previous context mark back.
+   */
+  checkPcmark(): void {
+    const { pcmark, prevPcmark } = this.jumps;
+    if (prevPcmark === null) return;
+    const stayed =
+      pcmark === null || samePosition(pcmark, this.inBytes(this.cursor));
+    this.jumps = {
+      ...this.jumps,
+      pcmark: stayed ? prevPcmark : pcmark,
+      prevPcmark: null,
+    };
+  }
+
+  /** Neovim's `cleanup_jumplist`, before moving through the list. */
+  cleanupJumplist(): void {
+    this.jumps = cleanJumplist(this.jumps, this.cursor.line);
+  }
+
+  /**
+   * Neovim's `get_jumplist`: the entry `count` steps from the current one,
+   * or null past either end. The first `<C-o>` after a jump puts the cursor
+   * on the list first.
+   */
+  jumplistEntry(count: number): Position | null {
+    this.cleanupJumplist();
+    if (this.jumps.list.length === 0) return null;
+    const { list, index } = this.jumps;
+    if (index + count < 0 || index + count >= list.length) return null;
+    let at = index;
+    if (at === list.length) {
+      this.setPcmark();
+      at = this.jumps.index - 1;
+      if (at + count < 0) {
+        this.jumps = { ...this.jumps, index: at };
+        return null;
+      }
+    }
+    at += count;
+    this.jumps = { ...this.jumps, index: at };
+    return this.jumps.list[at] ?? null;
+  }
+
   /** Inserts lines before line `at` (Neovim's `ml_append` after `at - 1`). */
-  insertLines(at: number, texts: readonly string[]): void {
+  insertLines(
+    at: number,
+    texts: readonly string[],
+    marksFrom: number = at,
+  ): void {
     if (texts.length === 0) return;
     this.lines.splice(at, 0, ...texts);
     this.emptyBuffer = false;
-    this.adjustMarks(at, 0, texts.length);
+    this.adjustMarks(marksFrom, 0, texts.length);
+    this.changedLine(at);
   }
 
   /**
@@ -282,11 +484,21 @@ export class Editor {
       this.emptyBuffer = true;
     }
     this.adjustMarks(at, count, 0);
+    this.changedLine(at);
   }
 
   /** A failed command: keys still waiting to be replayed are dropped. */
   beepFlush(): void {
     this.flushed = true;
+  }
+
+  /**
+   * Shows an error message, which like any error flushes the keys still to
+   * be replayed (Neovim's `emsg`).
+   */
+  emsg(message: string): void {
+    this.message = message;
+    this.beepFlush();
   }
 
   /** The character under the cursor, or "" on the end of the line. */
@@ -398,6 +610,7 @@ export class Editor {
         cursor,
         emptyBuffer: this.emptyBuffer,
         visual: this.visual.last,
+        marks: this.marks,
       };
       this.undone = [];
     } else {
@@ -455,6 +668,7 @@ export class Editor {
           cursor: this.open?.cursor ?? this.inBytes(this.cursor),
           emptyBuffer: this.open?.emptyBuffer ?? false,
           visual: this.open?.visual ?? null,
+          marks: this.open?.marks ?? this.marks,
           entries: [reused, ...rest],
         };
         return true;
@@ -498,7 +712,7 @@ export function createState(
 ): EditorState {
   if (lines.length === 0) throw new Error("A buffer has at least one line");
   const options = flavorOptions(changed);
-  for (const name of ["tabstop", "shiftwidth", "height"] as const) {
+  for (const name of ["tabstop", "shiftwidth", "height", "columns"] as const) {
     const value = options[name];
     if (!Number.isInteger(value) || value < 1)
       throw new Error(`'${name}' must be a positive integer, not ${value}`);
@@ -524,12 +738,34 @@ export function createState(
     redo: null,
     emptyBuffer: false,
     replaceStack: [],
+    marks: {},
+    jumps: NO_JUMPS,
+    view: {
+      topline: 0,
+      valid: false,
+      validLine: cursor.line,
+      scroll: Math.max(Math.floor(options.height / 2), 1),
+      changed: false,
+      wcol: 0,
+      wrow: 0,
+    },
+    search: {
+      pattern: null,
+      noSmartcase: false,
+      offset: { dir: "/", line: false, end: false, off: 0 },
+      noHlsearch: false,
+    },
+    cmdline: null,
+    message: null,
   });
   const line = lines[cursor.line];
   if (line === undefined) {
     throw new Error(`Cursor line ${cursor.line} is outside the buffer`);
   }
   editor.checkCursor();
+  // Neovim's `nvim_win_set_cursor` shows the cursor line.
+  updateTopline(editor);
+  validateCursor(editor);
   return editor.toState();
 }
 

@@ -161,15 +161,20 @@ function findFirstBlank(lines: Lines, p: Pos): void {
   }
 }
 
+/** Neovim's `setpcmark` where `findsent` moves the cursor. */
+function jumped(editor: Editor): () => void {
+  return () => editor.setPcmark();
+}
+
 /** Neovim's `findsent_forward`. */
 function findSentForward(
-  lines: Lines,
-  cursor: Pos,
+  editor: Editor,
   count: number,
   atStartSent: boolean,
 ): void {
+  const { lines, cursor } = editor;
   while (count--) {
-    findSent(lines, cursor, true, 1);
+    findSent(lines, cursor, true, 1, jumped(editor));
     if (atStartSent) findFirstBlank(lines, cursor);
     if (count === 0 || atStartSent) decl(lines, cursor);
     atStartSent = !atStartSent;
@@ -205,15 +210,15 @@ function extendSentence(
       incl(lines, pos);
     }
     if (!atStartSent) {
-      findSent(lines, cursor, false, 1);
+      findSent(lines, cursor, false, 1, jumped(editor));
       if (samePos(cursor, startPos)) atStartSent = true;
-      else findSent(lines, cursor, true, 1);
+      else findSent(lines, cursor, true, 1, jumped(editor));
     }
     while (todo--) {
       if (atStartSent) findFirstBlank(lines, cursor);
       const white = isWhite(gchar(lines, cursor));
       if (!atStartSent || (!include && !white))
-        findSent(lines, cursor, false, 1);
+        findSent(lines, cursor, false, 1, jumped(editor));
       atStartSent = !atStartSent;
     }
     return;
@@ -230,10 +235,10 @@ function extendSentence(
       }
       incl(lines, pos);
     }
-    if (atStartSent) findSent(lines, cursor, false, 1);
+    if (atStartSent) findSent(lines, cursor, false, 1, jumped(editor));
     else setPos(cursor, startPos);
   }
-  findSentForward(lines, cursor, todo, atStartSent);
+  findSentForward(editor, todo, atStartSent);
 }
 
 /** `is` and `as`: Neovim's `current_sent`. */
@@ -248,7 +253,7 @@ function currentSent(
   let startPos = { ...cursor };
   const pos = { ...startPos };
   const anchor = editor.visual.anchor;
-  findSent(lines, cursor, true, 1);
+  findSent(lines, cursor, true, 1, jumped(editor));
   if (anchor && !samePos(startPos, anchor)) {
     extendSentence(editor, startPos, count, include);
     return true;
@@ -262,11 +267,11 @@ function currentSent(
     findFirstBlank(lines, startPos);
   } else {
     startBlank = false;
-    findSent(lines, cursor, false, 1);
+    findSent(lines, cursor, false, 1, jumped(editor));
     startPos = { ...cursor };
   }
   const ncount = include ? count * 2 : count - (startBlank ? 1 : 0);
-  if (ncount > 0) findSentForward(lines, cursor, ncount, true);
+  if (ncount > 0) findSentForward(editor, ncount, true);
   else decl(lines, cursor);
 
   if (include) {
@@ -488,6 +493,7 @@ function currentBlock(
   let oldStart: Pos = { ...cursor };
   let oldEnd: Pos = { ...cursor };
   if (!anchor || samePos(anchor, cursor)) {
+    editor.setPcmark();
     if (what === "{") {
       // Ignore the indent.
       while (inIndentAt(lines, cursor, 1)) {
@@ -754,6 +760,7 @@ function currentTagblock(
   if (!anchor) decl(lines, oldEnd);
 
   if (!anchor || samePos(anchor, cursor)) {
+    editor.setPcmark();
     // Ignore the indent. On a start tag, select its block; on an end tag,
     // start just before it.
     while (inIndentAt(lines, cursor, 1)) {

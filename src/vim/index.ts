@@ -7,6 +7,7 @@ import {
   Editor,
   NEOVIM_OPTIONS,
   VIM_OPTIONS,
+  cleanJumplist,
   createState,
   flavorOptions,
   isVisualMode,
@@ -19,7 +20,8 @@ import {
   type CommandFilter,
   type NormalCommand,
 } from "./commands";
-import { normalKey } from "./normal";
+import { anyKey, runStuffed } from "./normal";
+import { insertCheck, updateTopline, validateCursor } from "./screen";
 import type { EditorState } from "./state";
 
 const INSERT_KEY_SET = new Set<string>(INSERT_KEYS);
@@ -46,15 +48,26 @@ export function step(
   let blocked: NormalCommand | null = null;
   if (editor.inserting) {
     const insertCommand = `i_${key}`;
+    // A register name after `<C-r>` is no command of its own.
     if (
       allows &&
+      editor.insert?.ctrlR === null &&
       INSERT_KEY_SET.has(insertCommand) &&
       !allows(insertCommand as NormalCommand)
     )
       blocked = insertCommand as NormalCommand;
     else insertKey(editor, key);
   } else {
-    blocked = normalKey(editor, key, allows);
+    blocked = anyKey(editor, key, allows);
+  }
+  runStuffed(editor);
+  // Neovim's `normal_check` and `insert_check` show the cursor before the
+  // next key, except while typing the text of a counted insert. The command
+  // line keeps the window as it was (see `incsearch` for its view).
+  if (editor.insert) insertCheck(editor);
+  else if (editor.mode !== "cmdline") {
+    updateTopline(editor);
+    validateCursor(editor);
   }
   return { state: editor.toState(), blocked };
 }
@@ -79,6 +92,7 @@ export function feedKeys(state: EditorState, notation: string): EditorState {
 export {
   NEOVIM_OPTIONS,
   VIM_OPTIONS,
+  cleanJumplist,
   createState,
   flavorOptions,
   isVisualMode,
@@ -126,3 +140,4 @@ export {
   type Selection,
 } from "./selection";
 export { MAXCOL } from "./text";
+export { incsearch, type IncsearchMatch } from "./search";

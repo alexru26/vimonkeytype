@@ -6,8 +6,11 @@
  * The selection runs from `editor.visual.anchor` (Neovim's `VIsual`) to the
  * cursor, which may be at either end of it.
  */
+import { setMark } from "./marks";
+import { runScroll } from "./screen";
 import {
   MOTION_SET,
+  SCROLL_SET,
   TEXT_OBJECT_SET,
   charKey,
   isVisualOperation,
@@ -15,6 +18,7 @@ import {
   type MotionCommand,
   type Operator,
   type ParsedVisual,
+  type ScrollCommand,
   type VisualOperation,
 } from "./commands";
 import { cursorDown, runMotion } from "./cursor";
@@ -315,9 +319,22 @@ export function runVisual(editor: Editor, parsed: ParsedVisual): void {
     swapEnds(editor, command);
   } else if (command === "gv") {
     reselect(editor);
+  } else if (command === "m") {
+    if (!setMark(editor, char ?? "")) editor.beepFlush();
+  } else if (SCROLL_SET.has(command)) {
+    runScroll(editor, command as ScrollCommand, count0);
   } else if (MOTION_SET.has(command)) {
     const oap = newOpArg(null, editor.cursor);
-    if (!runMotion(editor, oap, command as MotionCommand, count0, char))
+    if (
+      !runMotion(
+        editor,
+        oap,
+        command as MotionCommand,
+        count0,
+        char,
+        parsed.text,
+      )
+    )
       editor.beepFlush();
   } else if (TEXT_OBJECT_SET.has(command)) {
     const oap = newOpArg(null, editor.cursor);

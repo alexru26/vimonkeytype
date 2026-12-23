@@ -203,7 +203,9 @@ export function replaceBlock(
     const rest = text.slice(bd.textcol + bd.textlen);
     if (breaks) {
       editor.setText(head, line);
-      editor.insertLines(line + 1, [rest]);
+      // Neovim's `op_replace` adjusts marks from the line after the new
+      // one, so a mark on the next line stays where it was.
+      editor.insertLines(line + 1, [rest], line + 2);
       line++;
       last++;
     } else {
