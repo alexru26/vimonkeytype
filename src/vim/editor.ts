@@ -118,8 +118,6 @@ export class Editor {
    * one changed (Neovim's `redo_VIsual_busy`).
    */
   redoingVisual = false;
-  /** `.` is repeating `P` on a selection, which deletes into no register. */
-  blackHole = false;
   /**
    * A command failed and flushed the keys still to be replayed (Neovim's
    * `beep_flush`).

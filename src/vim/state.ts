@@ -166,9 +166,49 @@ export interface InsertSession {
   readonly block: BlockInsert | null;
 }
 
-/** The registers the engine fills: numbered, small delete and unnamed. */
+/** A named register, `"a` to `"z` (`"A` to `"Z` append to them). */
+export type NamedRegister =
+  | "a"
+  | "b"
+  | "c"
+  | "d"
+  | "e"
+  | "f"
+  | "g"
+  | "h"
+  | "i"
+  | "j"
+  | "k"
+  | "l"
+  | "m"
+  | "n"
+  | "o"
+  | "p"
+  | "q"
+  | "r"
+  | "s"
+  | "t"
+  | "u"
+  | "v"
+  | "w"
+  | "x"
+  | "y"
+  | "z";
+
+/** The registers that hold text: numbered, small delete and named. */
 export type RegisterName =
-  "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "-";
+  | "0"
+  | "1"
+  | "2"
+  | "3"
+  | "4"
+  | "5"
+  | "6"
+  | "7"
+  | "8"
+  | "9"
+  | "-"
+  | NamedRegister;
 
 /**
  * Text in a register: characters, whole lines, or a block `width` columns

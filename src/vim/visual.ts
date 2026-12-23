@@ -224,7 +224,7 @@ function operate(
   operation: Operation,
   parsed: ParsedVisual,
   oldCol: number,
-  keepRegisters = editor.blackHole,
+  regname: string | null = parsed.register ?? null,
 ): OpArg {
   const selected = isVisualMode(editor.mode) ? editor.mode : "visual";
   let mode = selected;
@@ -233,16 +233,16 @@ function operate(
   else if (operation.toLineEnd) editor.curswant = MAXCOL;
   const { op } = operation;
   const oap = newOpArg(op, editor.visual.anchor ?? editor.cursor);
+  oap.regname = regname;
   oap.visual = {
     ...newVisualRegion(selected),
     mode,
     count0: parsed.count0,
     sequential: parsed.command.startsWith("g<"),
-    keepRegisters,
     ...(parsed.char !== undefined && { char: parsed.char }),
   };
   const redo: Key[] = [
-    ...(keepRegisters ? BLACK_HOLE : []),
+    ...(regname !== null ? ['"', regname] : []),
     "v",
     ...nameKeys(op),
     ...(op === "r" ? [charKey(parsed.char ?? "")] : []),
@@ -251,20 +251,18 @@ function operate(
   return oap;
 }
 
-/** The register `P` deletes into, so it keeps the others. */
-export const BLACK_HOLE: readonly Key[] = ['"', "_"];
-
 /**
  * `p` and `P`: the Visual mode part of Neovim's `nv_put_opt`. Replaces the
  * selection with the register. `p` then holds the text it replaced, `P`
  * leaves the registers alone.
  */
 function putOver(editor: Editor, parsed: ParsedVisual): void {
-  const register = putRegister(editor);
+  const register = putRegister(editor, parsed.register ?? null);
   const before = { ...editor.cursor };
   const anchor = editor.visual.anchor ?? before;
   const keep = parsed.command === "P";
-  const oap = operate(editor, OPERATIONS.d, parsed, 0, keep);
+  // The selection is deleted into the unnamed register, or none for `P`.
+  const oap = operate(editor, OPERATIONS.d, parsed, 0, keep ? "_" : null);
   const mode = oap.visual?.mode ?? "visual";
   const empty = editor.emptyBuffer;
   const cursor = editor.cursor;

@@ -4,6 +4,7 @@
  * object or line.
  */
 import { isPrintable, type Key } from "./keys";
+import { isRegisterChar } from "./registers";
 
 /** Commands that move the cursor, alone or as an operator's region. */
 export const MOTIONS = [
@@ -183,6 +184,8 @@ export interface ParsedMotion {
 export interface ParsedCommand {
   /** The count typed before the command, 0 when there was none. */
   count0: number;
+  /** The register named with `"` before the command. */
+  register?: string;
   command: NormalCommand;
   /** The character argument of `f`, `F`, `t`, `T` and `r`. */
   char?: string;
@@ -246,6 +249,31 @@ function readCount(
   return { count, next: i };
 }
 
+/**
+ * Reads the counts and `"x` register names before a command. Counts on both
+ * sides of a register name multiply, as in Neovim's `normal_cmd`.
+ */
+function readPrefix(
+  keys: readonly Key[],
+):
+  | { count: number; register?: string; next: number }
+  | "incomplete"
+  | "invalid" {
+  let { count, next } = readCount(keys, 0);
+  let register: string | undefined;
+  while (keys[next] === '"') {
+    const name = keys[next + 1];
+    if (name === undefined) return "incomplete";
+    if (!isRegisterChar(name)) return "invalid";
+    register = name;
+    const more = readCount(keys, next + 2);
+    next = more.next;
+    if (more.count > 0)
+      count = count > 0 ? Math.min(count * more.count, MAX_COUNT) : more.count;
+  }
+  return register === undefined ? { count, next } : { count, register, next };
+}
+
 type ReadResult =
   | { command: NormalCommand; char?: string; next: number }
   | "incomplete"
@@ -293,11 +321,18 @@ function doubled(
 
 /** Parses the keys of a normal-mode command typed so far. */
 export function parseNormal(keys: readonly Key[]): ParseResult {
-  const { count: count0, next } = readCount(keys, 0);
+  const prefix = readPrefix(keys);
+  if (prefix === "incomplete") return { status: "incomplete", operator: false };
+  if (prefix === "invalid") return { status: "invalid" };
+  const { count: count0, next } = prefix;
   const first = readCommand(keys, next);
   if (first === "incomplete") return { status: "incomplete", operator: false };
   if (first === "invalid") return { status: "invalid" };
-  const base = { count0, command: first.command };
+  const base: ParsedCommand = {
+    count0,
+    command: first.command,
+    ...(prefix.register !== undefined && { register: prefix.register }),
+  };
   if (!OPERATOR_SET.has(first.command)) {
     return {
       status: "complete",
@@ -354,7 +389,11 @@ export function nameKeys(command: string): Key[] {
 
 /** The keys that type `parsed`, in canonical form (`guu`, not `gugu`). */
 export function commandKeys(parsed: ParsedCommand): Key[] {
-  const keys = [...countKeys(parsed.count0), ...nameKeys(parsed.command)];
+  const keys = [
+    ...(parsed.register !== undefined ? ['"', parsed.register] : []),
+    ...countKeys(parsed.count0),
+    ...nameKeys(parsed.command),
+  ];
   if (parsed.char !== undefined) keys.push(charKey(parsed.char));
   const motion = parsed.motion;
   if (motion) {
@@ -440,6 +479,8 @@ export function isVisualOperation(
 export interface ParsedVisual {
   /** The count typed before the command, 0 when there was none. */
   count0: number;
+  /** The register named with `"` before the command. */
+  register?: string;
   command: VisualCommand;
   /** The character argument of `f`, `F`, `t`, `T` and `r`. */
   char?: string;
@@ -456,7 +497,10 @@ export type VisualParseResult =
 
 /** Parses the keys of a Visual mode command typed so far. */
 export function parseVisual(keys: readonly Key[]): VisualParseResult {
-  const { count: count0, next: i } = readCount(keys, 0);
+  const prefix = readPrefix(keys);
+  if (prefix === "incomplete") return { status: "incomplete" };
+  if (prefix === "invalid") return { status: "invalid" };
+  const { count: count0, next: i, register } = prefix;
   const first = keys[i];
   const second = keys[i + 1];
   if (first === undefined) return { status: "incomplete" };
@@ -465,6 +509,7 @@ export function parseVisual(keys: readonly Key[]): VisualParseResult {
     parsed: {
       count0,
       command: command as VisualCommand,
+      ...(register !== undefined && { register }),
       ...(char !== undefined && { char }),
     },
   });

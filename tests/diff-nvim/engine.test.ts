@@ -280,6 +280,93 @@ const INSERTS = [
 
 /** Editing commands, with the registers they fill compared too. */
 const EDITS: Record<string, string[]> = {
+  registers: [
+    '"ayw',
+    '"ayy',
+    '"Ayw',
+    '"ayw"Ayw',
+    '"ayy"Ayw',
+    '"ayw"Ayy',
+    '"ayw"Aywj"Ayy"ap',
+    '"adw',
+    '"Adw',
+    '"add',
+    '"Add',
+    '"add"Add',
+    '"ad)',
+    '"Ad)',
+    '"ax',
+    '"aX',
+    '"aD',
+    '"aC<Esc>',
+    '"as<Esc>',
+    '"aS<Esc>',
+    '"aY',
+    '"ayiw',
+    '2"ayw',
+    '"a2yw',
+    '2"a3yw',
+    '"a"byw',
+    '2"a"b3dw',
+    '"ayw"ap',
+    '"ayw"aP',
+    '"ayw2"ap',
+    '"ayw"bdw"ap"bp',
+    '"ayy"ap',
+    '"ayyj"aP',
+    '"ayw"Ap',
+    '"ap',
+    '"zp',
+    '"_dw',
+    '"_dd',
+    '"_dwp',
+    'yw"_dwp',
+    'yw"_ddP',
+    '"_x',
+    '"_yw',
+    '"_p',
+    '"_P',
+    'ywdw"0p',
+    'yyddj"0P',
+    'dd"1p',
+    'dddd"2p',
+    'dddd"1p.',
+    'dddddd"1pu.u.',
+    'dw"-p',
+    'dw""p',
+    '""yw',
+    '""dw',
+    '""ywp',
+    '"0dw',
+    '"1yy',
+    '"1dd',
+    '"-yw',
+    '"-dd',
+    '"ayw"ap.',
+    '"adw.',
+    '"Adw.',
+    '"ayw<C-v>j"ay',
+    '"ayw<C-v>j"Ay',
+    '<C-v>j"ay"Ayw',
+    '<C-v>jl"ay"Ayy',
+    'v"ay',
+    'v"Ay',
+    'vj"ad',
+    'V"ay',
+    'V"Ad',
+    '"ayy"bywwv"bp',
+    '"ayywv"ap',
+    'yywv"_p',
+    'yywv"_P',
+    'yywv"1p',
+    '"ayyjVj"ap',
+    '"ayyjVj"aP',
+    'ywwv"ap',
+    '"a<Esc>',
+    '"<Esc>',
+    'd"ayw',
+    '"!dw',
+  ],
   delete: [
     "dw",
     "d2w",
@@ -1569,6 +1656,9 @@ const VISUAL_OPERATIONS = [
   "g<C-a>",
   "g<C-x>",
 ];
+/** Registers to name before an operator, a put or a shorthand. */
+const REGISTERS = ["a", "b", "A", "B", "_", "0", "1", "-", '"'];
+
 /** The operations that end in insert mode. */
 const VISUAL_INSERTS = new Set([..."csCSRIA".split("")]);
 
@@ -1620,6 +1710,7 @@ function visualKeys(
   if (next() < 0.1)
     return keys + "r" + (next() < 0.2 ? pick(["<CR>", "<Tab>"]) : char()) + "l";
   const operation = pick(VISUAL_OPERATIONS);
+  if (next() < 0.2) keys += '"' + pick(REGISTERS);
   keys += operation;
   if (VISUAL_INSERTS.has(operation)) {
     const typed = Math.floor(next() * 4);
@@ -1672,6 +1763,7 @@ function randomKeys(
     } else if (roll < 0.85) {
       // An operator with a motion, a text object or itself (`dd`).
       const op = pick(OPERATORS);
+      if (next() < 0.2) keys += '"' + pick(REGISTERS);
       keys += op;
       const kind = next();
       if (kind < 0.4) {
@@ -1693,6 +1785,7 @@ function randomKeys(
       // `Y` is a mapping, which a failed find before it would flush.
       let key = pick(EDIT_KEYS);
       while (afterFind && key === "Y") key = "x";
+      if (next() < 0.3) keys += '"' + pick(REGISTERS);
       keys += key;
       if (key === "C" || key === "s" || key === "S") keys += "ab<Esc>";
       afterFind = false;

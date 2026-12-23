@@ -39,7 +39,7 @@ import {
 import { selectObject } from "./textobjects";
 import { nextCol } from "./text";
 import { redo, undo } from "./undo";
-import { BLACK_HOLE, reselect, runVisual, startVisual } from "./visual";
+import { reselect, runVisual, startVisual } from "./visual";
 
 /** Neovim's `nv_lineop`: `dd`, `cc`, `yy`, `>>` and the like. */
 function lineOperator(editor: Editor, oap: OpArg, count1: number): boolean {
@@ -64,8 +64,10 @@ function runOperator(
   motion: ParsedMotion,
   total0: number,
   oldCol: number,
+  register: string | undefined,
 ): void {
   const oap = newOpArg(op, editor.cursor);
+  oap.regname = register ?? null;
   const count1 = Math.max(total0, 1);
   let ok: boolean;
   if (motion.command === "line") {
@@ -95,6 +97,7 @@ function runOperator(
     count0: total0,
     command: op,
     motion: { ...motion, count0: 0 },
+    ...(register !== undefined && { register }),
   });
   doPendingOperator(editor, oap, oldCol, keys);
 }
@@ -173,17 +176,30 @@ function replaceCommand(
 /**
  * `.`: Neovim's `nv_dot`, with a count replacing the original one. A change
  * of a selection is repeated on as much text from the cursor (`start_redo`).
+ *
+ * A register typed before `.` stays set for the repeated command, and so
+ * does the count (Neovim keeps `opcount` while a register is named), which
+ * then multiplies the count that replaced the original one: `"a2.` repeats
+ * `dw` as `4dw` into `"a`.
  */
-function dot(editor: Editor, count0: number): void {
+function dot(
+  editor: Editor,
+  count0: number,
+  regname: string | undefined,
+): void {
   const last = editor.redo;
   if (!last) {
     editor.beepFlush();
     return;
   }
   let keys = last;
-  if (keys[0] === BLACK_HOLE[0]) {
-    keys = keys.slice(BLACK_HOLE.length);
-    editor.blackHole = true;
+  // Neovim's `start_redo`: a numbered register goes up by one each time,
+  // so `"1p...` puts older and older deletes.
+  let register: Key[] = [];
+  if (keys[0] === '"' && keys[1] !== undefined) {
+    const name = keys[1];
+    register = ['"', /^[1-8]$/.test(name) ? String(Number(name) + 1) : name];
+    keys = keys.slice(2);
   }
   if (keys[0] === "v") {
     keys = keys.slice(1);
@@ -196,8 +212,9 @@ function dot(editor: Editor, count0: number): void {
     while (i < keys.length && /^[0-9]$/.test(keys[i] ?? "")) i++;
     keys = [...countKeys(count0), ...keys.slice(i)];
   }
-  stuffKeys(editor, keys);
-  editor.blackHole = false;
+  const kept =
+    regname === undefined ? [] : [...countKeys(count0), '"', regname];
+  stuffKeys(editor, [...kept, ...register, ...keys]);
 }
 
 /** Runs a complete normal-mode command. */
@@ -208,6 +225,8 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
   const count1 = Math.max(count0, 1);
   const cursor = editor.cursor;
   const prefix = [...countKeys(count0), ...nameKeys(command)];
+  const registerKeys: Key[] =
+    parsed.register !== undefined ? ['"', parsed.register] : [];
 
   if (parsed.motion) {
     runOperator(
@@ -216,6 +235,7 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       parsed.motion,
       totalCount(count0, parsed.motion.count0),
       oldCol,
+      parsed.register,
     );
     editor.checkCursor();
     return;
@@ -239,6 +259,7 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       { count0: 0, command: shorthand.motion },
       count0,
       oldCol,
+      parsed.register,
     );
     editor.checkCursor();
     return;
@@ -295,8 +316,8 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       break;
     case "p":
     case "P":
-      editor.redo = prefix;
-      doPut(editor, command === "p", count1);
+      editor.redo = [...registerKeys, ...prefix];
+      doPut(editor, command === "p", count1, null, parsed.register ?? null);
       break;
     case "<C-a>":
     case "<C-x>":
@@ -304,7 +325,7 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       addSub(editor, command === "<C-x>", count1);
       break;
     case ".":
-      dot(editor, count0);
+      dot(editor, count0, parsed.register);
       return;
     default:
       // Motions, operators and their shorthands are handled above.

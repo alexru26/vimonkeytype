@@ -16,7 +16,7 @@ import { startInsert } from "./insert";
 import type { Key } from "./keys";
 import type { Operator } from "./commands";
 import { dec, inc, isBefore, samePos, type Pos } from "./motions";
-import { putRegister, setRegister, shiftDeleteRegisters } from "./registers";
+import { deleteInto, putRegister, yankInto } from "./registers";
 import { reachesLineEnds } from "./selection";
 import type {
   BlockInsert,
@@ -57,8 +57,6 @@ export interface VisualRegion {
   readonly char?: string;
   /** `g<C-a>`: every number changes by more than the one before. */
   sequential: boolean;
-  /** Deleted text goes to no register (`P`). */
-  readonly keepRegisters: boolean;
 }
 
 export function newVisualRegion(selected: VisualMode): VisualRegion {
@@ -67,7 +65,6 @@ export function newVisualRegion(selected: VisualMode): VisualRegion {
     selected,
     count0: 0,
     sequential: false,
-    keepRegisters: false,
   };
 }
 
@@ -75,6 +72,8 @@ export function newVisualRegion(selected: VisualMode): VisualRegion {
 export interface OpArg {
   /** The pending operator, or null when a motion runs on its own. */
   op: Operator | VisualOperator | null;
+  /** The register typed after `"`, or null for none. */
+  regname: string | null;
   motionType: "char" | "line" | "block";
   inclusive: boolean;
   /** Deletes always go to `"1` (`%`, `(`, `)`, `{`, `}`). */
@@ -101,6 +100,7 @@ export interface OpArg {
 export function newOpArg(op: OpArg["op"], cursor: Pos): OpArg {
   return {
     op,
+    regname: null,
     motionType: "char",
     inclusive: false,
     useRegOne: false,
@@ -442,7 +442,7 @@ function yankRegion(editor: Editor, oap: OpArg): Register {
 
 /** `y`: Neovim's `op_yank`. */
 function opYank(editor: Editor, oap: OpArg): void {
-  setRegister(editor, "0", yankRegion(editor, oap));
+  yankInto(editor, oap.regname, yankRegion(editor, oap));
 }
 
 /**
@@ -492,7 +492,6 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
     return false;
   }
   const cursor = editor.cursor;
-  const yanks = !oap.visual?.keepRegisters;
 
   // A charwise delete over several lines that leaves only blanks after the
   // region, and starts in the indent, deletes whole lines.
@@ -519,16 +518,13 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
     return false;
   }
 
-  if (
-    yanks &&
-    (oap.motionType === "line" || oap.lineCount > 1 || oap.useRegOne)
-  ) {
-    const region = yankRegion(editor, oap);
-    shiftDeleteRegisters(editor);
-    setRegister(editor, "1", region);
-  }
-  if (yanks && oap.motionType !== "line" && oap.lineCount === 1)
-    setRegister(editor, "-", yankRegion(editor, oap));
+  deleteInto(
+    editor,
+    oap.regname,
+    () => yankRegion(editor, oap),
+    oap.motionType === "line" || oap.lineCount > 1 || oap.useRegOne,
+    oap.motionType !== "line" && oap.lineCount === 1,
+  );
 
   if (oap.motionType === "block") {
     editor.uSave(oap.start.line, oap.end.line + 2);
@@ -1147,10 +1143,11 @@ export function doPut(
   forward: boolean,
   count: number,
   visual: VisualPut | null = null,
+  regname: string | null = null,
 ): PutArea {
   const cursor = editor.cursor;
   editor.uSave(cursor.line + 1, cursor.line + 2);
-  const register = visual ? visual.register : putRegister(editor);
+  const register = visual ? visual.register : putRegister(editor, regname);
   if (!register || register.lines.length === 0) {
     editor.beepFlush();
     return { start: { ...cursor }, end: { ...cursor } };

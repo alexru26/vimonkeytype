@@ -49,8 +49,13 @@ export interface RegisterSnapshot {
   lines: string[];
 }
 
-/** The registers the engine fills: unnamed (`"`), `0` to `9` and `-`. */
-export const REGISTER_NAMES = ['"', ..."0123456789", "-"] as const;
+/** The registers the engine fills: unnamed (`"`), numbered, `-` and named. */
+export const REGISTER_NAMES = [
+  '"',
+  ..."0123456789",
+  "-",
+  ..."abcdefghijklmnopqrstuvwxyz",
+] as const;
 
 export interface EditorSnapshot {
   lines: string[];
