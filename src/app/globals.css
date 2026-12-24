@@ -701,6 +701,9 @@ kbd {
 
 .hint-row {
   display: flex;
+  /* The stage takes the editor's width; long hints and notices wrap within
+     it instead of widening the stage and pushing the editor off center. */
+  contain: inline-size;
   align-items: center;
   justify-content: space-between;
   gap: 1em;
@@ -731,6 +734,7 @@ kbd {
 
 /* Selected skills that make no tasks without another, and what they need. */
 .idle {
+  contain: inline-size;
   margin: 0;
   font-size: 0.8em;
   color: var(--muted);

@@ -70,3 +70,18 @@ test("skills that need a partner say so", async ({ page }) => {
   );
   await solveTask(page);
 });
+
+test("a long idle notice wraps within the editor and keeps it centered", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await presetSettings(page, { groups: ["visual-line", "screen-scrolling"] });
+  await open(page);
+  const idle = page.getByTestId("idle");
+  await expect(idle).toBeVisible();
+  const buffer = await page.locator(".buffer").boundingBox();
+  const notice = await idle.boundingBox();
+  if (!buffer || !notice) throw new Error("no layout");
+  expect(notice.width).toBeLessThanOrEqual(buffer.width + 1);
+  expect(Math.abs(buffer.x + buffer.width / 2 - 640)).toBeLessThanOrEqual(1);
+});
