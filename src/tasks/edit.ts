@@ -71,13 +71,18 @@ function groupsIn(category: CategoryId): GroupId[] {
 
 const MOVEMENT_GROUPS: readonly GroupId[] = groupsIn("movement");
 /**
- * Movement that leaves the line, which selecting lines and blocks takes, and
- * going between the places of a register task. The movement solver leaves
- * marks to round trips.
+ * Movement that edits and selections take: they move without a window, so
+ * not by the screen, and leave marks to round trips.
  */
-const LINE_GROUPS = MOVEMENT_GROUPS.filter(
-  (g) =>
-    g !== "find-in-line" && g !== "line-positions" && g !== "marks-jumplist",
+const MOVING_GROUPS = MOVEMENT_GROUPS.filter(
+  (g) => g !== "screen-scrolling" && g !== "marks-jumplist",
+);
+/**
+ * Of those, movement that leaves the line, which selecting lines and blocks
+ * takes, and going between the places of a register task.
+ */
+const LINE_GROUPS = MOVING_GROUPS.filter(
+  (g) => g !== "find-in-line" && g !== "line-positions",
 );
 
 /**
@@ -96,11 +101,11 @@ export function partners(id: GroupId): readonly (readonly GroupId[])[] {
   if (group(id).category === "text-objects")
     return [[...OPERATOR_GROUPS, "visual-char"]];
   if (id === "visual-char")
-    return [[...MOVEMENT_GROUPS, ...groupsIn("text-objects")]];
+    return [[...MOVING_GROUPS, ...groupsIn("text-objects")]];
   if (id === "visual-line" || id === "visual-block") return [LINE_GROUPS];
   if (id === "visual-extras")
-    return [["visual-char", "visual-line", "visual-block"], MOVEMENT_GROUPS];
-  if (id === "dot-repeat") return [CHANGING_GROUPS, MOVEMENT_GROUPS];
+    return [["visual-char", "visual-line", "visual-block"], MOVING_GROUPS];
+  if (id === "dot-repeat") return [CHANGING_GROUPS, MOVING_GROUPS];
   if (id === "insert-editing") return [INSERTING_GROUPS];
   if (id === "marks-jumplist")
     return [MOVEMENT_GROUPS.filter((g) => g !== "marks-jumplist")];

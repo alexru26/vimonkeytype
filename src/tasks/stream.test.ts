@@ -317,6 +317,28 @@ describe("TaskStream with editing", SLOW, () => {
     expect(objects).toBe(true);
   });
 
+  it("makes register tasks once no partner is missing", () => {
+    const selections: [GroupId, GroupId[]][] = [
+      ["named-registers", ["named-registers", "yank-put", "basic-movement"]],
+      [
+        "insert-put",
+        ["insert-put", "yank-put", "insert-append", "word-motions"],
+      ],
+    ];
+    for (const [g, groups] of selections) {
+      expect(idleGroups(groups.slice(0, -1)), g).toEqual([g]);
+      expect(idleGroups(groups), g).toEqual([]);
+      const stream = new TaskStream(groups, seededRandom(7));
+      let made = false;
+      for (let n = 0; n < 10 && !made; n++) {
+        const task = stream.next();
+        checkTask(task, groups);
+        made = task.groups.includes(g);
+      }
+      expect(made, g).toBe(true);
+    }
+  });
+
   it("leaves groups without their partners idle", () => {
     expect(
       idleGroups(["word-objects", "dot-repeat", "basic-movement"]),

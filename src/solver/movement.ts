@@ -421,7 +421,7 @@ export class MovementSolver {
     this.editor = new Editor(createState(lines, { line: 0, col: 0 }, options));
     const used = movementCommands(allowed, visual);
     const movement = used.filter((c) => !SEARCHES.has(c));
-    // Visual mode tasks are on short texts, which never scroll.
+    // Selections are planned without a window, so never by the screen.
     this.screen = visual ? [] : movement.filter((c) => SCREEN_COMMANDS.has(c));
     // One slot per topline, and one for a window no longer kept.
     this.untracked = this.screen.length > 0 ? Math.max(lines.length, 1) : 0;

@@ -17,7 +17,12 @@ describe("idleNotice", () => {
 
   it("asks for movement for dot repeat", () => {
     expect(idleNotice(["dot-repeat", "delete-operator"])).toBe(
-      "dot repeat needs a movement skill too",
+      "dot repeat needs basic movement, word motions, WORD motions, line positions, find in line, line jumps, sentences and paragraphs, matching pair or search too",
+    );
+    expect(
+      idleNotice(["dot-repeat", "delete-operator", "screen-scrolling"]),
+    ).toBe(
+      "dot repeat needs basic movement, word motions, WORD motions, line positions, find in line, line jumps, sentences and paragraphs, matching pair or search too",
     );
     expect(
       idleNotice(["dot-repeat", "delete-operator", "find-in-line"]),
@@ -29,7 +34,7 @@ describe("idleNotice", () => {
       "word objects and quote objects need delete operator, change operator, yank and put, case operators, indent or characterwise visual too",
     );
     expect(idleNotice(["word-objects", "dot-repeat"])).toBe(
-      "word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too. dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill too",
+      "word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too. dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs basic movement, word motions, WORD motions, line positions, find in line, line jumps, sentences and paragraphs, matching pair or search too",
     );
     expect(idleNotice(["insert-editing", "basic-movement"])).toBe(
       "insert-mode editing needs insert and append, open line or change operator too",
@@ -38,9 +43,16 @@ describe("idleNotice", () => {
 
   it("asks for something to extend a selection with", () => {
     expect(idleNotice(["visual-char"])).toBe(
-      "characterwise visual needs a movement or text objects skill too",
+      "characterwise visual needs basic movement, word motions, WORD motions, line positions, find in line, line jumps, sentences and paragraphs, matching pair, search, word objects, sentence and paragraph objects, quote objects, bracket objects or tag objects too",
     );
     expect(idleNotice(["visual-char", "find-in-line"])).toBeNull();
+    expect(idleNotice(["visual-line", "screen-scrolling"])).toBe(
+      "linewise visual needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair or search too",
+    );
+    expect(idleNotice(["visual-block", "find-in-line"])).toBe(
+      "blockwise visual needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair or search too",
+    );
+    expect(idleNotice(["visual-line", "line-jumps"])).toBeNull();
     expect(idleNotice(["visual-extras", "basic-movement"])).toBe(
       "visual extras needs another visual skill too",
     );
@@ -58,7 +70,17 @@ describe("idleNotice", () => {
       "named registers needs yank and put too",
     );
     expect(idleNotice(["named-registers", "yank-put", "find-in-line"])).toBe(
-      "named registers needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair, search or screen and scrolling too",
+      "named registers needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair or search too",
+    );
+    expect(
+      idleNotice(["named-registers", "yank-put", "screen-scrolling"]),
+    ).toBe(
+      "named registers needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair or search too",
+    );
+    expect(
+      idleNotice(["insert-put", "yank-put", "insert-append", "word-objects"]),
+    ).toBe(
+      "insert-mode put needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair or search too",
     );
     expect(
       idleNotice(["insert-put", "yank-put", "insert-append", "basic-movement"]),
