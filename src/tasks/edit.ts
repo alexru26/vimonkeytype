@@ -13,6 +13,7 @@ import {
   group,
   type CategoryId,
   type GroupId,
+  hintable,
 } from "@/skills/catalog";
 import type { EditSolver, PlanShape } from "@/solver/edit";
 import {
@@ -33,7 +34,7 @@ import {
   type NormalCommand,
   type Position,
 } from "@/vim";
-import { MIN_KEYS, PRACTICE_OPTIONS } from "./movement";
+import { MIN_KEYS } from "./movement";
 import { pick, pickWeighted, type Random } from "./random";
 import type { EditTask } from "./task";
 
@@ -77,8 +78,11 @@ const LINE_GROUPS = MOVEMENT_GROUPS.filter((g) => g !== "find-in-line");
  * objects follow an operator or extend a selection; `.` repeats a change an
  * operator makes, somewhere a movement reaches, as at the cursor a plan
  * without `.` is as short; the insert-mode keys need Insert mode; and a
- * selection needs something to extend it. Empty for a group that makes tasks
- * on its own.
+ * selection needs something to extend it; a round trip needs a way out
+ * before marks bring it back; registers need a yank and a put, and a put in
+ * Insert mode a way into it; and a macro (or `Q` running one) needs `I` and
+ * `A` to make a change of two edits and `j` to go on to the next line.
+ * Empty for a group that makes tasks on its own.
  */
 export function partners(id: GroupId): readonly (readonly GroupId[])[] {
   if (group(id).category === "text-objects")
@@ -90,6 +94,14 @@ export function partners(id: GroupId): readonly (readonly GroupId[])[] {
     return [["visual-char", "visual-line", "visual-block"], MOVEMENT_GROUPS];
   if (id === "dot-repeat") return [CHANGING_GROUPS, MOVEMENT_GROUPS];
   if (id === "insert-editing") return [INSERTING_GROUPS];
+  if (id === "marks-jumplist")
+    return [MOVEMENT_GROUPS.filter((g) => g !== "marks-jumplist")];
+  if (id === "named-registers") return [["yank-put"]];
+  if (id === "insert-put")
+    return [["yank-put"], ["insert-append", "open-line"]];
+  if (id === "macros") return [["insert-append"], ["basic-movement"]];
+  if (id === "neovim-mappings")
+    return [["macros"], ["insert-append"], ["basic-movement"]];
   return [];
 }
 
@@ -118,7 +130,10 @@ interface Draft {
 }
 
 /** An edit task, apart from the text it is on. */
-export type EditCandidate = Omit<EditTask, "snippetId" | "lines" | "start">;
+export type EditCandidate = Omit<
+  EditTask,
+  "snippetId" | "lines" | "start" | "topline"
+>;
 
 /** How many tries a task gets before the focus group is given up on. */
 const FOCUSED_TRIES = 6;
@@ -188,7 +203,7 @@ export class EditMaker {
       (m) =>
         this.allowed.has(m) &&
         COMMANDS[m].group !== null &&
-        COMMANDS[m].alias !== true &&
+        hintable(m) &&
         !REPEAT_MOTIONS.has(m),
     );
     this.operators = (["d", "c", "g~", "gu", "gU", ">", "<"] as const).filter(
@@ -207,7 +222,7 @@ export class EditMaker {
     start: Position,
     focus: GroupId,
   ): EditCandidate | null {
-    const base = createState(lines, start, PRACTICE_OPTIONS);
+    const base = createState(lines, start, this.solver.options);
     const objects = group(focus).category === "text-objects";
     for (let attempt = 0; attempt < TRIES; attempt++) {
       const found = this.target(snippet, base, focus, objects ? SCREENED : 1);
@@ -284,6 +299,8 @@ export class EditMaker {
         return single(this.changeKeys(snippet, at));
       case "case-operators":
         return single(this.operatorKeys(at, this.pickOf(["g~", "gu", "gU"])));
+      case "commenting":
+        return single(this.operatorKeys(at, this.pickOf(["gc"])));
       case "indent":
         return single(this.indentKeys(at));
       case "single-chars":

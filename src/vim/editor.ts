@@ -725,11 +725,15 @@ export class Editor {
   }
 }
 
-/** A fresh state in normal mode, with the initial text not undoable. */
+/**
+ * A fresh state in normal mode, with the initial text not undoable. The
+ * window starts at `topline`, or as near it as shows the cursor.
+ */
 export function createState(
   lines: readonly string[],
   cursor: Position,
   changed: Partial<EditorOptions> = {},
+  topline = 0,
 ): EditorState {
   if (lines.length === 0) throw new Error("A buffer has at least one line");
   const options = flavorOptions(changed);
@@ -762,7 +766,7 @@ export function createState(
     marks: {},
     jumps: NO_JUMPS,
     view: {
-      topline: 0,
+      topline: Math.max(0, Math.min(topline, lines.length - 1)),
       valid: false,
       validLine: cursor.line,
       scroll: Math.max(Math.floor(options.height / 2), 1),

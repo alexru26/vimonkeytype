@@ -1,6 +1,6 @@
 /**
- * Settings kept in localStorage: the skill selection, the test type and the
- * hints toggle. Stored with a schema version; anything unreadable falls back
+ * Settings kept in localStorage: the skill selection, the test type, the
+ * hints toggle and the editor flavor. Stored with a schema version; anything unreadable falls back
  * to the default, field by field.
  */
 import {
@@ -15,6 +15,7 @@ import {
   type DocumentSize,
   type TestConfig,
 } from "@/tasks/session";
+import type { Flavor } from "@/vim";
 
 export const SETTINGS_KEY = "vimonkeytype.settings";
 export const SETTINGS_VERSION = 1;
@@ -27,12 +28,15 @@ export interface Settings {
   readonly groups: readonly GroupId[];
   readonly test: TestConfig;
   readonly hints: boolean;
+  /** Which editor's defaults to practice: Neovim's, or Vim's. */
+  readonly flavor: Flavor;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   groups: DEFAULT_GROUPS,
   test: DEFAULT_TEST,
   hints: true,
+  flavor: "neovim",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -97,6 +101,10 @@ export function migrateSettings(raw: unknown): Settings {
     groups: readGroups(raw.groups) ?? DEFAULT_SETTINGS.groups,
     test: readTest(raw.test) ?? DEFAULT_SETTINGS.test,
     hints: typeof raw.hints === "boolean" ? raw.hints : DEFAULT_SETTINGS.hints,
+    flavor:
+      raw.flavor === "vim" || raw.flavor === "neovim"
+        ? raw.flavor
+        : DEFAULT_SETTINGS.flavor,
   };
 }
 

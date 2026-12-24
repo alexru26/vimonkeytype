@@ -574,6 +574,7 @@ function visualKey(
   }
   const part = visualPart(result.parsed);
   if (part !== null && !allows(part)) return part;
+  if (result.parsed.register !== undefined && !allows('"')) return '"';
   const { command, count0 } = result.parsed;
   if (
     (command === "@" || command === "Q") &&

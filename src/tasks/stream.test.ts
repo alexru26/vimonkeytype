@@ -10,43 +10,74 @@ import {
   withSelection,
   type EditorState,
 } from "@/vim";
-import { MAX_EDIT_KEYS, idleGroups } from "./edit";
+import { snippetLanguage } from "@/content/snippets";
+import { MAX_EDIT_KEYS, idleGroups, unmetPartners } from "./edit";
+import { MAX_MACRO_KEYS } from "./macro";
+import { MAX_REGISTER_KEYS } from "./registers";
 import {
   MAX_KEYS,
   MIN_KEYS,
-  PRACTICE_OPTIONS,
   TASKS_PER_TEXT,
+  practiceOptions,
 } from "./movement";
 import { seededRandom } from "./random";
 import { TaskStream, resolveTask, taskDocument, workingGroups } from "./stream";
-import { NoTaskError, type Task } from "./task";
+import { NoTaskError, type Task, type TaskStart } from "./task";
 
-/** Types the hint from `from` with only the selected commands. */
-function playHint(
+/**
+ * Types a task's hint, or another, from where it starts. Returns the editor
+ * it leaves, and how many of a trip's targets it visited in order.
+ */
+function playTask(
   task: Task,
   groups: readonly GroupId[],
-  from = task.start,
+  from: TaskStart = { ...task.start, topline: task.topline },
   hint = task.hint,
-): EditorState {
+): { state: EditorState; visited: number } {
   const allowed = allowedCommands(groups);
-  let state = createState(task.lines, from, PRACTICE_OPTIONS);
+  const options = practiceOptions("neovim", snippetLanguage(task.snippetId));
+  let state = createState(task.lines, from, options, from.topline);
   if (task.kind === "select" && task.from) {
     state = withSelection(state, task.from);
   }
+  let visited = 0;
   for (const s of hint) {
     for (const key of s.keys) {
       const result = step(state, key, (c) => allowed.has(c));
       expect(result.blocked).toBeNull();
       state = result.state;
+      const next = task.kind === "trip" ? task.targets[visited] : undefined;
+      if (
+        next &&
+        state.pending.length === 0 &&
+        state.cursor.line === next.line &&
+        state.cursor.col === next.col
+      )
+        visited++;
     }
   }
-  return state;
+  return { state, visited };
+}
+
+function playHint(
+  task: Task,
+  groups: readonly GroupId[],
+  from?: TaskStart,
+  hint = task.hint,
+): EditorState {
+  return playTask(task, groups, from, hint).state;
 }
 
 function checkTask(task: Task, groups: readonly GroupId[]): void {
   expect(task.optimal).toBeGreaterThanOrEqual(MIN_KEYS);
   expect(task.optimal).toBeLessThanOrEqual(
-    task.kind === "edit" ? MAX_EDIT_KEYS : MAX_KEYS,
+    task.kind === "edit"
+      ? task.shape === "fixed"
+        ? Math.max(MAX_MACRO_KEYS, MAX_REGISTER_KEYS)
+        : MAX_EDIT_KEYS
+      : task.kind === "trip"
+        ? MAX_KEYS + 4
+        : MAX_KEYS,
   );
   expect(task.hint.reduce((n, s) => n + s.keys.length, 0)).toBe(task.optimal);
   for (const g of task.groups) expect(groups).toContain(g);
@@ -66,6 +97,9 @@ function checkTask(task: Task, groups: readonly GroupId[]): void {
   if (task.kind === "move") {
     expect(end.cursor).toEqual(task.target);
     expect(task.lines[task.target.line]?.charAt(task.target.col)).not.toBe(" ");
+  } else if (task.kind === "trip") {
+    expect(playTask(task, groups).visited).toBe(task.targets.length);
+    expect(end.lines).toEqual(task.lines);
   } else {
     expect(end.lines).toEqual(task.target);
     expect(task.target).not.toEqual(task.lines);
@@ -130,9 +164,32 @@ describe("TaskStream with movement", SLOW, () => {
   });
 
   it("works with each movement group on its own", () => {
-    for (const g of MOVEMENT) {
+    for (const g of workingGroups(MOVEMENT).filter(
+      (id) => idleGroups([id]).length === 0,
+    )) {
       const stream = new TaskStream([g], seededRandom(3));
       for (let n = 0; n < 3; n++) checkTask(stream.next(), [g]);
+    }
+  });
+
+  it("makes round trips for marks with a way out", () => {
+    const groups: GroupId[] = [
+      "marks-jumplist",
+      "basic-movement",
+      "line-jumps",
+    ];
+    const stream = new TaskStream(groups, seededRandom(3));
+    const trips: Task[] = [];
+    for (let n = 0; n < 12 && trips.length < 2; n++) {
+      const task = stream.next();
+      checkTask(task, groups);
+      if (task.kind === "trip") trips.push(task);
+    }
+    expect(trips.length).toBe(2);
+    for (const trip of trips) {
+      if (trip.kind !== "trip") continue;
+      expect(trip.groups).toContain("marks-jumplist");
+      expect(trip.targets.at(1)).toEqual(trip.start);
     }
   });
 
@@ -171,6 +228,7 @@ describe("TaskStream with editing", SLOW, () => {
         "insert-append",
         g,
       ];
+      for (const set of unmetPartners(g, groups)) groups.push(set[0] ?? g);
       const stream = new TaskStream([g, ...groups], seededRandom(13));
       const tasks: Task[] = [];
       // Up to two rounds of turns, until the group's own turn uses it.
@@ -439,7 +497,7 @@ describe("TaskStream with visual mode", SLOW, () => {
       const task = stream.next();
       if (task.kind !== "select" && !(task.kind === "edit" && task.visual))
         continue;
-      const from = { line: task.start.line === 0 ? 1 : 0, col: 0 };
+      const from = { line: task.start.line === 0 ? 1 : 0, col: 0, topline: 0 };
       const result = resolveTask(groups, task, from);
       expect(result).not.toBeNull();
       if (!result) continue;
@@ -500,6 +558,7 @@ describe("resolveTask", SLOW, () => {
       const from = {
         line: task.start.line === 0 ? 1 : task.start.line - 1,
         col: 0,
+        topline: 0,
       };
       const result = resolveTask(groups, task, from);
       expect(result).not.toBeNull();
@@ -510,7 +569,7 @@ describe("resolveTask", SLOW, () => {
       );
       expect(end.cursor).toEqual(result.end);
       if (task.kind === "move") expect(end.cursor).toEqual(task.target);
-      else expect(end.lines).toEqual(task.target);
+      else if (task.kind !== "trip") expect(end.lines).toEqual(task.target);
     }
   });
 });

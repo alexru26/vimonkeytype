@@ -150,7 +150,12 @@ const SIDEWAYS_Z = new Set<string>([
 export const VISUAL_MODES = ["v", "V", "<C-v>"] as const;
 
 /** Insert-mode keys that a skill group can block, written `i_<key>`. */
-export const INSERT_KEYS = ["i_<C-w>", "i_<C-u>", "i_<C-h>"] as const;
+export const INSERT_KEYS = [
+  "i_<C-w>",
+  "i_<C-u>",
+  "i_<C-h>",
+  "i_<C-r>",
+] as const;
 
 /**
  * Keys that mean something else with a selection than without one, written
@@ -201,6 +206,8 @@ export const NORMAL_COMMANDS = [
   "q",
   "@",
   "Q",
+  // A register named before a command (`"a`), as skills see it.
+  '"',
   ...SCROLL_COMMANDS,
   ...VISUAL_MODES,
   "gv",
@@ -231,6 +238,7 @@ const SINGLE_KEY = new Set<string>(
       !TEXT_OBJECT_SET.has(c) &&
       !c.startsWith("i_") &&
       !c.startsWith("v_") &&
+      c !== '"' &&
       (c.length === 1 || c.startsWith("<")),
   ),
 );
@@ -565,6 +573,7 @@ export function isSearchCommand(command: string): command is "/" | "?" {
 /** The commands a filter checks for `parsed`: the command and its motion. */
 export function commandParts(parsed: ParsedCommand): NormalCommand[] {
   const parts: NormalCommand[] = [parsed.command];
+  if (parsed.register !== undefined) parts.push('"');
   const motion = parsed.motion?.command;
   if (motion !== undefined && motion !== "line") parts.push(motion);
   return parts;

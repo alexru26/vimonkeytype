@@ -11,6 +11,14 @@
  * Ties between solutions of the same length go to the one with fewer
  * commands, then to the lower total preference rank (see `COMMANDS`).
  *
+ * Searches (`/pat<CR>`, `?pat<CR>`) are a second layer. Once the motions
+ * have found their best cost to every cursor, each target's cheapest search
+ * comes from the cheapest cursor in the stretch of text from which the
+ * pattern's next match is that target, and the motions go on from there.
+ * Hints search for literal text without a count, never for text whose
+ * matches overlap, and use no `n` or `N`: from a placed cursor a count
+ * always types those as short.
+ *
  * Two things keep it fast. A count that repeats one step (`3w`, `5j`) is a
  * walk along cached single steps. And a state that remembers a search is
  * dropped when the same cursor without one is reached cheaply enough: the
@@ -18,7 +26,12 @@
  * more (two for `t` and `T`, whose `;` skips an adjacent match like `2t`
  * does), so remembering never pays off by more than that.
  */
-import { COMMANDS, hintCountLimit, type GroupId } from "@/skills/catalog";
+import {
+  COMMANDS,
+  hintCountLimit,
+  type GroupId,
+  hintable,
+} from "@/skills/catalog";
 import {
   MOTIONS,
   type EditorOptions,
@@ -28,6 +41,7 @@ import {
 import { Editor, createState } from "@/vim/editor";
 import { searchChar, type LastFind } from "@/vim/motions";
 import { runNormal } from "@/vim/normal";
+import { lineRows, updateTopline, validateCursor } from "@/vim/screen";
 import { runVisual } from "@/vim/visual";
 import type { MotionCommand, ParsedCommand } from "@/vim/commands";
 import { charAt, nextCol } from "@/vim/text";
@@ -40,6 +54,11 @@ export interface CursorState {
   /** The desired column follows the cursor on the next command. */
   readonly setCurswant: boolean;
   readonly lastFind: LastFind | null;
+  /**
+   * The first line in the window, which the screen commands go by. A
+   * search from a state without one leaves them out.
+   */
+  readonly topline?: number;
 }
 
 /** One complete command of a solution. */
@@ -49,6 +68,8 @@ export interface MoveStep {
   readonly count0: number;
   /** The character argument of `f`, `F`, `t` and `T`. */
   readonly char?: string;
+  /** The text a search looks for. */
+  readonly text?: string;
   /** The keys that type it, such as `["1", "2", "j"]`. */
   readonly keys: readonly Key[];
   readonly group: GroupId;
@@ -61,15 +82,26 @@ export interface MovePlan {
   readonly end: CursorState;
 }
 
-/** A cursor state as a task starts it: placed, with nothing remembered. */
-export function placedCursor(line: number, col: number): CursorState {
-  return { line, col, curswant: 0, setCurswant: true, lastFind: null };
+/**
+ * A cursor state as a task starts it: placed, with nothing remembered, in a
+ * window that starts at `topline` when the window matters.
+ */
+export function placedCursor(
+  line: number,
+  col: number,
+  topline?: number,
+): CursorState {
+  const placed = { line, col, curswant: 0, setCurswant: true, lastFind: null };
+  return topline === undefined ? placed : { ...placed, topline };
 }
 
 /**
  * Commands whose count repeats one step, so `3w` is `w` from where `2w`
- * ends. Not `(`, `)`, `{` and `}`: a count past the last sentence or
- * paragraph fails without moving, while repeating the key does move.
+ * ends. `*` and `#` do when they search for a keyword: they land on it, so
+ * the next one searches for it again (not for other text, which a match
+ * can be part of a longer run of). Not `(`, `)`, `{` and `}`: a count past
+ * the last sentence or paragraph fails without moving, while repeating the
+ * key does move.
  */
 const ITERATED = new Set<NormalCommand>([
   "h",
@@ -86,15 +118,79 @@ const ITERATED = new Set<NormalCommand>([
   "B",
   "E",
   "gE",
+  "*",
+  "#",
 ]);
 const ITERATED_INDEX = [...ITERATED];
-const WANT_READERS = new Set<NormalCommand>(["j", "k", "G", "gg"]);
+/**
+ * Commands that go to the desired column, so states keep it apart. The
+ * screen commands do in Neovim, which has 'nostartofline'.
+ */
+const WANT_READERS = new Set<NormalCommand>([
+  "j",
+  "k",
+  "G",
+  "gg",
+  "H",
+  "M",
+  "L",
+  "<C-d>",
+  "<C-u>",
+  "<C-f>",
+  "<C-b>",
+]);
 const FIND_COMMANDS = new Set<NormalCommand>(["f", "F", "t", "T"]);
 const REPEAT_FIND = new Set<NormalCommand>([";", ","]);
 const NO_EDGES: readonly Edge[] = [];
+/** A keyword character, which `*` and `#` look for first. */
+const KEYWORD = /[\p{L}\p{N}_]/u;
+/** The largest count on `*` and `#` searching for other text. */
+const STAR_COUNT = 3;
 /** Far beyond any useful count; a guard against endless loops. */
 const MAX_COUNT = 9999;
 const MOTION_SET = new Set<NormalCommand>(MOTIONS);
+/**
+ * Commands the motion edges leave out: searches are a layer of their own,
+ * and `n` and `N` would need the last search in every state.
+ */
+const NOT_PLAIN = new Set<NormalCommand>(["/", "?", "n", "N"]);
+/** Marks and the jumplist, which round-trip tasks plan for themselves. */
+const MARK_GROUP = "marks-jumplist";
+/** Commands that go by the window, so states keep its topline. */
+const SCREEN_COMMANDS = new Set<NormalCommand>([
+  "H",
+  "M",
+  "L",
+  "<C-d>",
+  "<C-u>",
+  "<C-f>",
+  "<C-b>",
+]);
+/**
+ * The largest count hints use with each screen command: a line of the
+ * window for `H` and `L`, a few pages for `<C-f>` and `<C-b>`. `<C-d>` and
+ * `<C-u>` take none, as theirs changes how far later ones scroll.
+ */
+const SCREEN_COUNTS: Partial<Record<NormalCommand, number>> = {
+  H: 16,
+  L: 16,
+  "<C-f>": 3,
+  "<C-b>": 3,
+};
+/**
+ * How many keys into a path the window is kept. Screen commands come early
+ * in a plan or not at all, and keeping the window through every path would
+ * tell apart each of the many windows a line shows in.
+ */
+const TRACKED_KEYS = 5;
+/** Screen commands whose target the window alone decides. */
+const WINDOW_COMMANDS = new Set<NormalCommand>(["H", "M", "L"]);
+/** In Visual mode Neovim maps `*` and `#`, so hints leave them out there. */
+const NOT_VISUAL = new Set<NormalCommand>(["*", "#"]);
+/** The longest text a hint searches for. */
+const MAX_PATTERN = 6;
+/** Ids of states reached after a search: one layer above the motions. */
+const SEARCHED = 2 ** 46;
 
 /** Keystrokes dominate, then command count, then rank (each below 1000). */
 export const KEY_WEIGHT = 1_000_000;
@@ -147,6 +243,11 @@ function stepCost(step: MoveStep): number {
 /** An edge between base states (cursor and desired column). */
 interface Edge {
   readonly to: number;
+  /**
+   * The topline a screen command leaves. Other commands only move the
+   * cursor, and the window follows it.
+   */
+  readonly top?: number;
   /** The search the command sets, or -1 when it keeps the current one. */
   readonly find: number;
   readonly step: MoveStep;
@@ -234,6 +335,10 @@ export class MovementSolver {
   /** Each line's characters, with how often each occurs. */
   private readonly lineChars = new Map<number, Map<string, number>>();
   private readonly states = new Map<number, CursorState>();
+  /** States of searches that leave the window out, without a topline. */
+  private readonly unwindowed = new Map<number, CursorState>();
+  /** The current search keeps the window: its start had a topline. */
+  private windowed = false;
   /** Remembered searches; slot 0 is none. */
   private readonly finds: (LastFind | null)[] = [null];
   private readonly findIds = new Map<string, number>();
@@ -244,6 +349,23 @@ export class MovementSolver {
   >();
   /** Single steps of the iterated commands, keyed by base and command. */
   private readonly stepCache = new Map<number, number>();
+  /** The searches hints may use. */
+  private readonly searches: readonly ("/" | "?")[];
+  private patterns: SearchPatterns | null = null;
+  /** The screen commands hints may use. */
+  private readonly screen: readonly NormalCommand[];
+  /** How many toplines states tell apart: 1 when the screen is not kept. */
+  private readonly tops: number;
+  /** The topline slot of a state whose window is no longer kept. */
+  private readonly untracked: number;
+  /** No line wraps, so each takes one row of the window. */
+  private readonly oneRow: boolean;
+  /** Where the window starts after a move, by topline and base reached. */
+  private readonly topCache = new Map<number, number>();
+  /** Screen command edges, by base and topline. */
+  private readonly screenCache = new Map<number, readonly Edge[]>();
+  /** Where `H`, `M` and `L` go, by count, window and desired column. */
+  private readonly windowRuns = new Map<string, { to: number; top: number }>();
 
   constructor(
     readonly lines: readonly string[],
@@ -256,12 +378,25 @@ export class MovementSolver {
       (command) =>
         MOTION_SET.has(command) &&
         COMMANDS[command].group !== null &&
-        COMMANDS[command].alias !== true,
+        hintable(command) &&
+        !NOT_PLAIN.has(command) &&
+        COMMANDS[command].group !== MARK_GROUP &&
+        !(visual && NOT_VISUAL.has(command)),
     );
+    // Visual mode tasks are on short texts, which never scroll.
+    this.screen = visual ? [] : movement.filter((c) => SCREEN_COMMANDS.has(c));
+    // One slot per topline, and one for a window no longer kept.
+    this.untracked = this.screen.length > 0 ? Math.max(lines.length, 1) : 0;
+    this.tops = this.untracked + 1;
+    this.oneRow = lines.every(
+      (line) => lineRows(line, this.editor.options) === 1,
+    );
+    this.searches = (["/", "?"] as const).filter((c) => allowed.has(c));
     this.findCommands = movement.filter((c) => FIND_COMMANDS.has(c));
     this.repeats = movement.filter((c) => REPEAT_FIND.has(c));
     this.plain = movement.filter(
-      (c) => !FIND_COMMANDS.has(c) && !REPEAT_FIND.has(c),
+      (c) =>
+        !FIND_COMMANDS.has(c) && !REPEAT_FIND.has(c) && !SCREEN_COMMANDS.has(c),
     );
     // In a block, wanting the line end (after `$`) changes the selection.
     this.keepWant = visual || movement.some((c) => WANT_READERS.has(c));
@@ -302,16 +437,154 @@ export class MovementSolver {
     return id;
   }
 
+  /** The id of a base in a window from `top`, remembering search `slot`. */
+  private nodeId(base: number, top: number, slot: number): number {
+    return (base * this.tops + top) * FIND_SLOTS + slot;
+  }
+
+  /** The base, topline and search slot of a state id. */
+  private parts(id: number): { base: number; top: number; slot: number } {
+    const node = Math.floor(id / FIND_SLOTS);
+    return {
+      base: Math.floor(node / this.tops),
+      top: node % this.tops,
+      slot: id % FIND_SLOTS,
+    };
+  }
+
   /** The state for an id, made once and shared by every search. */
   private stateOf(id: number): CursorState {
-    let state = this.states.get(id);
+    const cache = this.windowed ? this.states : this.unwindowed;
+    let state = cache.get(id);
     if (state) return state;
-    const base = this.bases[Math.floor(id / FIND_SLOTS)];
+    const { base: baseIndex, top, slot } = this.parts(id);
+    const base = this.bases[baseIndex];
     if (!base) throw new Error(`Unknown state ${id}`);
-    const slot = id % FIND_SLOTS;
-    state = slot === 0 ? base : { ...base, lastFind: this.finds[slot] ?? null };
-    this.states.set(id, state);
+    state = {
+      ...base,
+      lastFind: slot === 0 ? null : (this.finds[slot] ?? null),
+    };
+    if (this.windowed && top !== this.untracked)
+      state = { ...state, topline: top };
+    cache.set(id, state);
     return state;
+  }
+
+  /**
+   * Where the window starts once the cursor reaches `base` from a window
+   * that started at `top`: Neovim's `update_topline` after the command.
+   */
+  private topAfter(top: number, base: number): number {
+    if (!this.windowed) return 0;
+    if (top === this.untracked) return top;
+    const state = this.bases[base];
+    if (!state) throw new Error(`Unknown base ${base}`);
+    if (this.oneRow) {
+      // Every line takes one row, so `update_topline` leaves the window
+      // alone while the cursor is 'scrolloff' lines inside it, or the
+      // window cannot move that way.
+      const { height, scrolloff: off } = this.editor.options;
+      const line = state.line;
+      const topOk = top === 0 || line >= top + off;
+      const bottomOk =
+        top + height >= this.lines.length || line <= top + height - 1 - off;
+      if (topOk && bottomOk) return top;
+    }
+    const key = base * this.tops + top;
+    const known = this.topCache.get(key);
+    if (known !== undefined) return known;
+    const editor = this.editor;
+    editor.cursor = { line: state.line, col: state.col };
+    editor.view = { ...editor.view, topline: top, valid: false };
+    updateTopline(editor);
+    validateCursor(editor);
+    const result = editor.view.topline;
+    this.topCache.set(key, result);
+    return result;
+  }
+
+  /**
+   * Edges of the screen commands from a base in a window from `top`, for
+   * every count hints use, whatever keys are left: the cache is shared by
+   * searches with different budgets.
+   */
+  private screenEdges(base: number, top: number): readonly Edge[] {
+    const key = base * this.tops + top;
+    const cached = this.screenCache.get(key);
+    if (cached) return cached;
+    const state = this.bases[base];
+    if (!state) throw new Error(`Unknown base ${base}`);
+    const edges: Edge[] = [];
+    const seen = new Set<number>();
+    for (const command of this.screen) {
+      const limit = Math.min(
+        hintCountLimit(command),
+        SCREEN_COUNTS[command] ?? 1,
+      );
+      for (let count = 1; count <= Math.max(limit, 1); count++) {
+        const parsed = { count0: count === 1 ? 0 : count, command };
+        const { to, top: toTop } = this.screenRun(state, top, parsed);
+        const node = to * this.tops + toTop;
+        if (node === key || seen.has(node)) continue;
+        seen.add(node);
+        const step = stepFor(parsed);
+        edges.push({
+          to,
+          top: toTop,
+          find: -1,
+          step,
+          cost: stepCost(step),
+          keys: step.keys.length,
+        });
+      }
+    }
+    edges.sort((a, b) => a.keys - b.keys);
+    this.screenCache.set(key, edges);
+    return edges;
+  }
+
+  /**
+   * Where a screen command leaves the cursor and the window. `H`, `M` and
+   * `L` go by the window and the desired column alone, not the cursor
+   * line, so they are worked out once for every base that shares those.
+   */
+  private screenRun(
+    state: CursorState,
+    top: number,
+    parsed: { count0: number; command: NormalCommand },
+  ): { to: number; top: number } {
+    const byWindow = WINDOW_COMMANDS.has(parsed.command);
+    const want = state.setCurswant ? state.col : state.curswant;
+    const key = byWindow
+      ? `${parsed.command}${parsed.count0}:${top}:${this.editor.options.startofline ? 0 : want}`
+      : "";
+    const known = byWindow ? this.windowRuns.get(key) : undefined;
+    if (known) return known;
+    const editor = this.editor;
+    editor.cursor = { line: state.line, col: state.col };
+    editor.curswant = state.curswant;
+    editor.setCurswant = state.setCurswant;
+    editor.view = {
+      ...editor.view,
+      topline: top,
+      valid: true,
+      validLine: state.line,
+    };
+    runNormal(editor, parsed);
+    updateTopline(editor);
+    validateCursor(editor);
+    const result = {
+      to: this.baseId({
+        line: editor.cursor.line,
+        col: editor.cursor.col,
+        curswant: editor.curswant,
+        setCurswant: editor.setCurswant,
+        lastFind: null,
+      }),
+      top: editor.view.topline,
+    };
+    if (byWindow) this.windowRuns.set(key, result);
+    return result;
   }
 
   /** Runs one command in the engine. */
@@ -388,8 +661,15 @@ export class MovementSolver {
       const kind = COMMANDS[command].count;
       const length = command.length === 2 ? 2 : 1;
       if (length > most) continue;
-      const limit = Math.min(hintCountLimit(command), countFits(most - length));
-      if (ITERATED.has(command)) {
+      const star = command === "*" || command === "#";
+      const keyword =
+        star && KEYWORD.test(this.lines[state.line]?.slice(state.col) ?? "");
+      const limit = Math.min(
+        hintCountLimit(command),
+        countFits(most - length),
+        star && !keyword ? STAR_COUNT : Infinity,
+      );
+      if (ITERATED.has(command) && (!star || keyword)) {
         // `{count}cmd` is `cmd` from where `{count-1}cmd` ended.
         const seen = new Set<number>([base]);
         let at = base;
@@ -521,10 +801,12 @@ export class MovementSolver {
    */
   explore(start: CursorState, maxKeys: number): Map<number, Reached> {
     const reached = new Map<number, Reached>();
-    const done = new Set<number>();
-    const heap = new MinHeap();
-    const startId =
-      this.baseId(start) * FIND_SLOTS + this.findId(start.lastFind);
+    this.windowed = this.screen.length > 0 && start.topline !== undefined;
+    const startId = this.nodeId(
+      this.baseId(start),
+      this.windowed ? Math.min(start.topline ?? 0, this.untracked - 1) : 0,
+      this.findId(start.lastFind),
+    );
     reached.set(startId, {
       state: this.stateOf(startId),
       cost: 0,
@@ -532,17 +814,41 @@ export class MovementSolver {
       parent: null,
       step: null,
     });
-    heap.push(0, startId);
+    this.walk(reached, [startId], maxKeys, 0);
+    if (this.searches.length > 0) {
+      const landed = this.searchLayer(reached, maxKeys);
+      if (landed.length > 0) this.walk(reached, landed, maxKeys, SEARCHED);
+    }
+    return reached;
+  }
+
+  /**
+   * Dijkstra from the `from` states, which `reached` already holds, along
+   * motion edges. `layer` is added to the ids of the states it reaches.
+   */
+  private walk(
+    reached: Map<number, Reached>,
+    from: readonly number[],
+    maxKeys: number,
+    layer: number,
+  ): void {
+    const done = new Set<number>();
+    const heap = new MinHeap();
+    for (const id of from) heap.push(reached.get(id)?.cost ?? 0, id);
     while (heap.size > 0) {
       const id = heap.pop();
       if (done.has(id)) continue;
       done.add(id);
       const node = reached.get(id);
       if (!node) continue;
-      const base = Math.floor(id / FIND_SLOTS);
-      const slot = id % FIND_SLOTS;
-      const edges = this.baseEdges(base, maxKeys - node.keystrokes);
-      const repeats = slot === 0 ? NO_EDGES : this.repeatEdges(base, slot);
+      const { base, top, slot } = this.parts(id - layer);
+      const most = maxKeys - node.keystrokes;
+      const edges = this.baseEdges(base, most);
+      const tracked = this.windowed && top !== this.untracked;
+      const repeats = [
+        ...(slot === 0 ? NO_EDGES : this.repeatEdges(base, slot)),
+        ...(tracked ? this.screenEdges(base, top) : []),
+      ];
       for (let e = 0; e < edges.length + repeats.length; e++) {
         const edge = e < edges.length ? edges[e] : repeats[e - edges.length];
         if (!edge) continue;
@@ -553,18 +859,22 @@ export class MovementSolver {
           continue;
         }
         const toSlot = edge.find >= 0 ? edge.find : slot;
+        const toTop =
+          keystrokes > TRACKED_KEYS
+            ? this.untracked
+            : (edge.top ?? this.topAfter(top, edge.to));
         if (toSlot !== 0) {
           // Remembering a search is worth at most one key, two for till.
-          const without = reached.get(edge.to * FIND_SLOTS);
+          const without = reached.get(layer + this.nodeId(edge.to, toTop, 0));
           const slack = this.finds[toSlot]?.till ? 2 : 1;
           if (without && without.keystrokes + slack <= keystrokes) continue;
         }
-        const toId = edge.to * FIND_SLOTS + toSlot;
+        const toId = layer + this.nodeId(edge.to, toTop, toSlot);
         const cost = node.cost + edge.cost;
         const known = reached.get(toId);
         if (known && known.cost <= cost) continue;
         reached.set(toId, {
-          state: this.stateOf(toId),
+          state: this.stateOf(toId - layer),
           cost,
           keystrokes,
           parent: id,
@@ -573,7 +883,241 @@ export class MovementSolver {
         heap.push(cost, toId);
       }
     }
-    return reached;
+  }
+
+  /**
+   * The cheapest search to every cursor from the motions' states in
+   * `reached`, added to it one layer up. Returns the ids it added.
+   */
+  private searchLayer(
+    reached: Map<number, Reached>,
+    maxKeys: number,
+  ): number[] {
+    this.patterns ??= new SearchPatterns(this.lines);
+    const patterns = this.patterns;
+    // The cheapest motion state at each cursor, with keys left to search.
+    const best = new Float64Array(patterns.size).fill(Infinity);
+    const bestId = new Array<number>(patterns.size).fill(-1);
+    for (const [id, node] of reached) {
+      if (node.keystrokes + 3 > maxKeys) continue;
+      const at = patterns.index(node.state.line, node.state.col);
+      if (at < 0 || node.cost >= (best[at] ?? Infinity)) continue;
+      best[at] = node.cost;
+      bestId[at] = id;
+    }
+    const cheapest = new RangeMin(best);
+    const added: number[] = [];
+    for (let target = 0; target < patterns.size; target++) {
+      let found: { from: number; cost: number; step: MoveStep } | null = null;
+      for (const command of this.searches) {
+        for (const match of patterns.at(target)) {
+          const from = cheapest.cyclic(
+            command === "/" ? match.before : target + 1,
+            command === "/" ? target : match.after + 1,
+            target,
+          );
+          if (from < 0) continue;
+          const source = reached.get(bestId[from] ?? -1);
+          if (!source) continue;
+          const keys: Key[] = [command, ...Array.from(match.text), "<CR>"];
+          if (source.keystrokes + keys.length > maxKeys) continue;
+          const cost =
+            source.cost +
+            keys.length * KEY_WEIGHT +
+            COMMAND_WEIGHT +
+            COMMANDS[command].rank;
+          if (found && found.cost <= cost) continue;
+          const step: MoveStep = {
+            command,
+            count0: 0,
+            text: match.text,
+            keys,
+            group: "search",
+          };
+          found = { from: bestId[from] ?? -1, cost, step };
+        }
+      }
+      if (!found) continue;
+      const { line, col } = patterns.position(target);
+      const source = reached.get(found.from);
+      if (!source) continue;
+      const toBase = this.baseId(placedCursor(line, col));
+      const keystrokes = source.keystrokes + found.step.keys.length;
+      const toTop =
+        keystrokes > TRACKED_KEYS
+          ? this.untracked
+          : this.topAfter(source.state.topline ?? this.untracked, toBase);
+      const id = SEARCHED + this.nodeId(toBase, toTop, 0);
+      reached.set(id, {
+        state: this.stateOf(id - SEARCHED),
+        cost: found.cost,
+        keystrokes,
+        parent: found.from,
+        step: found.step,
+      });
+      added.push(id);
+    }
+    return added;
+  }
+}
+
+/** A text a search can look for, and where it matches. */
+interface PatternMatch {
+  readonly text: string;
+  /**
+   * The match before this one, in cursor order, wrapping around the
+   * buffer. The same match when it is the only one.
+   */
+  readonly before: number;
+  /** The match after this one, likewise. */
+  readonly after: number;
+}
+
+/**
+ * Characters a pattern can hold as they are: no backslash, `/`, `?` and
+ * nothing 'magic' gives a meaning to.
+ */
+const LITERAL = /^[^\\/?.*[\]~^$\s]+$/u;
+
+/**
+ * Every literal text up to `MAX_PATTERN` characters at every cursor of a
+ * text, with its neighbouring matches. Cursors are numbered in buffer order.
+ */
+class SearchPatterns {
+  private readonly cells: { line: number; col: number }[] = [];
+  private readonly ids = new Map<string, number>();
+  private readonly matches: PatternMatch[][] = [];
+
+  constructor(lines: readonly string[]) {
+    lines.forEach((text, line) => {
+      if (text === "") this.cells.push({ line, col: 0 });
+      for (let col = 0; col < text.length; col = nextCol(text, col))
+        this.cells.push({ line, col });
+    });
+    this.cells.forEach((cell, i) =>
+      this.ids.set(`${cell.line}:${cell.col}`, i),
+    );
+    const starts = new Map<string, number[]>();
+    this.cells.forEach(({ line, col }, i) => {
+      const text = lines[line] ?? "";
+      let end = col;
+      for (let length = 1; length <= MAX_PATTERN; length++) {
+        if (end >= text.length) break;
+        end = nextCol(text, end);
+        const pattern = text.slice(col, end);
+        if (!LITERAL.test(pattern)) break;
+        const list = starts.get(pattern) ?? [];
+        list.push(i);
+        starts.set(pattern, list);
+      }
+    });
+    this.matches = this.cells.map(() => []);
+    for (const [text, list] of starts) {
+      if (this.overlaps(text, list)) continue;
+      list.forEach((at, k) => {
+        this.matches[at]?.push({
+          text,
+          before: list[(k - 1 + list.length) % list.length] ?? at,
+          after: list[(k + 1) % list.length] ?? at,
+        });
+      });
+    }
+    // Shorter texts first: cheaper, so later ones rarely win.
+    for (const list of this.matches)
+      list.sort((a, b) => a.text.length - b.text.length);
+  }
+
+  /** True when two matches of `text` share characters. */
+  private overlaps(text: string, list: readonly number[]): boolean {
+    for (let k = 1; k < list.length; k++) {
+      const a = this.cells[list[k - 1] ?? 0];
+      const b = this.cells[list[k] ?? 0];
+      if (a && b && a.line === b.line && b.col < a.col + text.length)
+        return true;
+    }
+    return false;
+  }
+
+  get size(): number {
+    return this.cells.length;
+  }
+
+  index(line: number, col: number): number {
+    return this.ids.get(`${line}:${col}`) ?? -1;
+  }
+
+  position(index: number): { line: number; col: number } {
+    return this.cells[index] ?? { line: 0, col: 0 };
+  }
+
+  at(index: number): readonly PatternMatch[] {
+    return this.matches[index] ?? [];
+  }
+}
+
+/** The cheapest of any range of a fixed array (a sparse table). */
+class RangeMin {
+  private readonly table: Int32Array[] = [];
+
+  constructor(private readonly values: Float64Array) {
+    const n = values.length;
+    const first = new Int32Array(n);
+    for (let i = 0; i < n; i++) first[i] = i;
+    this.table.push(first);
+    for (let span = 1; 2 * span <= n; span *= 2) {
+      const prev = this.table[this.table.length - 1] ?? first;
+      const next = new Int32Array(n - 2 * span + 1);
+      for (let i = 0; i < next.length; i++)
+        next[i] = this.better(prev[i] ?? 0, prev[i + span] ?? 0);
+      this.table.push(next);
+    }
+  }
+
+  private better(a: number, b: number): number {
+    return (this.values[b] ?? Infinity) < (this.values[a] ?? Infinity) ? b : a;
+  }
+
+  /** The index of the cheapest of `from` to `to` inclusive, or -1. */
+  private range(from: number, to: number): number {
+    if (from > to) return -1;
+    const level = Math.floor(Math.log2(to - from + 1));
+    const row = this.table[level];
+    if (!row) return -1;
+    const found = this.better(row[from] ?? 0, row[to - (1 << level) + 1] ?? 0);
+    return (this.values[found] ?? Infinity) === Infinity ? -1 : found;
+  }
+
+  /**
+   * The cheapest index from `from` up to before `to`, wrapping around the
+   * end, never `skip`. When `from` is `to` that is every index but `skip`.
+   */
+  cyclic(from: number, to: number, skip: number): number {
+    const n = this.values.length;
+    const a = ((from % n) + n) % n;
+    const b = ((to % n) + n) % n;
+    const parts: [number, number][] =
+      a < b
+        ? [[a, b - 1]]
+        : [
+            [a, n - 1],
+            [0, b - 1],
+          ];
+    let found = -1;
+    for (const [lo, hi] of parts) {
+      // Split around `skip`, which a search from there would not leave.
+      const pieces: [number, number][] =
+        skip >= lo && skip <= hi
+          ? [
+              [lo, skip - 1],
+              [skip + 1, hi],
+            ]
+          : [[lo, hi]];
+      for (const [x, y] of pieces) {
+        const i = this.range(x, y);
+        if (i >= 0 && (found < 0 || this.better(found, i) === i)) found = i;
+      }
+    }
+    return found;
   }
 }
 

@@ -29,9 +29,9 @@ import {
   type Session,
 } from "@/tasks/session";
 import type { Resolved } from "@/tasks/stream";
-import { regionOf, type Task } from "@/tasks/task";
-import type { Key, Position } from "@/vim";
-import { Buffer, type MarkKind } from "./Buffer";
+import { regionOf, type Task, type TaskStart } from "@/tasks/task";
+import type { Key } from "@/vim";
+import { Buffer, type Mark } from "./Buffer";
 import { lineDiffs } from "./diffView";
 import { idleNotice } from "./idle";
 import { HintStrip } from "./HintStrip";
@@ -57,7 +57,7 @@ type Action =
   | {
       type: "resolved";
       index: number;
-      from: Position;
+      from: TaskStart;
       result: Resolved | null;
     }
   | { type: "error"; noTask: boolean }
@@ -97,7 +97,12 @@ function reducer(state: RunState, action: Action): RunState {
 
 function init(settings: Settings): RunState {
   return {
-    session: newSession(settings.test, settings.groups, settings.hints),
+    session: newSession(
+      settings.test,
+      settings.groups,
+      settings.hints,
+      settings.flavor,
+    ),
     now: 0,
     error: settings.groups.length === 0 ? { noTask: true } : null,
   };
@@ -169,6 +174,7 @@ export function TestRunner({
       type: "start",
       session: id,
       groups: settings.groups,
+      flavor: settings.flavor,
       seed: Math.floor(Math.random() * 2 ** 32),
       count,
       document: makeDocument,
@@ -198,7 +204,7 @@ export function TestRunner({
   useEffect(() => {
     if (sessionRef.current === 0) return;
     for (const { index, from } of resolving) {
-      const key = `${index}:${from.line}:${from.col}`;
+      const key = `${index}:${from.line}:${from.col}:${from.topline}`;
       const task = tasks[index];
       if (!task || sentRef.current.has(key)) continue;
       sentRef.current.add(key);
@@ -274,19 +280,29 @@ export function TestRunner({
   }, [focus, onRestart, captureRef]);
 
   const task = currentTask(session);
-  const marks = new Map<string, MarkKind>();
+  const marks = new Map<string, Mark>();
   if (isDocument && task) {
     // The cells still to come on this text, up to the next edit. Regions
-    // would overlap, so each one shows in its turn.
+    // would overlap, so each one shows in its turn, and so do trips.
     for (const upcoming of session.tasks.slice(session.index + 1)) {
       if (!sameLines(upcoming.lines, task.lines)) break;
       if (upcoming.kind === "edit") break;
-      if (upcoming.kind === "select") continue;
-      marks.set(`${upcoming.target.line}:${upcoming.target.col}`, "upcoming");
+      if (upcoming.kind !== "move") continue;
+      const { line, col } = upcoming.target;
+      marks.set(`${line}:${col}`, { kind: "upcoming" });
     }
   }
   if (task?.kind === "move") {
-    marks.set(`${task.target.line}:${task.target.col}`, "target");
+    marks.set(`${task.target.line}:${task.target.col}`, { kind: "target" });
+  }
+  if (task?.kind === "trip") {
+    // A cell visited twice shows the number of its next visit.
+    task.targets.forEach(({ line, col }, i) => {
+      const key = `${line}:${col}`;
+      if (i < session.visited || marks.has(key)) return;
+      const kind = i === session.visited ? "target" : "upcoming";
+      marks.set(key, { kind, label: String(i + 1) });
+    });
   }
   const editorLines = session.editor?.lines;
   const goal = task && editorLines ? regionOf(task, editorLines) : null;

@@ -356,6 +356,28 @@ for evil, in the superlative degree of comparison only.
   },
 ];
 
+/**
+ * The 'commentstring' Neovim's filetype plugins set for each language, which
+ * `gc` comments with. Prose gets a shell-style one, so it can be commented
+ * too.
+ */
+const COMMENTSTRINGS: Readonly<Record<string, string>> = {
+  c: "/* %s */",
+  cpp: "// %s",
+  go: "// %s",
+  html: "<!-- %s -->",
+  javascript: "// %s",
+  jsx: "// %s",
+  python: "# %s",
+  rust: "// %s",
+  typescript: "// %s",
+  english: "# %s",
+};
+
+export function commentstring(language: string): string {
+  return COMMENTSTRINGS[language] ?? "";
+}
+
 /** What a text offers, for picking one that suits the selected skills. */
 export interface TextFeatures {
   /** Bracket pairs for `%`. */

@@ -1,8 +1,8 @@
 /** Messages between the page and the task worker. */
 import type { GroupId } from "@/skills/catalog";
 import type { Resolved } from "@/tasks/stream";
-import type { Task } from "@/tasks/task";
-import type { Position } from "@/vim";
+import type { Task, TaskStart } from "@/tasks/task";
+import type { Flavor } from "@/vim";
 
 export type WorkerRequest =
   /** Starts a new stream, replacing any other. */
@@ -10,6 +10,7 @@ export type WorkerRequest =
       readonly type: "start";
       readonly session: number;
       readonly groups: readonly GroupId[];
+      readonly flavor: Flavor;
       readonly seed: number;
       /** Tasks to make right away. */
       readonly count: number;
@@ -24,7 +25,7 @@ export type WorkerRequest =
       readonly session: number;
       readonly index: number;
       readonly task: Task;
-      readonly from: Position;
+      readonly from: TaskStart;
     };
 
 export type WorkerResponse =
@@ -37,7 +38,7 @@ export type WorkerResponse =
       readonly type: "resolved";
       readonly session: number;
       readonly index: number;
-      readonly from: Position;
+      readonly from: TaskStart;
       /** Null when no solution fits; the task keeps its old hint. */
       readonly result: Resolved | null;
     }

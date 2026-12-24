@@ -58,12 +58,18 @@ function Cursor({
 /** How a cell is highlighted: the current target, or one still to come. */
 export type MarkKind = "target" | "upcoming";
 
+/** A marked cell, numbered when the targets are visited in order. */
+export interface Mark {
+  readonly kind: MarkKind;
+  readonly label?: string;
+}
+
 /** Marked cells, keyed by `line:col`. */
-export type Marks = ReadonlyMap<string, MarkKind>;
+export type Marks = ReadonlyMap<string, Mark>;
 
 /** The highlights on one cell. */
 interface Highlight {
-  readonly mark: MarkKind | undefined;
+  readonly mark: Mark | undefined;
   /** Part of the region a task asks to select. */
   readonly region: boolean;
   /** Part of the live selection. */
@@ -83,14 +89,16 @@ function Highlighted({
   children: ReactNode;
 }) {
   const classes = [
-    ...(mark ? ["mark", mark] : []),
+    ...(mark ? ["mark", mark.kind] : []),
+    ...(mark?.label ? ["numbered"] : []),
     ...(region ? ["region"] : []),
     ...(selected ? ["selected"] : []),
   ];
   return (
     <span
       className={classes.join(" ")}
-      data-testid={mark}
+      data-testid={mark?.kind}
+      data-label={mark?.label}
       data-line={line}
       data-col={col}
     >
@@ -148,7 +156,7 @@ function LineText({
   cursorCol: number | null;
   cursorStyle: CursorStyle;
   tabstop: number;
-  marks: ReadonlyMap<number, MarkKind> | undefined;
+  marks: ReadonlyMap<number, Mark> | undefined;
   region: SelectedRow | undefined;
   selected: SelectedRow | undefined;
   diff: LineDiff | undefined;
@@ -346,11 +354,11 @@ export function Buffer({
   flash?: number;
 }) {
   const { lines, cursor, mode } = state;
-  const byLine = new Map<number, Map<number, MarkKind>>();
-  for (const [key, kind] of marks ?? []) {
+  const byLine = new Map<number, Map<number, Mark>>();
+  for (const [key, mark] of marks ?? []) {
     const [line = 0, col = 0] = key.split(":").map(Number);
-    const row = byLine.get(line) ?? new Map<number, MarkKind>();
-    row.set(col, kind);
+    const row = byLine.get(line) ?? new Map<number, Mark>();
+    row.set(col, mark);
     byLine.set(line, row);
   }
   const { tabstop } = state.options;

@@ -3,7 +3,7 @@
  * engine command belongs to. The skill picker, blocking, the solver and the
  * hints all read from here.
  */
-import type { NormalCommand } from "@/vim";
+import type { Flavor, NormalCommand } from "@/vim";
 
 export type CategoryId =
   | "movement"
@@ -25,9 +25,13 @@ export type GroupId =
   | "line-jumps"
   | "sentences-paragraphs"
   | "matching-pair"
+  | "search"
+  | "screen-scrolling"
+  | "marks-jumplist"
   | "insert-append"
   | "open-line"
   | "insert-editing"
+  | "insert-put"
   | "single-chars"
   | "replace-mode"
   | "delete-operator"
@@ -46,7 +50,11 @@ export type GroupId =
   | "visual-char"
   | "visual-line"
   | "visual-block"
-  | "visual-extras";
+  | "visual-extras"
+  | "named-registers"
+  | "macros"
+  | "commenting"
+  | "neovim-mappings";
 
 export interface SkillGroup {
   readonly id: GroupId;
@@ -57,6 +65,8 @@ export interface SkillGroup {
   readonly section: string;
   /** The keys listed next to the group, in vim notation. */
   readonly keys: readonly string[];
+  /** Only Neovim has the group, by its default mappings. */
+  readonly neovimOnly?: true;
 }
 
 export interface Category {
@@ -71,6 +81,8 @@ export const CATEGORIES: readonly Category[] = [
   { id: "editing", name: "editing" },
   { id: "text-objects", name: "text objects" },
   { id: "visual", name: "visual" },
+  { id: "registers", name: "registers and macros" },
+  { id: "neovim", name: "neovim defaults" },
 ];
 
 /** Groups in catalog order. Later milestones add the rest of the plan's catalog. */
@@ -132,6 +144,40 @@ export const GROUPS: readonly SkillGroup[] = [
     keys: ["%"],
   },
   {
+    id: "search",
+    category: "movement",
+    name: "search",
+    section: "search and jumps",
+    keys: ["/", "?", "n", "N", "*", "#"],
+  },
+  {
+    id: "marks-jumplist",
+    category: "movement",
+    name: "marks and jumplist",
+    section: "search and jumps",
+    keys: ["m{a-z}", "'{a-z}", "`{a-z}", "''", "``", "<C-o>", "<C-i>"],
+  },
+  {
+    id: "screen-scrolling",
+    category: "movement",
+    name: "screen and scrolling",
+    section: "screen",
+    keys: [
+      "H",
+      "M",
+      "L",
+      "<C-d>",
+      "<C-u>",
+      "<C-f>",
+      "<C-b>",
+      "<C-e>",
+      "<C-y>",
+      "zz",
+      "zt",
+      "zb",
+    ],
+  },
+  {
     id: "insert-append",
     category: "insertion",
     name: "insert and append",
@@ -151,6 +197,13 @@ export const GROUPS: readonly SkillGroup[] = [
     name: "insert-mode editing",
     section: "in insert mode",
     keys: ["<C-w>", "<C-u>", "<C-h>"],
+  },
+  {
+    id: "insert-put",
+    category: "insertion",
+    name: "insert-mode put",
+    section: "in insert mode",
+    keys: ["<C-r>{reg}"],
   },
   {
     id: "delete-operator",
@@ -285,6 +338,36 @@ export const GROUPS: readonly SkillGroup[] = [
     section: "adjust",
     keys: ["o", "gv"],
   },
+  {
+    id: "named-registers",
+    category: "registers",
+    name: "named registers",
+    section: "registers",
+    keys: ['"a-"z', '"A-"Z', '"0', '"_'],
+  },
+  {
+    id: "macros",
+    category: "registers",
+    name: "macros",
+    section: "macros",
+    keys: ["q{reg}", "@{reg}", "@@"],
+  },
+  {
+    id: "commenting",
+    category: "neovim",
+    name: "commenting",
+    section: "comments",
+    keys: ["gc{motion}", "gcc"],
+    neovimOnly: true,
+  },
+  {
+    id: "neovim-mappings",
+    category: "neovim",
+    name: "neovim mappings",
+    section: "mappings",
+    keys: ["Q"],
+    neovimOnly: true,
+  },
 ];
 
 const BY_ID = new Map(GROUPS.map((group) => [group.id, group]));
@@ -311,6 +394,8 @@ export type CountKind =
   | "amount"
   /** The count is a size to select, or a multiple of the last one (`3V`). */
   | "size"
+  /** The count sets an option for later commands (`5<C-d>` sets 'scroll'). */
+  | "option"
   /** The count does nothing (`0` cannot take one, `^` ignores it). */
   | "none";
 
@@ -322,6 +407,11 @@ export interface CommandInfo {
    * `l`. Allowed with its group, but never used in hints.
    */
   readonly alias?: true;
+  /**
+   * Only changes the view (`zz`, `<C-e>`). Allowed with its group, but no
+   * task asks for it and hints never use it.
+   */
+  readonly viewOnly?: true;
   readonly count: CountKind;
   /** The count moves by lines, which relative line numbers show (`5j`). */
   readonly countsLines?: true;
@@ -344,11 +434,17 @@ export const MAX_SIGHTED_COUNT = 9;
  * The largest count hints use with `command`. A percentage cannot be read off
  * the screen, so hints never count `%`. Nor do they count `v`, `V` and
  * `<C-v>`: after any change to a selection, `3V` selects three times as many
- * lines as that change did, so it is no habit to learn.
+ * lines as that change did, so it is no habit to learn. Nor `<C-d>` and
+ * `<C-u>`, whose count changes how far every later one scrolls.
  */
 export function hintCountLimit(command: NormalCommand): number {
   const info = COMMANDS[command];
-  if (info.count === "percent" || info.count === "size") return 0;
+  if (
+    info.count === "percent" ||
+    info.count === "size" ||
+    info.count === "option"
+  )
+    return 0;
   return info.count === "repeat" && !info.countsLines
     ? MAX_SIGHTED_COUNT
     : Infinity;
@@ -434,48 +530,73 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   "{": { group: "sentences-paragraphs", count: "repeat", rank: 3 },
   "}": { group: "sentences-paragraphs", count: "repeat", rank: 3 },
   "%": { group: "matching-pair", count: "percent", rank: 4 },
-  // Marks and jumps get their group with their tasks.
-  "'": { group: null, count: "none", rank: 3 },
-  "`": { group: null, count: "none", rank: 3 },
-  "g'": { group: null, count: "none", rank: 5 },
-  "g`": { group: null, count: "none", rank: 5 },
-  m: { group: null, count: "none", rank: 2 },
-  "<C-o>": { group: null, count: "repeat", rank: 3 },
-  "<Tab>": { group: null, count: "repeat", rank: 3 },
-  // Screen motions and scrolling get their group with their tasks.
-  H: { group: null, count: "repeat", countsLines: true, rank: 3 },
-  M: { group: null, count: "none", rank: 3 },
-  L: { group: null, count: "repeat", countsLines: true, rank: 3 },
-  "<C-e>": { group: null, count: "repeat", countsLines: true, rank: 4 },
-  "<C-y>": { group: null, count: "repeat", countsLines: true, rank: 4 },
-  "<C-d>": { group: null, count: "repeat", countsLines: true, rank: 3 },
-  "<C-u>": { group: null, count: "repeat", countsLines: true, rank: 3 },
-  "<C-f>": { group: null, count: "repeat", rank: 3 },
-  "<C-b>": { group: null, count: "repeat", rank: 3 },
-  zt: { group: null, count: "line", rank: 3 },
-  zz: { group: null, count: "line", rank: 3 },
-  zb: { group: null, count: "line", rank: 3 },
-  "z<CR>": { group: null, count: "line", rank: 5 },
-  "z.": { group: null, count: "line", rank: 5 },
-  "z-": { group: null, count: "line", rank: 5 },
-  "z+": { group: null, count: "line", rank: 6 },
-  "z^": { group: null, count: "line", rank: 6 },
-  // Searches get their group with their tasks.
-  "/": { group: null, count: "repeat", rank: 3 },
-  "?": { group: null, count: "repeat", rank: 3 },
-  n: { group: null, count: "repeat", rank: 3 },
-  N: { group: null, count: "repeat", rank: 3 },
-  "*": { group: null, count: "repeat", rank: 3 },
-  "#": { group: null, count: "repeat", rank: 3 },
-  "g*": { group: null, count: "repeat", rank: 4 },
-  "g#": { group: null, count: "repeat", rank: 4 },
+  "'": { group: "marks-jumplist", count: "none", rank: 3 },
+  "`": { group: "marks-jumplist", count: "none", rank: 3 },
+  "g'": { group: "marks-jumplist", alias: true, count: "none", rank: 9 },
+  "g`": { group: "marks-jumplist", alias: true, count: "none", rank: 9 },
+  m: { group: "marks-jumplist", count: "none", rank: 2 },
+  "<C-o>": { group: "marks-jumplist", count: "repeat", rank: 3 },
+  "<Tab>": { group: "marks-jumplist", count: "repeat", rank: 3 },
+  H: {
+    group: "screen-scrolling",
+    count: "repeat",
+    countsLines: true,
+    rank: 3,
+  },
+  M: { group: "screen-scrolling", count: "none", rank: 3 },
+  L: {
+    group: "screen-scrolling",
+    count: "repeat",
+    countsLines: true,
+    rank: 3,
+  },
+  "<C-d>": { group: "screen-scrolling", count: "option", rank: 3 },
+  "<C-u>": { group: "screen-scrolling", count: "option", rank: 3 },
+  "<C-f>": { group: "screen-scrolling", count: "repeat", rank: 3 },
+  "<C-b>": { group: "screen-scrolling", count: "repeat", rank: 3 },
+  "<C-e>": {
+    group: "screen-scrolling",
+    viewOnly: true,
+    count: "repeat",
+    countsLines: true,
+    rank: 4,
+  },
+  "<C-y>": {
+    group: "screen-scrolling",
+    viewOnly: true,
+    count: "repeat",
+    countsLines: true,
+    rank: 4,
+  },
+  zt: { group: "screen-scrolling", viewOnly: true, count: "line", rank: 3 },
+  zz: { group: "screen-scrolling", viewOnly: true, count: "line", rank: 3 },
+  zb: { group: "screen-scrolling", viewOnly: true, count: "line", rank: 3 },
+  "z<CR>": {
+    group: "screen-scrolling",
+    viewOnly: true,
+    count: "line",
+    rank: 5,
+  },
+  "z.": { group: "screen-scrolling", viewOnly: true, count: "line", rank: 5 },
+  "z-": { group: "screen-scrolling", viewOnly: true, count: "line", rank: 5 },
+  "z+": { group: "screen-scrolling", viewOnly: true, count: "line", rank: 6 },
+  "z^": { group: "screen-scrolling", viewOnly: true, count: "line", rank: 6 },
+  "/": { group: "search", count: "repeat", rank: 3 },
+  "?": { group: "search", count: "repeat", rank: 3 },
+  n: { group: "search", count: "repeat", rank: 3 },
+  N: { group: "search", count: "repeat", rank: 3 },
+  "*": { group: "search", count: "repeat", rank: 3 },
+  "#": { group: "search", count: "repeat", rank: 3 },
+  // Partial-word versions of `*` and `#`, which hints leave out.
+  "g*": { group: "search", alias: true, count: "repeat", rank: 9 },
+  "g#": { group: "search", alias: true, count: "repeat", rank: 9 },
+  // Clears the search highlight: harmless, so always allowed.
   "<C-l>": { group: null, count: "none", rank: 5 },
-  // Commenting gets its group with its tasks.
-  gc: { group: null, count: "repeat", rank: 3 },
-  // Macros get their group with their tasks.
-  q: { group: null, count: "none", rank: 3 },
-  "@": { group: null, count: "repeat", rank: 3 },
-  Q: { group: null, count: "repeat", rank: 4 },
+  gc: { group: "commenting", count: "repeat", rank: 3 },
+  q: { group: "macros", count: "none", rank: 3 },
+  "@": { group: "macros", count: "repeat", rank: 3 },
+  Q: { group: "neovim-mappings", count: "repeat", rank: 4 },
+  '"': { group: "named-registers", count: "none", rank: 2 },
   i: { group: "insert-append", count: "repeat", rank: 2 },
   a: { group: "insert-append", count: "repeat", rank: 2 },
   I: { group: "insert-append", count: "repeat", rank: 2 },
@@ -558,7 +679,25 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   "i_<C-w>": { group: "insert-editing", count: "none", rank: 1 },
   "i_<C-u>": { group: "insert-editing", count: "none", rank: 1 },
   "i_<C-h>": { group: "insert-editing", count: "none", rank: 1 },
+  "i_<C-r>": { group: "insert-put", count: "none", rank: 2 },
 };
+
+/** True for a command hints may use: no alias, and not only the view. */
+export function hintable(command: NormalCommand): boolean {
+  const info = COMMANDS[command];
+  return info.alias !== true && info.viewOnly !== true;
+}
+
+/**
+ * The selected groups the flavor has: Vim has none of Neovim's default
+ * mappings.
+ */
+export function flavorGroups(
+  groups: readonly GroupId[],
+  flavor: Flavor,
+): GroupId[] {
+  return groups.filter((g) => flavor === "neovim" || !group(g).neovimOnly);
+}
 
 /** The commands of the given groups, plus those that are always allowed. */
 export function allowedCommands(

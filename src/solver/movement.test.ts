@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CORPUS } from "@/content/corpus";
+import { LONG_CORPUS } from "@/content/long";
 import {
   COMMANDS,
   PRACTICE_GROUPS,
@@ -9,6 +10,7 @@ import {
 } from "@/skills/catalog";
 import {
   createState,
+  flavorOptions,
   step,
   type EditorState,
   type Key,
@@ -157,6 +159,47 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
         expect(plan.keystrokes).toBe(
           plan.steps.reduce((n, s) => n + s.keys.length, 0),
         );
+      }
+    }
+  });
+
+  it("keeps the window for hints that scroll on a long text", () => {
+    const lines = LONG_CORPUS[0]?.lines ?? [];
+    const groups: GroupId[] = [
+      "basic-movement",
+      "line-jumps",
+      "screen-scrolling",
+      "search",
+    ];
+    const allowed = allowedCommands(groups);
+    for (const flavor of ["neovim", "vim"] as const) {
+      const options = flavorOptions({ flavor });
+      const solver = new MovementSolver(lines, allowed, options);
+      for (const [line, top] of [
+        [40, 30],
+        [5, 0],
+        [70, 60],
+      ] as const) {
+        const reached = solver.explore(placedCursor(line, 3, top), 5);
+        let screens = 0;
+        for (const [pos, key] of bestByPosition(reached)) {
+          const plan = planTo(reached, key);
+          let state = createState(lines, { line, col: 3 }, options, top);
+          for (const s of plan.steps) {
+            for (const k of s.keys) {
+              const result = step(state, k, (c) => allowed.has(c));
+              expect(result.blocked).toBeNull();
+              state = result.state;
+            }
+          }
+          const where = `${flavor} ${line}/${top}: ${plan.steps.map((s) => s.keys.join("")).join(" ")}`;
+          expect(`${state.cursor.line}:${state.cursor.col}`, where).toBe(pos);
+          const node = reached.get(key);
+          if (node?.state.topline !== undefined)
+            expect(state.view.topline, where).toBe(node.state.topline);
+          if (plan.steps.some((s) => s.group === "screen-scrolling")) screens++;
+        }
+        expect(screens).toBeGreaterThan(0);
       }
     }
   });

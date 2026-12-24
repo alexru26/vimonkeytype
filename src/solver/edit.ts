@@ -18,7 +18,12 @@
  * Ties between solutions of the same length go to the one with fewer
  * commands, then to the lower total preference rank, as for movement.
  */
-import { COMMANDS, hintCountLimit, type GroupId } from "@/skills/catalog";
+import {
+  COMMANDS,
+  hintCountLimit,
+  type GroupId,
+  hintable,
+} from "@/skills/catalog";
 import {
   MOTIONS,
   OPERATORS,
@@ -128,6 +133,21 @@ const MAX_ERASE_KEYS = 6;
 /** Characters of context that place typed text in the target. */
 const CONTEXT = 6;
 const FIND_MOTIONS = new Set<string>(["f", "F", "t", "T"]);
+/**
+ * Motions operators never take in plans: searches and marks need text the
+ * plans do not type, and `H`, `M` and `L` a window they do not keep.
+ */
+const UNPLANNED_MOTIONS = new Set<string>([
+  "/",
+  "?",
+  "n",
+  "N",
+  "'",
+  "`",
+  "H",
+  "M",
+  "L",
+]);
 const INSERTS = new Set<string>(["i", "a", "I", "A", "o", "O", "R"]);
 
 /** A move step as a plan step. */
@@ -504,7 +524,7 @@ const MAX_TEXTS = 12;
  * solved once and shared by every search on it.
  */
 export class EditSolver {
-  private readonly options: EditorOptions | undefined;
+  readonly options: EditorOptions | undefined;
   private readonly allowed: ReadonlySet<NormalCommand>;
   private readonly operators: string[];
   private readonly motions: string[];
@@ -526,11 +546,15 @@ export class EditSolver {
     this.allowed = allowed;
     this.options = options;
     const usable = (c: string) =>
-      allowed.has(c as NormalCommand) &&
-      COMMANDS[c as NormalCommand].alias !== true;
+      allowed.has(c as NormalCommand) && hintable(c as NormalCommand);
     this.operators = OPERATORS.filter(usable);
     this.motions = MOTIONS.filter(
-      (m) => usable(m) && !FIND_MOTIONS.has(m) && m !== ";" && m !== ",",
+      (m) =>
+        usable(m) &&
+        !FIND_MOTIONS.has(m) &&
+        !UNPLANNED_MOTIONS.has(m) &&
+        m !== ";" &&
+        m !== ",",
     );
     this.finds = MOTIONS.filter((m) => usable(m) && FIND_MOTIONS.has(m));
     this.objects = TEXT_OBJECTS.filter(usable);

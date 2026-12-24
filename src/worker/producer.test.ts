@@ -24,6 +24,7 @@ describe("TaskProducer", () => {
     const { producer, posted, queue, drain } = harness();
     producer.handle({
       type: "start",
+      flavor: "neovim",
       session: 1,
       groups: ["basic-movement"],
       seed: 1,
@@ -45,6 +46,7 @@ describe("TaskProducer", () => {
     const start = (session: number) =>
       producer.handle({
         type: "start",
+        flavor: "neovim",
         session,
         groups: ["basic-movement"],
         seed: session,
@@ -63,6 +65,7 @@ describe("TaskProducer", () => {
     const { producer, posted, drain } = harness();
     producer.handle({
       type: "start",
+      flavor: "neovim",
       session: 4,
       groups: ["word-motions"],
       seed: 3,
@@ -83,6 +86,7 @@ describe("TaskProducer", () => {
       const start = (session: number, groups: GroupId[]) =>
         producer.handle({
           type: "start",
+          flavor: "neovim",
           session,
           groups,
           seed: session,
@@ -119,6 +123,7 @@ describe("TaskProducer", () => {
     const { producer, posted, queue, drain } = harness();
     producer.handle({
       type: "start",
+      flavor: "neovim",
       session: 6,
       groups: ["basic-movement", "word-motions"],
       seed: 2,
@@ -131,7 +136,7 @@ describe("TaskProducer", () => {
     expect(task).toBeDefined();
     if (!task) return;
     producer.handle({ type: "more", session: 6, count: 1 });
-    const from = { line: task.start.line, col: 0 };
+    const from = { line: task.start.line, col: 0, topline: 0 };
     producer.handle({ type: "resolve", session: 6, index: 0, task, from });
     queue.shift()?.();
     const answer = posted[1];
@@ -148,6 +153,7 @@ describe("TaskProducer", () => {
     const { producer, posted, drain } = harness();
     producer.handle({
       type: "start",
+      flavor: "neovim",
       session: 7,
       groups: ["word-objects", "dot-repeat"],
       seed: 1,
@@ -164,6 +170,7 @@ describe("TaskProducer", () => {
     const { producer, posted, drain } = harness();
     producer.handle({
       type: "start",
+      flavor: "neovim",
       session: 5,
       groups: [],
       seed: 1,

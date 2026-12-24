@@ -12,7 +12,12 @@
  * a text object after a motion, and going both ways from the middle of the
  * region (`v`, a motion, `o`, a motion) after a movement.
  */
-import { COMMANDS, hintCountLimit, type GroupId } from "@/skills/catalog";
+import {
+  COMMANDS,
+  hintCountLimit,
+  type GroupId,
+  hintable,
+} from "@/skills/catalog";
 import {
   TEXT_OBJECTS,
   VISUAL_MODES,
@@ -131,7 +136,7 @@ const MAX_TEXTS = 4;
 
 /** Solves selections with one set of allowed commands. */
 export class SelectionSolver {
-  private readonly options: EditorOptions;
+  readonly options: EditorOptions;
   private readonly modes: readonly NormalCommand[];
   private readonly objects: readonly string[];
   private readonly movers = new TextCache(
@@ -146,9 +151,7 @@ export class SelectionSolver {
   ) {
     this.options = options;
     this.modes = VISUAL_MODES.filter((m) => allowed.has(m));
-    this.objects = TEXT_OBJECTS.filter(
-      (o) => allowed.has(o) && COMMANDS[o].alias !== true,
-    );
+    this.objects = TEXT_OBJECTS.filter((o) => allowed.has(o) && hintable(o));
   }
 
   private movement(lines: readonly string[]): MovementSolver {
