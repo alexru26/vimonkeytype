@@ -18,6 +18,7 @@
  * Ties between solutions of the same length go to the one with fewer
  * commands, then to the lower total preference rank, as for movement.
  */
+import { MAX_LINES } from "@/content/corpus";
 import {
   COMMANDS,
   hintCountLimit,
@@ -513,11 +514,23 @@ interface Expansion {
 /** The most commands one solve may run, so no search can hang a task. */
 const MAX_RUNS = 400_000;
 
+/** A cache of movement solvers for texts, for `EditSolver`. */
+export function movementCache(
+  allowed: ReadonlySet<NormalCommand>,
+  options?: EditorOptions,
+): TextCache<MovementSolver> {
+  return new TextCache(
+    MAX_TEXT_LINES,
+    (lines) => new MovementSolver(lines, allowed, options),
+  );
+}
+
 /**
- * Texts whose movement is kept: enough for the tasks made ahead and the one
- * being typed, which may be solved again.
+ * Lines of text whose movement is kept: enough for the tasks made ahead and
+ * the one being typed, which may be solved again. A dozen short texts, or a
+ * couple of long ones.
  */
-const MAX_TEXTS = 12;
+const MAX_TEXT_LINES = 12 * MAX_LINES;
 
 /**
  * Solves edits with one set of allowed commands. Movement on each text is
@@ -533,18 +546,24 @@ export class EditSolver {
   private readonly singles: string[];
   private readonly eraseKeys: Key[];
   private readonly puts: boolean;
-  private readonly movers = new TextCache(
-    MAX_TEXTS,
-    (lines) => new MovementSolver(lines, this.allowed, this.options),
-  );
+  private readonly movers: TextCache<MovementSolver>;
   private readonly emptyRegisters: Registers;
   private runs = 0;
   private maxRuns = MAX_RUNS;
   private readonly templateCache = new WeakMap<Spot, Template[]>();
 
-  constructor(allowed: ReadonlySet<NormalCommand>, options?: EditorOptions) {
+  /**
+   * `movers` can be shared by solvers with the same commands whose options
+   * differ only in what movement never reads, such as 'commentstring'.
+   */
+  constructor(
+    allowed: ReadonlySet<NormalCommand>,
+    options?: EditorOptions,
+    movers = movementCache(allowed, options),
+  ) {
     this.allowed = allowed;
     this.options = options;
+    this.movers = movers;
     const usable = (c: string) =>
       allowed.has(c as NormalCommand) && hintable(c as NormalCommand);
     this.operators = OPERATORS.filter(usable);

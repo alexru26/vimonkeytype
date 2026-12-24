@@ -141,7 +141,13 @@ const WANT_READERS = new Set<NormalCommand>([
 ]);
 const FIND_COMMANDS = new Set<NormalCommand>(["f", "F", "t", "T"]);
 const REPEAT_FIND = new Set<NormalCommand>([";", ","]);
-const NO_EDGES: readonly Edge[] = [];
+const NO_EDGES: Edges = {
+  size: 0,
+  to: new Int32Array(0),
+  find: new Int32Array(0),
+  step: new Int32Array(0),
+  top: null,
+};
 /** A keyword character, which `*` and `#` look for first. */
 const KEYWORD = /[\p{L}\p{N}_]/u;
 /** The largest count on `*` and `#` searching for other text. */
@@ -185,6 +191,8 @@ const SCREEN_COUNTS: Partial<Record<NormalCommand, number>> = {
 const TRACKED_KEYS = 5;
 /** Screen commands whose target the window alone decides. */
 const WINDOW_COMMANDS = new Set<NormalCommand>(["H", "M", "L"]);
+/** Above every count in `SCREEN_COUNTS`, for keys of `H`, `M` and `L` runs. */
+const MAX_SCREEN_COUNT = 32;
 /** In Visual mode Neovim maps `*` and `#`, so hints leave them out there. */
 const NOT_VISUAL = new Set<NormalCommand>(["*", "#"]);
 /** The longest text a hint searches for. */
@@ -240,20 +248,27 @@ function stepCost(step: MoveStep): number {
   );
 }
 
-/** An edge between base states (cursor and desired column). */
-interface Edge {
+/**
+ * Edges between base states (cursor and desired column), packed, as long
+ * texts have about a million: edge `e` goes to base `to[e]` by the step
+ * numbered `step[e]`, sets search slot `find[e]` (-1 keeps the current one)
+ * and, for a screen command, leaves the window at `top[e]` (other commands
+ * only move the cursor, and the window follows it). Shortest first.
+ */
+interface Edges {
+  readonly size: number;
+  readonly to: Int32Array;
+  readonly find: Int32Array;
+  readonly step: Int32Array;
+  readonly top: Int32Array | null;
+}
+
+/** An edge while a state's edges are collected. */
+interface EdgeDraft {
   readonly to: number;
-  /**
-   * The topline a screen command leaves. Other commands only move the
-   * cursor, and the window follows it.
-   */
-  readonly top?: number;
-  /** The search the command sets, or -1 when it keeps the current one. */
   readonly find: number;
-  readonly step: MoveStep;
-  readonly cost: number;
-  /** The step's keystrokes. */
-  readonly keys: number;
+  readonly step: number;
+  readonly top?: number;
 }
 
 class MinHeap {
@@ -345,8 +360,13 @@ export class MovementSolver {
   /** Edges of each base, known for steps up to `most` keys. */
   private readonly edgeCache = new Map<
     number,
-    { edges: readonly Edge[]; most: number }
+    { edges: Edges; most: number }
   >();
+  /** Every step an edge takes, made once: edges hold their number. */
+  private readonly steps: MoveStep[] = [];
+  private readonly stepCosts: number[] = [];
+  private readonly stepKeys: number[] = [];
+  private readonly stepIds = new Map<string, number>();
   /** Single steps of the iterated commands, keyed by base and command. */
   private readonly stepCache = new Map<number, number>();
   /** The searches hints may use. */
@@ -363,9 +383,12 @@ export class MovementSolver {
   /** Where the window starts after a move, by topline and base reached. */
   private readonly topCache = new Map<number, number>();
   /** Screen command edges, by base and topline. */
-  private readonly screenCache = new Map<number, readonly Edge[]>();
-  /** Where `H`, `M` and `L` go, by count, window and desired column. */
-  private readonly windowRuns = new Map<string, { to: number; top: number }>();
+  private readonly screenCache = new Map<number, Edges>();
+  /**
+   * Where `H`, `M` and `L` go, by command, count, window and desired
+   * column, as `base * tops + topline`.
+   */
+  private readonly windowRuns = new Map<number, number>();
 
   constructor(
     readonly lines: readonly string[],
@@ -401,6 +424,43 @@ export class MovementSolver {
     // In a block, wanting the line end (after `$`) changes the selection.
     this.keepWant = visual || movement.some((c) => WANT_READERS.has(c));
     this.keepFind = this.repeats.length > 0;
+  }
+
+  /** The number of the step that types `parsed`. */
+  private stepId(parsed: ParsedCommand): number {
+    const key = `${parsed.command} ${parsed.count0} ${parsed.char ?? ""}`;
+    let id = this.stepIds.get(key);
+    if (id === undefined) {
+      const step = stepFor(parsed);
+      id = this.steps.length;
+      this.steps.push(step);
+      this.stepCosts.push(stepCost(step));
+      this.stepKeys.push(step.keys.length);
+      this.stepIds.set(key, id);
+    }
+    return id;
+  }
+
+  /** Packs edges, shortest first, so a search out of keys stops early. */
+  private pack(drafts: EdgeDraft[], screen = false): Edges {
+    drafts.sort(
+      (a, b) => (this.stepKeys[a.step] ?? 0) - (this.stepKeys[b.step] ?? 0),
+    );
+    const size = drafts.length;
+    const edges = {
+      size,
+      to: new Int32Array(size),
+      find: new Int32Array(size),
+      step: new Int32Array(size),
+      top: screen ? new Int32Array(size) : null,
+    };
+    drafts.forEach((draft, e) => {
+      edges.to[e] = draft.to;
+      edges.find[e] = draft.find;
+      edges.step[e] = draft.step;
+      if (edges.top) edges.top[e] = draft.top ?? 0;
+    });
+    return edges;
   }
 
   private baseId(state: CursorState): number {
@@ -508,13 +568,13 @@ export class MovementSolver {
    * every count hints use, whatever keys are left: the cache is shared by
    * searches with different budgets.
    */
-  private screenEdges(base: number, top: number): readonly Edge[] {
+  private screenEdges(base: number, top: number): Edges {
     const key = base * this.tops + top;
     const cached = this.screenCache.get(key);
     if (cached) return cached;
     const state = this.bases[base];
     if (!state) throw new Error(`Unknown base ${base}`);
-    const edges: Edge[] = [];
+    const drafts: EdgeDraft[] = [];
     const seen = new Set<number>();
     for (const command of this.screen) {
       const limit = Math.min(
@@ -527,18 +587,10 @@ export class MovementSolver {
         const node = to * this.tops + toTop;
         if (node === key || seen.has(node)) continue;
         seen.add(node);
-        const step = stepFor(parsed);
-        edges.push({
-          to,
-          top: toTop,
-          find: -1,
-          step,
-          cost: stepCost(step),
-          keys: step.keys.length,
-        });
+        drafts.push({ to, top: toTop, find: -1, step: this.stepId(parsed) });
       }
     }
-    edges.sort((a, b) => a.keys - b.keys);
+    const edges = this.pack(drafts, true);
     this.screenCache.set(key, edges);
     return edges;
   }
@@ -555,11 +607,14 @@ export class MovementSolver {
   ): { to: number; top: number } {
     const byWindow = WINDOW_COMMANDS.has(parsed.command);
     const want = state.setCurswant ? state.col : state.curswant;
-    const key = byWindow
-      ? `${parsed.command}${parsed.count0}:${top}:${this.editor.options.startofline ? 0 : want}`
-      : "";
+    const command = ["H", "M", "L"].indexOf(parsed.command);
+    const key =
+      ((command * MAX_SCREEN_COUNT + parsed.count0) * this.tops + top) *
+        WANT_SLOTS +
+      (this.editor.options.startofline ? 0 : Math.min(want, WANT_SLOTS - 1));
     const known = byWindow ? this.windowRuns.get(key) : undefined;
-    if (known) return known;
+    if (known !== undefined)
+      return { to: Math.floor(known / this.tops), top: known % this.tops };
     const editor = this.editor;
     editor.cursor = { line: state.line, col: state.col };
     editor.curswant = state.curswant;
@@ -583,7 +638,7 @@ export class MovementSolver {
       }),
       top: editor.view.topline,
     };
-    if (byWindow) this.windowRuns.set(key, result);
+    if (byWindow) this.windowRuns.set(key, result.to * this.tops + result.top);
     return result;
   }
 
@@ -633,7 +688,7 @@ export class MovementSolver {
    * least those of up to `most` keys. Searches with little budget left
    * never pay for the long counts.
    */
-  private baseEdges(base: number, most: number): readonly Edge[] {
+  private baseEdges(base: number, most: number): Edges {
     const cached = this.edgeCache.get(base);
     if (cached && cached.most >= most) return cached.edges;
     const state = this.bases[base];
@@ -752,25 +807,25 @@ export class MovementSolver {
       }
     }
 
-    // Shortest first, so a search out of keys stops early.
-    const edges = [...best.values()]
-      .map(({ to, find, parsed, cost }) => {
-        const step = stepFor(parsed);
-        return { to, find, step, cost, keys: step.keys.length };
-      })
-      .sort((a, b) => a.keys - b.keys);
+    const edges = this.pack(
+      [...best.values()].map(({ to, find, parsed }) => ({
+        to,
+        find,
+        step: this.stepId(parsed),
+      })),
+    );
     this.edgeCache.set(base, { edges, most });
     return edges;
   }
 
   /** `;` and `,` edges, which depend on the remembered search. */
-  private repeatEdges(base: number, findSlot: number): Edge[] {
+  private repeatEdges(base: number, findSlot: number): Edges {
     const find = this.finds[findSlot];
     const state = this.bases[base];
-    if (!find || !state) return [];
+    if (!find || !state) return NO_EDGES;
     const text = this.lines[state.line] ?? "";
     const occurrences = text.split(find.char).length - 1;
-    const out: Edge[] = [];
+    const drafts: EdgeDraft[] = [];
     const seen = new Set<number>();
     const from = { ...state, lastFind: find };
     for (const command of this.repeats) {
@@ -782,17 +837,10 @@ export class MovementSolver {
         const toBase = this.baseId(to);
         if (seen.has(toBase * 2 + (command === ";" ? 0 : 1))) continue;
         seen.add(toBase * 2 + (command === ";" ? 0 : 1));
-        const step = stepFor(parsed);
-        out.push({
-          to: toBase,
-          find: -1,
-          step,
-          cost: stepCost(step),
-          keys: step.keys.length,
-        });
+        drafts.push({ to: toBase, find: -1, step: this.stepId(parsed) });
       }
     }
-    return out;
+    return this.pack(drafts);
   }
 
   /**
@@ -843,44 +891,46 @@ export class MovementSolver {
       if (!node) continue;
       const { base, top, slot } = this.parts(id - layer);
       const most = maxKeys - node.keystrokes;
-      const edges = this.baseEdges(base, most);
       const tracked = this.windowed && top !== this.untracked;
-      const repeats = [
-        ...(slot === 0 ? NO_EDGES : this.repeatEdges(base, slot)),
-        ...(tracked ? this.screenEdges(base, top) : []),
+      const lists = [
+        this.baseEdges(base, most),
+        slot === 0 ? NO_EDGES : this.repeatEdges(base, slot),
+        tracked ? this.screenEdges(base, top) : NO_EDGES,
       ];
-      for (let e = 0; e < edges.length + repeats.length; e++) {
-        const edge = e < edges.length ? edges[e] : repeats[e - edges.length];
-        if (!edge) continue;
-        const keystrokes = node.keystrokes + edge.keys;
-        if (keystrokes > maxKeys) {
-          // Base edges are shortest first: skip to the repeats.
-          if (e < edges.length) e = edges.length - 1;
-          continue;
+      for (const edges of lists) {
+        for (let e = 0; e < edges.size; e++) {
+          const step = edges.step[e] ?? 0;
+          const keystrokes = node.keystrokes + (this.stepKeys[step] ?? 0);
+          // Edges are shortest first.
+          if (keystrokes > maxKeys) break;
+          const to = edges.to[e] ?? 0;
+          const find = edges.find[e] ?? -1;
+          const toSlot = find >= 0 ? find : slot;
+          const toTop =
+            keystrokes > TRACKED_KEYS
+              ? this.untracked
+              : edges.top
+                ? (edges.top[e] ?? 0)
+                : this.topAfter(top, to);
+          if (toSlot !== 0) {
+            // Remembering a search is worth at most one key, two for till.
+            const without = reached.get(layer + this.nodeId(to, toTop, 0));
+            const slack = this.finds[toSlot]?.till ? 2 : 1;
+            if (without && without.keystrokes + slack <= keystrokes) continue;
+          }
+          const toId = layer + this.nodeId(to, toTop, toSlot);
+          const cost = node.cost + (this.stepCosts[step] ?? 0);
+          const known = reached.get(toId);
+          if (known && known.cost <= cost) continue;
+          reached.set(toId, {
+            state: this.stateOf(toId - layer),
+            cost,
+            keystrokes,
+            parent: id,
+            step: this.steps[step] ?? null,
+          });
+          heap.push(cost, toId);
         }
-        const toSlot = edge.find >= 0 ? edge.find : slot;
-        const toTop =
-          keystrokes > TRACKED_KEYS
-            ? this.untracked
-            : (edge.top ?? this.topAfter(top, edge.to));
-        if (toSlot !== 0) {
-          // Remembering a search is worth at most one key, two for till.
-          const without = reached.get(layer + this.nodeId(edge.to, toTop, 0));
-          const slack = this.finds[toSlot]?.till ? 2 : 1;
-          if (without && without.keystrokes + slack <= keystrokes) continue;
-        }
-        const toId = layer + this.nodeId(edge.to, toTop, toSlot);
-        const cost = node.cost + edge.cost;
-        const known = reached.get(toId);
-        if (known && known.cost <= cost) continue;
-        reached.set(toId, {
-          state: this.stateOf(toId - layer),
-          cost,
-          keystrokes,
-          parent: id,
-          step: edge.step,
-        });
-        heap.push(cost, toId);
       }
     }
   }

@@ -12,6 +12,7 @@
  * a text object after a motion, and going both ways from the middle of the
  * region (`v`, a motion, `o`, a motion) after a movement.
  */
+import { MAX_LINES } from "@/content/corpus";
 import {
   COMMANDS,
   hintCountLimit,
@@ -131,8 +132,8 @@ export function meetsGoal(
     : selection.mode === "visual-block" && selection.toLineEnd;
 }
 
-/** Texts whose Visual mode movement is kept. */
-const MAX_TEXTS = 4;
+/** Lines of text whose Visual mode movement is kept: four short texts. */
+const MAX_TEXT_LINES = 4 * MAX_LINES;
 
 /** Solves selections with one set of allowed commands. */
 export class SelectionSolver {
@@ -140,7 +141,7 @@ export class SelectionSolver {
   private readonly modes: readonly NormalCommand[];
   private readonly objects: readonly string[];
   private readonly movers = new TextCache(
-    MAX_TEXTS,
+    MAX_TEXT_LINES,
     (lines) => new MovementSolver(lines, this.allowed, this.options, true),
   );
 

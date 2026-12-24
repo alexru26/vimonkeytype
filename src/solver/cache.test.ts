@@ -16,6 +16,21 @@ describe("TextCache", () => {
     expect(made).toBe(4);
   });
 
+  it("keeps fewer long texts, and always the last", () => {
+    let made = 0;
+    const cache = new TextCache(4, (lines) => ({ lines, n: made++ }));
+    const short = cache.get(["a"]);
+    const long = cache.get(["b", "b", "b"]);
+    expect(cache.get(["a"])).toBe(short);
+    expect(cache.get(["b", "b", "b"])).toBe(long);
+    // Five lines do not fit in four, so the one used longest ago goes.
+    const longer = cache.get(["c", "c", "c", "c", "c"]);
+    expect(cache.get(["c", "c", "c", "c", "c"])).toBe(longer);
+    expect(made).toBe(3);
+    cache.get(["a"]);
+    expect(made).toBe(4);
+  });
+
   it("finds a text by its lines, whatever array holds them", () => {
     const cache = new TextCache(2, (lines) => [...lines]);
     expect(cache.get(["a", "b"])).toBe(cache.get(["a", "b"]));

@@ -17,8 +17,10 @@ import {
   group,
   type GroupId,
 } from "@/skills/catalog";
+import type { TextCache } from "@/solver/cache";
 import {
   EditSolver,
+  movementCache,
   moveStep,
   type EditPlan,
   type PlanStep,
@@ -29,7 +31,13 @@ import {
   type MovementSolver,
 } from "@/solver/movement";
 import { SelectionSolver } from "@/solver/selection";
-import { createState, step, type Flavor, type Position } from "@/vim";
+import {
+  createState,
+  step,
+  type EditorOptions,
+  type Flavor,
+  type Position,
+} from "@/vim";
 import { EditMaker, OPERATOR_GROUPS, idleGroups, isMovement } from "./edit";
 import {
   FocusCycle,
@@ -99,8 +107,30 @@ interface Solvers {
   readonly selections: SelectionSolver;
 }
 
-let shared: { readonly key: string; solvers: Map<string, Solvers> } | null =
-  null;
+let shared: {
+  readonly key: string;
+  readonly solvers: Map<string, Solvers>;
+  /**
+   * Movement solvers by the commands they use, shared by the languages:
+   * movement does not depend on how a language comments.
+   */
+  readonly movers: Map<string, TextCache<MovementSolver>>;
+} | null = null;
+
+/** The shared movement cache for a set of groups. */
+function sharedMovers(
+  groups: readonly GroupId[],
+  options: EditorOptions,
+): TextCache<MovementSolver> {
+  if (!shared) throw new Error("No solvers yet");
+  const key = [...groups].sort().join(",");
+  let movers = shared.movers.get(key);
+  if (!movers) {
+    movers = movementCache(allowedCommands(groups), options);
+    shared.movers.set(key, movers);
+  }
+  return movers;
+}
 
 /**
  * The solvers for a set of groups, in one flavor, for texts of one
@@ -114,13 +144,14 @@ function solversFor(
 ): Solvers {
   const usable = flavorGroups(groups, flavor);
   const key = `${flavor}:${[...usable].sort().join(",")}`;
-  if (shared?.key !== key) shared = { key, solvers: new Map() };
+  if (shared?.key !== key)
+    shared = { key, solvers: new Map(), movers: new Map() };
   const options = practiceOptions(flavor, language);
   // Texts of languages that comment alike share solvers.
   const found = shared.solvers.get(options.commentstring);
   if (found) return found;
   const allowed = allowedCommands(usable);
-  const edits = new EditSolver(allowed, options);
+  const edits = new EditSolver(allowed, options, sharedMovers(usable, options));
   const selections = new SelectionSolver(edits, allowed, options);
   const solvers = { edits, selections };
   shared.solvers.set(options.commentstring, solvers);
@@ -144,11 +175,13 @@ interface Makers {
 function solverWithout(
   groups: readonly GroupId[],
   without: GroupId,
-  options: EditSolver["options"],
+  options: EditorOptions,
 ): EditSolver {
+  const rest = groups.filter((g) => g !== without);
   return new EditSolver(
-    allowedCommands(groups.filter((g) => g !== without)),
+    allowedCommands(rest),
     options,
+    sharedMovers(rest, options),
   );
 }
 
@@ -178,7 +211,6 @@ class TaskMaker {
     let makers = this.makers.get(key);
     if (!makers) {
       const allowed = allowedCommands(this.groups);
-      const { options } = edits;
       makers = {
         solver: edits,
         edits: new EditMaker(this.groups, edits, this.random),
@@ -188,13 +220,13 @@ class TaskMaker {
         registers: new RegisterMaker(
           allowed,
           edits,
-          solverWithout(this.groups, "named-registers", options),
+          solverWithout(this.groups, "named-registers", selections.options),
           this.random,
         ),
         insertPuts: new RegisterMaker(
           allowed,
           edits,
-          solverWithout(this.groups, "insert-put", options),
+          solverWithout(this.groups, "insert-put", selections.options),
           this.random,
         ),
       };
