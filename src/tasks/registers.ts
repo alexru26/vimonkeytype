@@ -102,6 +102,14 @@ function wordStart(lines: readonly string[], pos: Position, min: number) {
   return end - pos.col >= min;
 }
 
+/** Whether the word at `pos` ends its line. */
+function endsLine(lines: readonly string[], pos: Position): boolean {
+  const line = lines[pos.line] ?? "";
+  let end = pos.col;
+  while (WORD.test(line.charAt(end))) end++;
+  return end === line.length;
+}
+
 /** Every cell of a text, in order. */
 function cells(lines: readonly string[]): Position[] {
   const out: Position[] = [];
@@ -218,7 +226,7 @@ export class RegisterMaker {
     lines: readonly string[],
     start: Position,
   ): EditCandidate | null {
-    if (!this.has("d") || !(this.has("P") || this.has("p"))) return null;
+    if (!this.has("d", "P", "p")) return null;
     const operand = this.random() < 0.5 ? this.wordOperand() : null;
     const linewise = operand === null;
     const fits = (p: Position) =>
@@ -242,9 +250,14 @@ export class RegisterMaker {
           groups: ["named-registers", "delete-operator"],
         }
       : { to, keys: deleteKeys, groups: ["delete-operator"] };
+    const putKey = (
+      linewise ? to.line === lines.length - 1 : endsLine(lines, to)
+    )
+      ? "p"
+      : "P";
     const put: Part = blackHole
-      ? { keys: ["P"], groups: ["yank-put"] }
-      : { keys: ['"', "0", "P"], groups: ["named-registers", "yank-put"] };
+      ? { keys: [putKey], groups: ["yank-put"] }
+      : { keys: ['"', "0", putKey], groups: ["named-registers", "yank-put"] };
     const plainDelete: Part = {
       to,
       keys: deleteKeys,

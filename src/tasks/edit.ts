@@ -70,8 +70,15 @@ function groupsIn(category: CategoryId): GroupId[] {
 }
 
 const MOVEMENT_GROUPS: readonly GroupId[] = groupsIn("movement");
-/** Movement that leaves the line, which selecting lines and blocks takes. */
-const LINE_GROUPS = MOVEMENT_GROUPS.filter((g) => g !== "find-in-line");
+/**
+ * Movement that leaves the line, which selecting lines and blocks takes, and
+ * going between the places of a register task. The movement solver leaves
+ * marks to round trips.
+ */
+const LINE_GROUPS = MOVEMENT_GROUPS.filter(
+  (g) =>
+    g !== "find-in-line" && g !== "line-positions" && g !== "marks-jumplist",
+);
 
 /**
  * What a group needs before it can make tasks: one group of each set. Text
@@ -79,9 +86,10 @@ const LINE_GROUPS = MOVEMENT_GROUPS.filter((g) => g !== "find-in-line");
  * operator makes, somewhere a movement reaches, as at the cursor a plan
  * without `.` is as short; the insert-mode keys need Insert mode; and a
  * selection needs something to extend it; a round trip needs a way out
- * before marks bring it back; registers need a yank and a put, and a put in
- * Insert mode a way into it; and a macro (or `Q` running one) needs `I` and
- * `A` to make a change of two edits and `j` to go on to the next line.
+ * before marks bring it back; registers need a yank and a put and a way to
+ * another line, and a put in Insert mode also a way into it and a word to
+ * yank; and a macro (or `Q` running one) needs `I` and `A` to make a change
+ * of two edits and `j` to go on to the next line.
  * Empty for a group that makes tasks on its own.
  */
 export function partners(id: GroupId): readonly (readonly GroupId[])[] {
@@ -96,9 +104,14 @@ export function partners(id: GroupId): readonly (readonly GroupId[])[] {
   if (id === "insert-editing") return [INSERTING_GROUPS];
   if (id === "marks-jumplist")
     return [MOVEMENT_GROUPS.filter((g) => g !== "marks-jumplist")];
-  if (id === "named-registers") return [["yank-put"]];
+  if (id === "named-registers") return [["yank-put"], LINE_GROUPS];
   if (id === "insert-put")
-    return [["yank-put"], ["insert-append", "open-line"]];
+    return [
+      ["yank-put"],
+      ["insert-append", "open-line"],
+      ["word-objects", "word-motions"],
+      LINE_GROUPS,
+    ];
   if (id === "macros") return [["insert-append"], ["basic-movement"]];
   if (id === "neovim-mappings")
     return [["macros"], ["insert-append"], ["basic-movement"]];

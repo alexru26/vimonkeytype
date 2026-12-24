@@ -1,7 +1,8 @@
 /**
  * Long texts: whole hand-written files and longer prose, for the groups that
- * need a text taller than the window (screen motions and scrolling). The
- * other groups keep the short snippets of `corpus.ts`.
+ * need a text taller than the window (screen motions and scrolling). When
+ * those are selected, the tasks of every other selected group are on these
+ * texts too; otherwise all tasks are on the short snippets of `corpus.ts`.
  *
  * Rules, checked by tests: printable ASCII only, no tabs, no trailing
  * blanks, at most 72 columns, and 40 to 100 lines.

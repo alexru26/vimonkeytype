@@ -160,6 +160,28 @@ const MOTION_SET = new Set<NormalCommand>(MOTIONS);
  * and `n` and `N` would need the last search in every state.
  */
 const NOT_PLAIN = new Set<NormalCommand>(["/", "?", "n", "N"]);
+/** The searches, which hints type out. */
+const SEARCHES = new Set<NormalCommand>(["/", "?"]);
+
+/**
+ * The allowed commands a movement solver moves with: the searches, and the
+ * motions with edges of their own. Solvers of the same ones move alike.
+ */
+export function movementCommands(
+  allowed: ReadonlySet<NormalCommand>,
+  visual = false,
+): NormalCommand[] {
+  return [...allowed].filter(
+    (command) =>
+      SEARCHES.has(command) ||
+      (MOTION_SET.has(command) &&
+        COMMANDS[command].group !== null &&
+        hintable(command) &&
+        !NOT_PLAIN.has(command) &&
+        COMMANDS[command].group !== MARK_GROUP &&
+        !(visual && NOT_VISUAL.has(command))),
+  );
+}
 /** Marks and the jumplist, which round-trip tasks plan for themselves. */
 const MARK_GROUP = "marks-jumplist";
 /** Commands that go by the window, so states keep its topline. */
@@ -397,15 +419,8 @@ export class MovementSolver {
     private readonly visual = false,
   ) {
     this.editor = new Editor(createState(lines, { line: 0, col: 0 }, options));
-    const movement = [...allowed].filter(
-      (command) =>
-        MOTION_SET.has(command) &&
-        COMMANDS[command].group !== null &&
-        hintable(command) &&
-        !NOT_PLAIN.has(command) &&
-        COMMANDS[command].group !== MARK_GROUP &&
-        !(visual && NOT_VISUAL.has(command)),
-    );
+    const used = movementCommands(allowed, visual);
+    const movement = used.filter((c) => !SEARCHES.has(c));
     // Visual mode tasks are on short texts, which never scroll.
     this.screen = visual ? [] : movement.filter((c) => SCREEN_COMMANDS.has(c));
     // One slot per topline, and one for a window no longer kept.
@@ -414,7 +429,7 @@ export class MovementSolver {
     this.oneRow = lines.every(
       (line) => lineRows(line, this.editor.options) === 1,
     );
-    this.searches = (["/", "?"] as const).filter((c) => allowed.has(c));
+    this.searches = (["/", "?"] as const).filter((c) => used.includes(c));
     this.findCommands = movement.filter((c) => FIND_COMMANDS.has(c));
     this.repeats = movement.filter((c) => REPEAT_FIND.has(c));
     this.plain = movement.filter(

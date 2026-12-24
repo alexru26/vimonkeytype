@@ -57,6 +57,15 @@ describe("idleNotice", () => {
     expect(idleNotice(["named-registers", "basic-movement"])).toBe(
       "named registers needs yank and put too",
     );
+    expect(idleNotice(["named-registers", "yank-put", "find-in-line"])).toBe(
+      "named registers needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair, search or screen and scrolling too",
+    );
+    expect(
+      idleNotice(["insert-put", "yank-put", "insert-append", "basic-movement"]),
+    ).toBe("insert-mode put needs word objects or word motions too");
+    expect(
+      idleNotice(["insert-put", "yank-put", "insert-append", "word-motions"]),
+    ).toBeNull();
     expect(idleNotice(["macros"])).toBe(
       "macros needs insert and append too. macros needs basic movement too",
     );

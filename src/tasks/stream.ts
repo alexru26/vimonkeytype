@@ -26,6 +26,7 @@ import {
   type PlanStep,
 } from "@/solver/edit";
 import {
+  movementCommands,
   placedCursor,
   solveMove,
   type MovementSolver,
@@ -36,6 +37,7 @@ import {
   step,
   type EditorOptions,
   type Flavor,
+  type NormalCommand,
   type Position,
 } from "@/vim";
 import { EditMaker, OPERATOR_GROUPS, idleGroups, isMovement } from "./edit";
@@ -96,7 +98,8 @@ export function workingGroups(
 
 /**
  * The texts tasks are made on: long ones that scroll when the screen
- * commands are practiced, and otherwise short ones the window shows whole.
+ * commands are practiced, for every group's tasks then, and otherwise short
+ * ones the window shows whole.
  */
 function corpusFor(working: readonly GroupId[]): readonly Snippet[] {
   return working.includes("screen-scrolling") ? LONG_CORPUS : CORPUS;
@@ -117,16 +120,16 @@ let shared: {
   readonly movers: Map<string, TextCache<MovementSolver>>;
 } | null = null;
 
-/** The shared movement cache for a set of groups. */
+/** The shared movement cache for a set of allowed commands. */
 function sharedMovers(
-  groups: readonly GroupId[],
+  allowed: ReadonlySet<NormalCommand>,
   options: EditorOptions,
 ): TextCache<MovementSolver> {
   if (!shared) throw new Error("No solvers yet");
-  const key = [...groups].sort().join(",");
+  const key = movementCommands(allowed).sort().join(",");
   let movers = shared.movers.get(key);
   if (!movers) {
-    movers = movementCache(allowedCommands(groups), options);
+    movers = movementCache(allowed, options);
     shared.movers.set(key, movers);
   }
   return movers;
@@ -151,7 +154,11 @@ function solversFor(
   const found = shared.solvers.get(options.commentstring);
   if (found) return found;
   const allowed = allowedCommands(usable);
-  const edits = new EditSolver(allowed, options, sharedMovers(usable, options));
+  const edits = new EditSolver(
+    allowed,
+    options,
+    sharedMovers(allowed, options),
+  );
   const selections = new SelectionSolver(edits, allowed, options);
   const solvers = { edits, selections };
   shared.solvers.set(options.commentstring, solvers);
@@ -177,12 +184,8 @@ function solverWithout(
   without: GroupId,
   options: EditorOptions,
 ): EditSolver {
-  const rest = groups.filter((g) => g !== without);
-  return new EditSolver(
-    allowedCommands(rest),
-    options,
-    sharedMovers(rest, options),
-  );
+  const allowed = allowedCommands(groups.filter((g) => g !== without));
+  return new EditSolver(allowed, options, sharedMovers(allowed, options));
 }
 
 /** Makes one task at a place, trying the groups in turn order. */
