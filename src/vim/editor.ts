@@ -279,20 +279,26 @@ export class Editor {
     return this.lines.length;
   }
 
-  /** Replaces a line (Neovim's `ml_replace`). */
-  setText(text: string, line = this.cursor.line): void {
+  /**
+   * Replaces a line (Neovim's `ml_replace`). `col` is where the change
+   * starts, as `changed_lines` gets it.
+   */
+  setText(text: string, line = this.cursor.line, col = 0): void {
     this.lines[line] = text;
     this.emptyBuffer = false;
-    this.changedLine(line);
+    this.changedLine(line, col);
   }
 
   /**
-   * A change at line `line` makes the topline need checking again when it
-   * is above or on the cursor line (Neovim's `changed_line_abv_curs` and
+   * A change at line `line` from column `col` makes the topline need
+   * checking again when it is above the cursor line, or on it and not after
+   * the cursor (Neovim's `changed_line_abv_curs` and
    * `changed_cline_bef_curs`).
    */
-  changedLine(line: number): void {
-    if (line <= this.cursor.line) this.view.valid = false;
+  changedLine(line: number, col = 0): void {
+    const cursor = this.cursor;
+    if (line < cursor.line || (line === cursor.line && cursor.col >= col))
+      this.view.valid = false;
     this.view.changed = true;
   }
 

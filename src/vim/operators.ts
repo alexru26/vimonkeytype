@@ -1111,7 +1111,8 @@ export function doJoin(
     offset -= byteLength(parts[t] ?? "") + (spaces[t] ?? 0);
     editor.moveMarks(first + t, 0, -t, offset - gone, gone);
   }
-  editor.setText(joined, first);
+  // Neovim's `changed_lines` starts the change after the last part.
+  editor.setText(joined, first, last.length);
   editor.cursor.line = first + 1;
   delLines(editor, count - 1, false);
   editor.cursor.line = first;
@@ -1309,7 +1310,9 @@ function putBlock(
   let end: Position = { ...cursor };
   register.lines.forEach((put, i) => {
     const line = first + i;
-    if (line >= editor.lineCount) editor.insertLines(line, [""]);
+    // Lines added past the end move no marks, not even stale ones there.
+    if (line >= editor.lineCount)
+      editor.insertLines(line, [""], Number.POSITIVE_INFINITY);
     const text = editor.lines[line] ?? "";
     let at = 0;
     let width = 0;

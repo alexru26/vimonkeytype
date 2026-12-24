@@ -519,9 +519,7 @@ function escape(editor: Editor): void {
   // count cannot overflow the stack.
   if (s.repeat > 0 && !s.replaying) {
     s.replaying = true;
-    const prefix: Key[] =
-      s.command === "o" || s.command === "O" ? ["<NL>"] : [];
-    const keys = [...prefix, ...s.typed];
+    const keys = redoInsertKeys([...s.redoPrefix, ...s.typed]);
     while (s.repeat > 0) {
       s.repeat--;
       // Neovim replays the keys, and then an `<Esc>`, through the stuff
@@ -553,6 +551,20 @@ function escape(editor: Editor): void {
     ...(s.command === "r" ? [] : ["<Esc>"]),
   ];
   editor.uSync();
+}
+
+/**
+ * Neovim's `start_redo_ins`: the keys after the first insert command in
+ * `redo`, after a line break for `o` and `O`. It takes the first of
+ * `AaIiRrOo` it finds, so with a register named before a Visual mode `A`
+ * (`"aA`), the name is taken for the command and the rest is typed too.
+ */
+function redoInsertKeys(redo: readonly Key[]): Key[] {
+  const at = redo.findIndex((key) => "AaIiRrOo".includes(key) && key !== "");
+  if (at < 0) return [];
+  const command = redo[at];
+  const prefix: Key[] = command === "o" || command === "O" ? ["<NL>"] : [];
+  return [...prefix, ...redo.slice(at + 1)];
 }
 
 /** Leaving a line that holds only an automatic indent removes the indent. */
