@@ -11,6 +11,7 @@ export interface SettingsInput {
   groups?: string[];
   test?: TestSetting;
   hints?: boolean;
+  flavor?: "neovim" | "vim";
 }
 
 /** Saves settings as the site stores them, before any page script runs. */
@@ -75,6 +76,7 @@ const PLAYWRIGHT_KEYS: Readonly<Record<string, string>> = {
   "<Esc>": "Escape",
   "<CR>": "Enter",
   "<BS>": "Backspace",
+  "<Tab>": "Tab",
 };
 
 /** A vim key as Playwright names it: `<C-w>` as `Control+w`. */
