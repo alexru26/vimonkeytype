@@ -1,7 +1,11 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CATEGORIES, practiceGroups, type CategoryId } from "@/skills/catalog";
+import {
+  practiceCategories,
+  practiceGroups,
+  type CategoryId,
+} from "@/skills/catalog";
 import { MAX_SECONDS, MAX_TASKS, type Settings } from "@/storage/settings";
 import {
   GOAL_PRESETS,
@@ -192,8 +196,8 @@ export function TestBar({
     >
       <div className="bar-side bar-left">
         <div className="bar-group bar-categories">
-          {CATEGORIES.map((category) => {
-            const groups = practiceGroups(category.id);
+          {practiceCategories(settings.flavor).map((category) => {
+            const groups = practiceGroups(category.id, settings.flavor);
             const chosen = groups.filter((g) => settings.groups.includes(g.id));
             return (
               <button

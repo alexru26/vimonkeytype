@@ -1,11 +1,13 @@
 import { Fragment, type ReactNode } from "react";
-import { MAX_LINES } from "@/content/corpus";
 import {
   formatKeys,
+  incsearch,
   isVisualMode,
+  searchHighlights,
   selectionOf,
   selectionRows,
   type EditorState,
+  type LineMatches,
   type Mode,
   type SelectedRow,
   type Selection,
@@ -74,11 +76,32 @@ interface Highlight {
   readonly region: boolean;
   /** Part of the live selection. */
   readonly selected: boolean;
+  /** Part of a match 'hlsearch' shows. */
+  readonly search: boolean;
+  /** Part of the match 'incsearch' shows while a search is typed. */
+  readonly current: boolean;
+}
+
+const PLAIN: Highlight = {
+  mark: undefined,
+  region: false,
+  selected: false,
+  search: false,
+  current: false,
+};
+
+function sameLook(a: Highlight, b: Highlight): boolean {
+  return (
+    a.region === b.region &&
+    a.selected === b.selected &&
+    a.search === b.search &&
+    a.current === b.current
+  );
 }
 
 /** Neighbouring cells with the same highlights. */
 function Highlighted({
-  highlight: { mark, region, selected },
+  highlight: { mark, region, selected, search, current },
   line,
   col,
   children,
@@ -93,6 +116,8 @@ function Highlighted({
     ...(mark?.label ? ["numbered"] : []),
     ...(region ? ["region"] : []),
     ...(selected ? ["selected"] : []),
+    ...(search ? ["search"] : []),
+    ...(current ? ["incsearch"] : []),
   ];
   return (
     <span
@@ -125,6 +150,11 @@ function Deleted({ children }: { children: ReactNode }) {
   );
 }
 
+/** Whether one of `matches` covers the cell at `col`. */
+function matched(matches: LineMatches | undefined, col: number): boolean {
+  return matches?.some(([from, to]) => col >= from && col < to) ?? false;
+}
+
 /** Whether a highlighted row covers the cell at `col` of a line. */
 function covers(
   row: SelectedRow | undefined,
@@ -149,6 +179,8 @@ function LineText({
   marks,
   region,
   selected,
+  search,
+  incsearched,
   diff,
 }: {
   text: string;
@@ -159,6 +191,8 @@ function LineText({
   marks: ReadonlyMap<number, Mark> | undefined;
   region: SelectedRow | undefined;
   selected: SelectedRow | undefined;
+  search: LineMatches | undefined;
+  incsearched: LineMatches | undefined;
   diff: LineDiff | undefined;
 }): ReactNode {
   const cells = layoutLine(text, tabstop);
@@ -168,12 +202,14 @@ function LineText({
     mark: marks?.get(col),
     region: covers(region, col, text.length),
     selected: covers(selected, col, text.length),
+    search: matched(search, col),
+    current: matched(incsearched, col),
   });
   // Cells that look the same are drawn together, from `start` on.
   let run: ReactNode[] = [];
   let runText = "";
   let start = 0;
-  let current: Highlight = { mark: undefined, region: false, selected: false };
+  let current: Highlight = PLAIN;
   const flushText = (): void => {
     if (runText) run.push(runText);
     runText = "";
@@ -181,11 +217,10 @@ function LineText({
   const flush = (): void => {
     flushText();
     if (run.length === 0) return;
-    const { mark, region: wanted, selected: taken } = current;
     const children = run;
     const key = `run-${parts.length}`;
     parts.push(
-      mark || wanted || taken ? (
+      !sameLook(current, PLAIN) || current.mark ? (
         <Highlighted key={key} highlight={current} line={line} col={start}>
           {children}
         </Highlighted>
@@ -199,12 +234,7 @@ function LineText({
   const moveTo = (col: number): void => {
     const next = highlightAt(col);
     // Each marked cell is one target, so it gets its own element.
-    if (
-      next.mark ||
-      current.mark ||
-      next.region !== current.region ||
-      next.selected !== current.selected
-    ) {
+    if (next.mark || current.mark || !sameLook(next, current)) {
       flush();
       start = col;
       current = next;
@@ -328,9 +358,62 @@ function regionTag(mode: VisualMode, purpose: RegionToSelect["purpose"]) {
 }
 
 /**
+ * The match 'incsearch' shows while a search is typed, by line, and the
+ * window that shows it; nulls otherwise.
+ */
+function typedMatch(state: EditorState): {
+  rows: Map<number, LineMatches>;
+  topline: number;
+} | null {
+  const match = incsearch(state);
+  if (!match) return null;
+  const rows = new Map<number, LineMatches>();
+  const { start, end } = match;
+  for (let line = start.line; line <= end.line; line++) {
+    const from = line === start.line ? start.col : 0;
+    const to =
+      line === end.line ? end.col : (state.lines[line] ?? "").length + 1;
+    if (to > from) rows.set(line, [[from, to]]);
+  }
+  return { rows, topline: match.topline };
+}
+
+/**
+ * Where the task's next target is when the window does not show it: the
+ * nearest line above or below the window with a target, a region or a
+ * change, or null when one shows or there is none.
+ */
+function offscreenTarget(
+  lines: readonly number[],
+  top: number,
+  height: number,
+): { line: number; below: boolean } | null {
+  if (lines.some((line) => line >= top && line < top + height)) return null;
+  const above = lines.filter((line) => line < top);
+  const below = lines.filter((line) => line >= top + height);
+  const up = above.length > 0 ? Math.max(...above) : null;
+  const down = below.length > 0 ? Math.min(...below) : null;
+  if (up === null && down === null) return null;
+  if (down !== null && (up === null || down - top - height < top - up))
+    return { line: down, below: true };
+  return { line: up ?? 0, below: false };
+}
+
+/** What the message area shows: an error or note from the last command. */
+function Message({ text }: { text: string }) {
+  const error = /^E\d+:/.test(text);
+  return (
+    <span className={error ? "message error" : "message"} data-testid="message">
+      {text}
+    </span>
+  );
+}
+
+/**
  * The editor: hybrid line numbers, text, cursor and a statusline. Like a
- * Neovim window, rows past the end of the text show `~`, so the editor keeps
- * its size from text to text.
+ * Neovim window it shows `height` rows from the first line in the window,
+ * and rows past the end of the text show `~`, so the editor keeps its size
+ * from text to text. While a search is typed, the statusline shows it.
  */
 export function Buffer({
   state,
@@ -353,7 +436,7 @@ export function Buffer({
   /** Changes on each mistake, which flashes the editor. */
   flash?: number;
 }) {
-  const { lines, cursor, mode } = state;
+  const { lines, cursor, mode, cmdline, recording } = state;
   const byLine = new Map<number, Map<number, Mark>>();
   for (const [key, mark] of marks ?? []) {
     const [line = 0, col = 0] = key.split(":").map(Number);
@@ -369,6 +452,20 @@ export function Buffer({
   const style = cursorStyle(state);
   const gutter = Math.max(3, String(lines.length).length);
   const current = lines[cursor.line] ?? "";
+  const { height } = state.options;
+  // While a search is typed the window shows its match, as in Neovim.
+  const typed = cmdline ? typedMatch(state) : null;
+  const top = typed?.topline ?? state.view.topline;
+  const shown = lines.slice(top, top + height);
+  const search = searchHighlights(state, top, top + height - 1);
+  const wanted = [
+    ...[...byLine]
+      .filter(([, row]) => [...row.values()].some((m) => m.kind === "target"))
+      .map(([line]) => line),
+    ...(regionRows ? [...regionRows.keys()] : []),
+    ...(diffs ? [...diffs.keys()] : []),
+  ];
+  const away = offscreenTarget(wanted, top, height);
   return (
     <div
       className="buffer"
@@ -379,52 +476,77 @@ export function Buffer({
       {flash > 0 && (
         <span key={flash} className="mistake-flash" aria-hidden="true" />
       )}
-      <div className="lines" key={textId}>
-        {lines.map((text, index) => (
-          <div
-            // Rows are positional: a line's identity is its index.
-            key={index}
-            className={index === cursor.line ? "row current" : "row"}
-            data-testid="row"
-          >
-            <span
-              className="number"
-              style={{ width: `${gutter + 1}ch` }}
-              data-testid="line-number"
+      <div className="lines" key={textId} data-topline={top}>
+        {shown.map((text, offset) => {
+          const index = top + offset;
+          return (
+            <div
+              // Rows are positional: a line's identity is its index.
+              key={index}
+              className={index === cursor.line ? "row current" : "row"}
+              data-testid="row"
+              data-line={index}
             >
-              {lineNumber(index, cursor.line)}
-            </span>
-            <span className="text">
-              <LineText
-                text={text}
-                line={index}
-                cursorCol={index === cursor.line ? cursor.col : null}
-                cursorStyle={style}
-                tabstop={tabstop}
-                marks={byLine.get(index)}
-                region={regionRows?.get(index)}
-                selected={selectedRows?.get(index)}
-                diff={diffs?.get(index)}
-              />
-            </span>
+              <span
+                className="number"
+                style={{ width: `${gutter + 1}ch` }}
+                data-testid="line-number"
+              >
+                {lineNumber(index, cursor.line)}
+              </span>
+              <span className="text">
+                <LineText
+                  text={text}
+                  line={index}
+                  cursorCol={
+                    index === cursor.line && !cmdline ? cursor.col : null
+                  }
+                  cursorStyle={style}
+                  tabstop={tabstop}
+                  marks={byLine.get(index)}
+                  region={regionRows?.get(index)}
+                  selected={selectedRows?.get(index)}
+                  search={search.get(index)}
+                  incsearched={typed?.rows.get(index)}
+                  diff={diffs?.get(index)}
+                />
+              </span>
+            </div>
+          );
+        })}
+        {Array.from({ length: Math.max(0, height - shown.length) }, (_, i) => (
+          <div key={`end-${i}`} className="row end" aria-hidden="true">
+            ~
           </div>
         ))}
-        {Array.from(
-          { length: Math.max(0, MAX_LINES - lines.length) },
-          (_, i) => (
-            <div key={`end-${i}`} className="row end" aria-hidden="true">
-              ~
-            </div>
-          ),
-        )}
       </div>
       <div className="status">
         <span className="mode" data-testid="mode">
           {MODE_NAMES[mode]}
         </span>
-        {region && (
+        {cmdline && (
+          <span className="cmdline" data-testid="cmdline">
+            {cmdline.type}
+            {cmdline.text}
+            <span className="cmdline-cursor" aria-hidden="true">
+              {" "}
+            </span>
+          </span>
+        )}
+        {recording && (
+          <span className="recording" data-testid="recording">
+            recording @{recording.register}
+          </span>
+        )}
+        {region && !cmdline && (
           <span className="region-tag" data-testid="region-tag">
             {regionTag(region.selection.mode, region.purpose)}
+          </span>
+        )}
+        {state.message && !cmdline && <Message text={state.message} />}
+        {away && !cmdline && (
+          <span className="offscreen" data-testid="offscreen">
+            {away.below ? "\u2193" : "\u2191"} target on line {away.line + 1}
           </span>
         )}
         <span className="showcmd" data-testid="showcmd">

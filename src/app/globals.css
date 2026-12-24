@@ -19,6 +19,9 @@
   --error: light-dark(#b3261e, #ff6b5e);
   /* Text an edit task still wants added. */
   --insert: light-dark(#2e7d32, #5fb950);
+  /* Search matches ('hlsearch'), and the one 'incsearch' shows. */
+  --search: light-dark(#d9c9f2, #3d2f63);
+  --incsearch: light-dark(#8e6bd6, #9f7fea);
   --font-mono:
     ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo,
     Consolas, monospace;
@@ -76,12 +79,18 @@ body {
   gap: 1rem;
 }
 
-.theme-toggle {
+.topbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.toggle {
   display: flex;
   font-size: 0.8125rem;
 }
 
-.theme-toggle button {
+.toggle button {
   font: inherit;
   padding: 0.1em 0.6em;
   color: var(--muted);
@@ -90,8 +99,12 @@ body {
   cursor: pointer;
 }
 
-.theme-toggle button:hover {
+.toggle button:hover {
   color: var(--fg);
+}
+
+.flavor-toggle [aria-checked="true"] {
+  color: var(--link);
 }
 
 /* Marked from `data-theme` rather than React state, so it is right on the
@@ -315,6 +328,50 @@ kbd {
   color: color-mix(in oklab, var(--target) 65%, var(--fg));
 }
 
+.search {
+  background: var(--search);
+}
+
+.incsearch {
+  color: var(--bg);
+  background: var(--incsearch);
+}
+
+/* A search being typed, in the statusline where Neovim's command line is. */
+.cmdline {
+  color: var(--fg);
+  white-space: pre;
+}
+
+.cmdline-cursor {
+  background: var(--fg);
+}
+
+.buffer[data-focused="false"] .cmdline-cursor {
+  background: transparent;
+  outline: 1px solid var(--fg);
+  outline-offset: -1px;
+}
+
+.recording {
+  color: var(--error);
+}
+
+.message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.message.error {
+  color: var(--error);
+}
+
+.offscreen {
+  color: var(--target);
+}
+
 /* A mistake: the editor's edge flashes red once. */
 .mistake-flash {
   position: absolute;
@@ -434,9 +491,11 @@ kbd {
    hints toggle sliding along after them. The two sides take equal columns,
    so the middle never moves. */
 
+/* The types sit centered between the sides while both fit; a side that
+   needs more room takes it, rather than being cut off. */
 .test-bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   column-gap: 0.5rem;
   width: 100%;
@@ -618,6 +677,23 @@ kbd {
 .mark.upcoming {
   background: color-mix(in oklab, var(--target) 22%, transparent);
   border-radius: 0.15em;
+}
+
+/* Targets visited in order carry their number, above the cell. */
+.mark.numbered {
+  position: relative;
+}
+
+.mark.numbered::after {
+  content: attr(data-label);
+  position: absolute;
+  top: -0.6em;
+  right: -0.7ch;
+  font-size: 0.65em;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--target);
+  pointer-events: none;
 }
 
 .hint-row {

@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { flavorGroups } from "@/skills/catalog";
 import { sameLines } from "@/solver/diff";
 import { saveResult } from "@/storage/results";
 import type { Settings } from "@/storage/settings";
@@ -104,8 +105,13 @@ function init(settings: Settings): RunState {
       settings.flavor,
     ),
     now: 0,
-    error: settings.groups.length === 0 ? { noTask: true } : null,
+    error: playable(settings) ? null : { noTask: true },
   };
+}
+
+/** Whether the flavor has any of the chosen skills. */
+function playable(settings: Settings): boolean {
+  return flavorGroups(settings.groups, settings.flavor).length > 0;
 }
 
 /** The tasks to have made by now: a few past the current one. */
@@ -153,7 +159,7 @@ export function TestRunner({
 
   // Start making tasks for this test.
   useEffect(() => {
-    if (settings.groups.length === 0) return;
+    if (!playable(settings)) return;
     const client = taskClient();
     const id = newSessionId();
     sessionRef.current = id;
@@ -314,7 +320,10 @@ export function TestRunner({
         : undefined,
     [editorLines, editTarget],
   );
-  const idle = useMemo(() => idleNotice(settings.groups), [settings.groups]);
+  const idle = useMemo(
+    () => idleNotice(settings.groups, settings.flavor),
+    [settings.groups, settings.flavor],
+  );
   const stale = staleHint(session) !== null;
 
   // The text the editor shows: a new one fades in.
@@ -328,10 +337,12 @@ export function TestRunner({
       <p className="notice" data-testid="notice">
         {settings.groups.length === 0
           ? "choose at least one skill to practice"
-          : state.error.noTask
-            ? (idle ??
-              "these skills cannot make tasks on their own. add another skill")
-            : "something went wrong making tasks. alt+r tries again"}
+          : !playable(settings)
+            ? "vim does not have these skills. choose another skill or switch to neovim"
+            : state.error.noTask
+              ? (idle ??
+                "these skills cannot make tasks on their own. add another skill")
+              : "something went wrong making tasks. alt+r tries again"}
       </p>
     );
   } else if (finished) {

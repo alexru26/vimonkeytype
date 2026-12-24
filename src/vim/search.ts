@@ -696,3 +696,48 @@ export function incsearch(state: EditorState): IncsearchMatch | null {
   updateTopline(editor);
   return { start, end: searched.matchEnd, topline: editor.view.topline };
 }
+
+/** The matches to highlight on one line, as `[start, end)` columns. */
+export type LineMatches = readonly (readonly [number, number])[];
+
+/**
+ * What 'hlsearch' highlights on lines `from` to `to`: every match of the
+ * last search pattern, unless `:nohlsearch` hid it, or of the pattern being
+ * typed while the command line is open. Empty without 'hlsearch'. Matches
+ * that take no characters show nothing, as in Neovim.
+ */
+export function searchHighlights(
+  state: EditorState,
+  from: number,
+  to: number,
+): Map<number, LineMatches> {
+  const found = new Map<number, LineMatches>();
+  if (!state.options.hlsearch) return found;
+  const typing = state.cmdline !== null;
+  const pattern = typing
+    ? (state.cmdline?.text ?? "")
+    : state.search.noHlsearch
+      ? ""
+      : (state.search.pattern ?? "");
+  if (pattern === "") return found;
+  const noSmartcase = typing ? false : state.search.noSmartcase;
+  const compiled = compileRegex(pattern, {
+    ignorecase: state.options.ignorecase,
+    smartcase: state.options.smartcase && !noSmartcase,
+  });
+  if (!compiled.ok) return found;
+  for (let line = Math.max(0, from); line <= to; line++) {
+    const text = state.lines[line];
+    if (text === undefined) break;
+    const matches: [number, number][] = [];
+    let col = 0;
+    while (col <= text.length) {
+      const match = execRegex(compiled.regex, text, col);
+      if (!match) break;
+      if (match.end > match.start) matches.push([match.start, match.end]);
+      col = Math.max(match.end, match.start + 1);
+    }
+    if (matches.length > 0) found.set(line, matches);
+  }
+  return found;
+}

@@ -45,6 +45,7 @@ export function step(
   allows?: CommandFilter,
 ): StepResult {
   const editor = new Editor(state);
+  editor.message = null;
   let blocked: NormalCommand | null = null;
   // Neovim records the keys as typed, before mappings and commands.
   if (editor.recording !== null)
@@ -157,4 +158,9 @@ export {
   type Selection,
 } from "./selection";
 export { MAXCOL } from "./text";
-export { incsearch, type IncsearchMatch } from "./search";
+export {
+  incsearch,
+  searchHighlights,
+  type IncsearchMatch,
+  type LineMatches,
+} from "./search";

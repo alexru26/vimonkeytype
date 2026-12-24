@@ -81,8 +81,8 @@ export const CATEGORIES: readonly Category[] = [
   { id: "editing", name: "editing" },
   { id: "text-objects", name: "text objects" },
   { id: "visual", name: "visual" },
-  { id: "registers", name: "registers and macros" },
-  { id: "neovim", name: "neovim defaults" },
+  { id: "registers", name: "registers" },
+  { id: "neovim", name: "neovim" },
 ];
 
 /** Groups in catalog order. Later milestones add the rest of the plan's catalog. */
@@ -715,9 +715,22 @@ export function allowedCommands(
 /** Groups tasks can practice: every group in the catalog so far. */
 export const PRACTICE_GROUPS: readonly SkillGroup[] = GROUPS;
 
-/** The groups of a category that tasks can practice today. */
-export function practiceGroups(category: CategoryId): readonly SkillGroup[] {
-  return PRACTICE_GROUPS.filter((g) => g.category === category);
+/**
+ * The groups of a category that tasks can practice today, in the flavor:
+ * Vim has none of Neovim's default mappings.
+ */
+export function practiceGroups(
+  category: CategoryId,
+  flavor: Flavor = "neovim",
+): readonly SkillGroup[] {
+  return PRACTICE_GROUPS.filter(
+    (g) => g.category === category && (flavor === "neovim" || !g.neovimOnly),
+  );
+}
+
+/** The categories with groups to practice in the flavor. */
+export function practiceCategories(flavor: Flavor): readonly Category[] {
+  return CATEGORIES.filter((c) => practiceGroups(c.id, flavor).length > 0);
 }
 
 /** The selection a first-time visitor starts with. */

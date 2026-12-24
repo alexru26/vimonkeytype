@@ -42,7 +42,28 @@ describe("idleNotice", () => {
     );
     expect(idleNotice(["visual-char", "find-in-line"])).toBeNull();
     expect(idleNotice(["visual-extras", "basic-movement"])).toBe(
-      "visual extras needs characterwise visual, linewise visual or blockwise visual too",
+      "visual extras needs another visual skill too",
     );
+  });
+
+  it("asks for another movement skill to make round trips with", () => {
+    expect(idleNotice(["marks-jumplist"])).toBe(
+      "marks and jumplist needs another movement skill too",
+    );
+    expect(idleNotice(["marks-jumplist", "word-motions"])).toBeNull();
+  });
+
+  it("names what registers and macros need", () => {
+    expect(idleNotice(["named-registers", "basic-movement"])).toBe(
+      "named registers needs yank and put too",
+    );
+    expect(idleNotice(["macros"])).toBe(
+      "macros needs insert and append too. macros needs basic movement too",
+    );
+  });
+
+  it("leaves out what the flavor does not have", () => {
+    expect(idleNotice(["commenting"], "vim")).toBeNull();
+    expect(idleNotice(["neovim-mappings", "basic-movement"], "vim")).toBeNull();
   });
 });

@@ -455,6 +455,9 @@ export interface EditorState {
   /** The keys being recorded with `q{reg}`, or null. */
   readonly recording: Recording | null;
   readonly macro: MacroState;
-  /** The message last shown below the text, such as an error. */
+  /**
+   * The message the last key showed below the text, such as an error. The
+   * next key clears it.
+   */
   readonly message: string | null;
 }

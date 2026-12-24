@@ -9,6 +9,7 @@ import {
   type GroupId,
   type SkillGroup,
 } from "@/skills/catalog";
+import type { Flavor } from "@/vim";
 import { idleNotice } from "./idle";
 
 /** The groups of a category under their section headings, in catalog order. */
@@ -29,12 +30,15 @@ function sections(groups: readonly SkillGroup[]): [string, SkillGroup[]][] {
 export function SkillPicker({
   category,
   selected,
+  flavor,
   onChange,
   onClose,
 }: {
   /** The open category, or null when closed. */
   category: CategoryId | null;
   selected: readonly GroupId[];
+  /** The editor flavor, which decides the skills offered. */
+  flavor: Flavor;
   onChange: (groups: GroupId[]) => void;
   onClose: () => void;
 }) {
@@ -66,9 +70,9 @@ export function SkillPicker({
   const [last, setLast] = useState(category);
   if (category !== null && category !== last) setLast(category);
   const shown = CATEGORIES.find((c) => c.id === (category ?? last));
-  const groups = shown ? practiceGroups(shown.id) : [];
+  const groups = shown ? practiceGroups(shown.id, flavor) : [];
   const chosen = new Set(selected);
-  const idle = idleNotice(selected);
+  const idle = idleNotice(selected, flavor);
   const ordered = (ids: Set<GroupId>): GroupId[] =>
     PRACTICE_GROUPS.map((g) => g.id).filter((id) => ids.has(id));
 

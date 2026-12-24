@@ -42,7 +42,7 @@ export function ThemeToggle() {
     () => null,
   );
   return (
-    <div className="theme-toggle" role="radiogroup" aria-label="theme">
+    <div className="toggle theme-toggle" role="radiogroup" aria-label="theme">
       {THEMES.map((theme) => (
         <button
           key={theme}
