@@ -2594,6 +2594,11 @@ function randomKeys(
   return keys;
 }
 
+/** Commands that page the window. */
+const PAGING = /<C-[fbdu]>/;
+/** A window wider than any line random keys can make. */
+const NO_WRAP_COLUMNS = 10000;
+
 describe("engine matches Neovim on random input", () => {
   const seed = Number(process.env.FUZZ_SEED ?? 20261214);
   const runs = Number(process.env.FUZZ_RUNS ?? 300);
@@ -2611,14 +2616,23 @@ describe("engine matches Neovim on random input", () => {
     ];
     const flavor = next() < 0.3 ? ({ flavor: "vim" } as const) : undefined;
     const commentstring = COMMENTSTRINGS[name];
+    const keys = randomKeys(next, lines, visual, flavor !== undefined);
+    // Neovim pages through wrapped lines by screen rows, which the engine
+    // does not model (see `screen.ts`): with paging, no line may wrap.
+    const wide = PAGING.test(keys) ? { columns: NO_WRAP_COLUMNS } : undefined;
     const options =
-      indent || flavor || commentstring
-        ? { ...indent, ...flavor, ...(commentstring && { commentstring }) }
+      indent || flavor || commentstring || wide
+        ? {
+            ...indent,
+            ...flavor,
+            ...(commentstring && { commentstring }),
+            ...wide,
+          }
         : undefined;
     return {
       lines: [...lines],
       cursor: { line, col },
-      keys: randomKeys(next, lines, visual, options?.flavor === "vim"),
+      keys,
       ...(options && { options }),
     };
   };
