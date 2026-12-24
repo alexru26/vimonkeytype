@@ -26,7 +26,9 @@ import {
   type ParsedVisual,
 } from "./commands";
 import { cmdlineKey, openCmdline } from "./cmdline";
+import { commentBlock } from "./comment";
 import { cursorDown, runMotion } from "./cursor";
+import type { Flavor } from "./state";
 import { isVisualMode, type Editor } from "./editor";
 import { insertKey, startInsert } from "./insert";
 import {
@@ -86,6 +88,8 @@ function runOperator(
   let ok: boolean;
   if (motion.command === "line") {
     ok = lineOperator(editor, oap, count1);
+  } else if (motion.command === "gc") {
+    ok = commentObject(editor, oap, total0);
   } else if (TEXT_OBJECT_SET.has(motion.command)) {
     ok = selectObject(
       editor,
@@ -115,6 +119,31 @@ function runOperator(
     ...(register !== undefined && { register }),
   });
   doPendingOperator(editor, oap, oldCol, keys);
+}
+
+/**
+ * Neovim's `gc` text object, a Lua mapping that works as a motion: charwise
+ * and exclusive (`nv_colon`), so with the cursor on a line that is no
+ * comment the operator gets an empty region. Otherwise it selects the
+ * commented lines with `:normal! {first}GV{last}G`, and the operator works
+ * on that selection, with the count the selection would have.
+ */
+function commentObject(editor: Editor, oap: OpArg, count0: number): boolean {
+  oap.motionType = "char";
+  oap.inclusive = false;
+  const block = commentBlock(editor);
+  if (!block) return true;
+  const jump = (line: number): void => {
+    runMotion(editor, newOpArg(null, editor.cursor), "G", line + 1, undefined);
+    editor.checkPcmark();
+  };
+  jump(block.first);
+  startVisual(editor, "V", 0);
+  editor.checkPcmark();
+  jump(block.last);
+  oap.start = { ...(editor.visual.anchor ?? editor.cursor) };
+  oap.visual = { ...newVisualRegion("visual-line"), count0 };
+  return true;
 }
 
 /** The operator commands the shorthands `x`, `X`, `D`, `C`, `s`, `S` and `Y` run. */
@@ -522,8 +551,12 @@ function macroOnLines(editor: Editor, regname: string | null): void {
 export function parseContext(editor: {
   readonly recording: unknown;
   readonly stuffed?: boolean;
+  readonly options: { readonly flavor: Flavor };
 }): ParseContext {
-  return { bareQ: editor.recording !== null || editor.stuffed === true };
+  return {
+    bareQ: editor.recording !== null || editor.stuffed === true,
+    flavor: editor.options.flavor,
+  };
 }
 
 /** Handles one key in Visual mode, once `editor.pending` has it. */

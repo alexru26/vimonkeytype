@@ -470,6 +470,8 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   "g*": { group: null, count: "repeat", rank: 4 },
   "g#": { group: null, count: "repeat", rank: 4 },
   "<C-l>": { group: null, count: "none", rank: 5 },
+  // Commenting gets its group with its tasks.
+  gc: { group: null, count: "repeat", rank: 3 },
   // Macros get their group with their tasks.
   q: { group: null, count: "none", rank: 3 },
   "@": { group: null, count: "repeat", rank: 3 },

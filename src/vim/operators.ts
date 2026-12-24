@@ -11,6 +11,7 @@ import {
   shiftBlock,
   type BlockArea,
 } from "./block";
+import { opComment } from "./comment";
 import { MAXCOL, type Editor } from "./editor";
 import { startInsert } from "./insert";
 import type { Key } from "./keys";
@@ -376,6 +377,9 @@ export function doPendingOperator(
     case "<C-x>":
       opAddSub(editor, oap, oap.op === "<C-x>", count1);
       editor.checkCursor();
+      break;
+    case "gc":
+      if (!opComment(editor, oap)) editor.beepFlush();
       break;
     case null:
       break;

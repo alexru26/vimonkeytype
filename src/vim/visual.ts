@@ -226,6 +226,7 @@ const OPERATIONS: Readonly<
   "<C-x>": { op: "<C-x>" },
   "g<C-a>": { op: "<C-a>" },
   "g<C-x>": { op: "<C-x>" },
+  gc: { op: "gc" },
 };
 
 /** Runs `op` on the selection and returns the region it worked on. */

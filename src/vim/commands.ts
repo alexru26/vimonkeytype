@@ -6,6 +6,7 @@
 import { isPrintable, parseKeys, type Key } from "./keys";
 import { isRegisterChar } from "./registers";
 import { Z_COMMANDS } from "./screen";
+import type { Flavor } from "./state";
 
 /** Commands that move the cursor, alone or as an operator's region. */
 export const MOTIONS = [
@@ -63,7 +64,17 @@ export const MOTIONS = [
 ] as const;
 
 /** Operators, which take a motion, a text object or themselves (`dd`). */
-export const OPERATORS = ["d", "c", "y", "g~", "gu", "gU", ">", "<"] as const;
+export const OPERATORS = [
+  "d",
+  "c",
+  "y",
+  "g~",
+  "gu",
+  "gU",
+  ">",
+  "<",
+  "gc",
+] as const;
 
 /** Text objects, typed after an operator. */
 export const TEXT_OBJECTS = [
@@ -234,6 +245,8 @@ export interface ParseContext {
    * then (Neovim's `normal_cmd_needs_more_chars`).
    */
   readonly bareQ?: boolean;
+  /** Vim has no `gc`, which Neovim maps by default. Neovim when unset. */
+  readonly flavor?: Flavor;
 }
 /** `g` commands that take a character: the marks `g'` and `` g` ``. */
 const G_CHAR_ARG = new Set<string>(["g'", "g`"]);
@@ -242,8 +255,11 @@ const G_CHAR_ARG = new Set<string>(["g'", "g`"]);
 export interface ParsedMotion {
   /** The count typed between the operator and the motion, 0 for none. */
   count0: number;
-  /** A motion, a text object, or "line" for a doubled operator. */
-  command: MotionCommand | TextObject | "line";
+  /**
+   * A motion, a text object, "line" for a doubled operator, or "gc" for
+   * Neovim's text object of the commented lines around the cursor.
+   */
+  command: MotionCommand | TextObject | "line" | "gc";
   /** The character argument of `f`, `F`, `t`, `T` and the mark jumps. */
   char?: string;
   /** What was typed on the command line after `/` or `?`. */
@@ -384,6 +400,7 @@ function readCommand(
     if (second === undefined) return "incomplete";
     const command = `g${second}`;
     if (G_CHAR_ARG.has(command)) return readChar(keys, command, i + 2);
+    if (command === "gc" && context.flavor === "vim") return "invalid";
     return G_COMMANDS.has(command) && !VISUAL_G_COMMANDS.has(command)
       ? { command: command as NormalCommand, next: i + 2 }
       : "invalid";
@@ -410,6 +427,8 @@ function doubled(
   const k = keys[i];
   if (op.length === 1) return k === op;
   const last = op.charAt(1);
+  // Neovim maps `gcc`, but `gcgc` is `gc` on the `gc` text object.
+  if (op === "gc") return k === last;
   if (k === last) return true;
   if (k !== "g") return false;
   const next = keys[i + 1];
@@ -461,7 +480,10 @@ export function parseNormal(
       ? { status: "invalid", setCurswant: true }
       : { status: "invalid" };
   }
-  const line = doubled(keys, i, op);
+  if (k === "g" && keys[i + 1] === "c" && context.flavor !== "vim")
+    return complete({ count0: inner.count, command: "gc" });
+  // `gc3c` is no `gcc`, which Neovim maps only typed in a row.
+  const line = op === "gc" && inner.count > 0 ? false : doubled(keys, i, op);
   if (line === "incomplete") return pending;
   if (line) return complete({ count0: inner.count, command: "line" });
   // `r`, `m`, `q` and `@` take their character only without an operator
@@ -580,6 +602,7 @@ const VISUAL_OPERATIONS = {
   "<C-x>": "<C-x>",
   "g<C-a>": "g<C-a>",
   "g<C-x>": "g<C-x>",
+  gc: "gc",
 } as const satisfies Record<string, NormalCommand>;
 
 /** Commands that change the selection without moving as a motion does. */
@@ -682,6 +705,8 @@ export function parseVisual(
   if (first === "i" || first === "a" || first === "g") {
     if (second === undefined) return { status: "incomplete" };
     const command = first + second;
+    if (command === "gc" && context.flavor === "vim")
+      return { status: "invalid" };
     if (
       TEXT_OBJECT_SET.has(command) ||
       MOTION_SET.has(command) ||

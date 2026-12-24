@@ -52,6 +52,58 @@ const OPTION_SETS: Readonly<Record<string, CaseOptions>> = {
   "noet sw=4": { tabstop: 8, shiftwidth: 4, expandtab: false },
 };
 
+/**
+ * A 'commentstring' for each text, as its filetype would set it, and a text
+ * of comments that only nearly match, for the `gc` cases.
+ */
+const COMMENTSTRINGS: Readonly<Record<string, string>> = {
+  go: "// %s",
+  c: "/* %s */",
+  rust: "// %s",
+  html: "<!-- %s -->",
+  js: "// %s",
+  nroff: '.\\" %s',
+  prose: "# %s",
+  blank: "# %s",
+  unicode: "-- %s",
+  numbers: "%s",
+};
+const COMMENTED = [
+  "// header",
+  "//",
+  "int main() {",
+  "    // indented",
+  "\t//tab comment  ",
+  "    code(); // trailing",
+  "",
+  "  ",
+  "//   spaced",
+  "}",
+  "/* block */",
+  "x //",
+];
+
+function commentCases(keyLists: readonly string[]): EditorCase[] {
+  const texts: [readonly string[], string][] = [
+    ...Object.entries(COMMENTSTRINGS).map(
+      ([name, cs]) => [text(name), cs] as [readonly string[], string],
+    ),
+    [COMMENTED, "// %s"],
+    [COMMENTED, "/* %s */"],
+    [COMMENTED, "//%s"],
+  ];
+  return texts.flatMap(([lines, commentstring]) =>
+    cursors(lines).flatMap((cursor) =>
+      keyLists.map((keys) => ({
+        lines: [...lines],
+        cursor,
+        keys,
+        options: { commentstring },
+      })),
+    ),
+  );
+}
+
 function casesFor(
   keyLists: readonly string[],
   names = Object.keys(TEXTS),
@@ -80,7 +132,10 @@ function caseName(c: EditorCase): string {
       o.expandtab === c.options?.expandtab,
   )?.[0];
   const flavor = c.options?.flavor === "vim" ? "vim" : undefined;
-  const options = [indent, flavor].filter(Boolean).join(", ");
+  const cs = c.options?.commentstring;
+  const options = [indent, flavor, cs && `cms=${cs}`]
+    .filter(Boolean)
+    .join(", ");
   return `${name ?? "text"}${options ? ` (${options})` : ""} @${c.cursor.line}:${c.cursor.col} ${JSON.stringify(c.keys)}`;
 }
 
@@ -1265,6 +1320,68 @@ const EDITS: Record<string, string[]> = {
     "qadwq<C-v>j@a",
     "qa3xqvj@a",
   ],
+  // Neovim's built-in commenting, run with a 'commentstring' each.
+  commenting: [
+    "gcc",
+    "3gcc",
+    "gc3c",
+    "gcj",
+    "gck",
+    "gc2j",
+    "2gcj",
+    "gcip",
+    "gcap",
+    "gcG",
+    "gcgg",
+    "gcw",
+    "gciw",
+    "gc$",
+    "gcl",
+    "gch",
+    "gc0",
+    "gc}",
+    "gcc.",
+    "gcj.",
+    "gccj.",
+    "gccjj.",
+    "gccu",
+    "gcjugcc",
+    "gccu<C-r>",
+    "gcc``",
+    "gcc''",
+    "mxjgcc`x",
+    "mxgcgc'x",
+    // The `gc` text object: the commented lines around the cursor.
+    "gcgc",
+    "gcgc.",
+    "gcgcu",
+    "gcgcgcgc",
+    "jgcckgcgc",
+    "gcjgcgc",
+    "dgc",
+    "dgc.",
+    "dgcw",
+    "dgcu",
+    "ygc",
+    "ygcP",
+    "cgcX<Esc>",
+    ">gc",
+    "2>gc",
+    "gUgc",
+    "gccgUgc",
+    // In Visual mode.
+    "Vgc",
+    "Vjgc",
+    "Vjjgc.",
+    "Vjgcu",
+    "vgc",
+    "vjgc",
+    "vjlgc",
+    "<C-v>jgc",
+    "vipgc",
+    "ggVGgc",
+    "ggVGgcgv",
+  ],
   "dot repeat": [
     "dw.",
     "dw..",
@@ -2092,6 +2209,16 @@ describe("engine matches Neovim", () => {
     });
   }
 
+  describe("commenting with a 'commentstring'", () => {
+    it.concurrent.each(
+      commentCases(EDITS.commenting ?? []).map(
+        (c) => [caseName(c), c] as const,
+      ),
+    )("%s", async (_, c) => {
+      await expectSameAsNvim(c);
+    });
+  });
+
   // Vim flavor: Vim's option defaults and mappings, and the built-in `%`.
   describe("vim flavor", () => {
     const vim: CaseOptions = { flavor: "vim" };
@@ -2214,7 +2341,7 @@ const TYPED = [
   "<C-r><C-r>1",
 ];
 
-const OPERATORS = ["d", "c", "y", "g~", "gu", "gU", ">", "<lt>"];
+const OPERATORS = ["d", "c", "y", "g~", "gu", "gU", ">", "<lt>", "gc"];
 const OBJECTS = [
   ..."wWsp([{<bBt\"'`".split("").map((c) => (c === "<" ? "<lt>" : c)),
   ")",
@@ -2222,9 +2349,14 @@ const OBJECTS = [
   "}",
   ">",
 ].flatMap((c) => [`i${c}`, `a${c}`]);
-const EDIT_KEYS = [..."xXDCsSYJpP~.".split(""), "gJ", "<C-a>", "<C-x>"];
-/** Edits that stay in normal mode, so the `q` after them stops recording. */
-const MACRO_EDITS = EDIT_KEYS.filter((k) => !"CsS".includes(k));
+const EDIT_KEYS = [..."xXDCsSYJpP~.".split(""), "gJ", "<C-a>", "<C-x>", "gcc"];
+/**
+ * Edits that stay in normal mode, so the `q` after them stops recording,
+ * and work in both flavors.
+ */
+const MACRO_EDITS = EDIT_KEYS.filter(
+  (k) => !["C", "s", "S", "gcc"].includes(k),
+);
 
 /**
  * Neovim counts bytes when it copies the text typed in a block to its other
@@ -2242,6 +2374,7 @@ const VISUAL_OPERATIONS = [
   "<C-x>",
   "g<C-a>",
   "g<C-x>",
+  "gc",
 ];
 /** Registers to name before an operator, a put or a shorthand. */
 const REGISTERS = ["a", "b", "A", "B", "_", "0", "1", "-", '"'];
@@ -2260,6 +2393,7 @@ function visualKeys(
   char: () => string,
   chars: readonly string[],
   jumped: boolean,
+  vim: boolean,
 ): string {
   const modes = ["v", "V", "<C-v>"];
   let mode = pick([...modes, "<C-v>"]);
@@ -2300,7 +2434,9 @@ function visualKeys(
   // mapping, so move in between.
   if (next() < 0.1)
     return keys + "r" + (next() < 0.2 ? pick(["<CR>", "<Tab>"]) : char()) + "l";
-  const operation = pick(VISUAL_OPERATIONS);
+  let operation = pick(VISUAL_OPERATIONS);
+  // Vim has no `gc`, and a failed find would flush the mapping.
+  if (operation === "gc" && (vim || afterFind)) operation = "y";
   if (next() < 0.2) keys += '"' + pick(REGISTERS);
   keys += operation;
   if (VISUAL_INSERTS.has(operation)) {
@@ -2336,6 +2472,7 @@ function randomKeys(
   next: () => number,
   lines: readonly string[],
   visual: boolean,
+  vim: boolean,
 ): string {
   const pick = <T>(items: readonly T[]): T =>
     items[Math.floor(next() * items.length)] as T;
@@ -2349,7 +2486,14 @@ function randomKeys(
   const commands = 1 + Math.floor(next() * 8);
   for (let n = 0; n < commands; n++) {
     if (visual && next() < 0.5) {
-      keys += visualKeys(next, pick, char, chars, /[G(){}%]|gg/.test(keys));
+      keys += visualKeys(
+        next,
+        pick,
+        char,
+        chars,
+        /[G(){}%]|gg/.test(keys),
+        vim,
+      );
       afterFind = false;
       continue;
     }
@@ -2390,7 +2534,9 @@ function randomKeys(
       afterFind = true;
     } else if (roll < 0.85) {
       // An operator with a motion, a text object or itself (`dd`).
-      const op = pick(OPERATORS);
+      let op = pick(OPERATORS);
+      // Vim has no `gc`, and a failed find would flush the mapping.
+      if (op === "gc" && (vim || afterFind)) op = "d";
       if (next() < 0.2) keys += '"' + pick(REGISTERS);
       keys += op;
       const kind = next();
@@ -2402,9 +2548,11 @@ function randomKeys(
         while (afterFind && key === "%") key = "w";
         keys += key;
       } else if (kind < 0.8) {
-        keys += pick(OBJECTS);
+        // Neovim's `gc` text object, for the commented lines.
+        keys += next() < 0.1 && !vim ? "gc" : pick(OBJECTS);
       } else {
-        keys += op;
+        // Neovim maps `gcc`, but `gcgc` is the text object.
+        keys += op === "gc" ? "c" : op;
       }
       afterFind = false;
       if (op === "c") {
@@ -2415,7 +2563,8 @@ function randomKeys(
     } else if (roll < 0.92) {
       // `Y` is a mapping, which a failed find before it would flush.
       let key = pick(EDIT_KEYS);
-      while (afterFind && key === "Y") key = "x";
+      while (afterFind && (key === "Y" || key === "gcc")) key = "x";
+      if (vim && key === "gcc") key = "x";
       if (next() < 0.3) keys += '"' + pick(REGISTERS);
       keys += key;
       if (key === "C" || key === "s" || key === "S") keys += "ab<Esc>";
@@ -2450,7 +2599,8 @@ describe("engine matches Neovim on random input", () => {
   const runs = Number(process.env.FUZZ_RUNS ?? 300);
   const names = Object.keys(TEXTS);
   const randomCase = (next: () => number, visual: boolean): EditorCase => {
-    const lines = text(names[Math.floor(next() * names.length)] ?? "go");
+    const name = names[Math.floor(next() * names.length)] ?? "go";
+    const lines = text(name);
     const line = Math.floor(next() * lines.length);
     const chars = Array.from(lines[line] ?? "");
     const col = chars
@@ -2459,12 +2609,16 @@ describe("engine matches Neovim on random input", () => {
     const indent = [undefined, ...Object.values(OPTION_SETS)][
       Math.floor(next() * 3)
     ];
+    const flavor = next() < 0.3 ? ({ flavor: "vim" } as const) : undefined;
+    const commentstring = COMMENTSTRINGS[name];
     const options =
-      next() < 0.3 ? { ...indent, flavor: "vim" as const } : indent;
+      indent || flavor || commentstring
+        ? { ...indent, ...flavor, ...(commentstring && { commentstring }) }
+        : undefined;
     return {
       lines: [...lines],
       cursor: { line, col },
-      keys: randomKeys(next, lines, visual),
+      keys: randomKeys(next, lines, visual, options?.flavor === "vim"),
       ...(options && { options }),
     };
   };
