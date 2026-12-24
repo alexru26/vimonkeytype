@@ -4,8 +4,9 @@
  * is two or three edits, so `.` alone cannot repeat it.
  *
  * The hint is built, not searched: the edit solver plans a few edits, not a
- * change made over and over. A task is only made when the macro beats
- * making the change line by line with `.` repeating one edit of each, so
+ * change made over and over. A task is only made when the macro beats both
+ * making the change line by line, with `.` repeating one edit of each, and
+ * making each edit on every line before the next, with a count or `.`. So
  * the macro is the way to practice.
  */
 import type { Snippet } from "@/content/corpus";
@@ -50,6 +51,8 @@ interface LineEdit {
   readonly needs: readonly NormalCommand[];
   readonly group: GroupId;
   readonly keys: (typed: () => Key[]) => Key[];
+  /** A count makes the edit on that many lines at once. */
+  readonly counted?: true;
 }
 
 /**
@@ -95,8 +98,13 @@ const LINE_EDITS: readonly LineEdit[] = [
     group: "case-operators",
     keys: () => ["^", "g", "~", "w"],
   },
-  { needs: [">"], group: "indent", keys: () => [">", ">"] },
-  { needs: ["gc"], group: "commenting", keys: () => ["g", "c", "c"] },
+  { needs: [">"], group: "indent", keys: () => [">", ">"], counted: true },
+  {
+    needs: ["gc"],
+    group: "commenting",
+    keys: () => ["g", "c", "c"],
+    counted: true,
+  },
 ];
 
 function typeKeys(state: EditorState, keys: readonly Key[]): EditorState {
@@ -109,6 +117,21 @@ function keyCount(steps: readonly PlanStep[]): number {
 
 function counted(count: number, keys: readonly Key[]): Key[] {
   return [...(count > 1 ? Array.from(String(count)) : []), ...keys];
+}
+
+/** Moves that a line edit starts with, which `.` does not repeat. */
+const LEADS = new Set<Key>(["^", "$", "b"]);
+
+/** An edit of the change with the keys it was given. */
+interface MadeEdit extends PlanStep {
+  readonly counted: boolean;
+}
+
+function orders<T>(items: readonly T[]): T[][] {
+  if (items.length < 2) return [[...items]];
+  return items.flatMap((item, i) =>
+    orders(items.filter((_, n) => n !== i)).map((rest) => [item, ...rest]),
+  );
 }
 
 /** Makes macro tasks for one set of selected commands. */
@@ -181,8 +204,8 @@ export class MacroMaker {
     return null;
   }
 
-  /** Two or three different edits, then on to the next line. */
-  private body(typed: () => Key[]): PlanStep[] | null {
+  /** Two or three different edits. */
+  private body(typed: () => Key[]): MadeEdit[] | null {
     const size = this.random() < 0.25 ? 3 : 2;
     const chosen: LineEdit[] = [];
     for (const edit of shuffle(this.random, this.edits)) {
@@ -192,23 +215,64 @@ export class MacroMaker {
       if (chosen.some((c) => c.keys(() => ["x"])[0] === first)) continue;
       chosen.push(edit);
     }
-    if (chosen.length < 2 || !this.next) return null;
-    return [
-      ...chosen.map((e) => ({ keys: e.keys(typed), groups: [e.group] })),
-      { keys: [this.next], groups: ["basic-movement"] },
-    ];
+    if (chosen.length < 2) return null;
+    return chosen.map((e) => ({
+      keys: e.keys(typed),
+      groups: [e.group],
+      counted: e.counted ?? false,
+    }));
   }
 
   /**
-   * The task that records `body` after `reach` and runs it on the next
+   * The fewest keys that make each edit on all the lines before the next,
+   * going down the lines and up again, with a count where that does it at
+   * once and otherwise `.`; `Infinity` when none makes `target`.
+   */
+  private byEdit(
+    at: EditorState,
+    edits: readonly MadeEdit[],
+    count: number,
+    target: readonly string[],
+  ): number {
+    let least = Infinity;
+    for (const order of orders(edits)) {
+      const keys: Key[] = [];
+      let down = true;
+      for (const edit of order) {
+        // A count works down from the top line.
+        if (edit.counted && down) {
+          keys.push(...counted(count, edit.keys));
+          continue;
+        }
+        const lead = edit.keys.findIndex((k) => !LEADS.has(k));
+        const again = this.allowed.has(".")
+          ? [...edit.keys.slice(0, lead), "."]
+          : edit.keys;
+        keys.push(...edit.keys);
+        for (let n = 1; n < count; n++) keys.push(down ? "j" : "k", ...again);
+        down = !down;
+      }
+      if (keys.length < least && sameLines(typeKeys(at, keys).lines, target))
+        least = keys.length;
+    }
+    return least;
+  }
+
+  /**
+   * The task that records `edits` after `reach` and runs them on the next
    * `count - 1` lines, or null when that fails or is not worth a macro.
    */
   private task(
     base: EditorState,
     reach: readonly PlanStep[],
-    body: readonly PlanStep[],
+    edits: readonly MadeEdit[],
     count: number,
   ): EditCandidate | null {
+    if (!this.next) return null;
+    const body: PlanStep[] = [
+      ...edits.map(({ keys, groups }) => ({ keys, groups })),
+      { keys: [this.next], groups: ["basic-movement"] },
+    ];
     const reachKeys = reach.flatMap((s) => s.keys);
     const bodyKeys = body.flatMap((s) => s.keys);
     const at = typeKeys(base, reachKeys);
@@ -236,11 +300,13 @@ export class MacroMaker {
     if (keys > MAX_MACRO_KEYS) return null;
     // Line by line, `.` can repeat the longest edit of each line but the
     // first; the macro has to be shorter than that.
-    const edits = body.slice(0, -1).map((s) => s.keys.length);
-    const each = edits.reduce((n, k) => n + k, 0);
-    const saved = Math.max(...edits) - 1;
+    const sizes = edits.map((s) => s.keys.length);
+    const each = sizes.reduce((n, k) => n + k, 0);
+    const saved = Math.max(...sizes) - 1;
     const byLine = each + (count - 1) * (1 + each - saved);
     if (keyCount(steps) >= byLine) return null;
+    if (keyCount(steps) >= this.byEdit(at, edits, count, expected.lines))
+      return null;
     const done = typeKeys(
       at,
       steps.flatMap((s) => s.keys),
