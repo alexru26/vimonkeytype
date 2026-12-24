@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createState, feed, feedKeys, parseNormal } from ".";
+import { createState, feed, feedKeys, parseNormal, step } from ".";
 
 describe("createState", () => {
   it("rejects an empty buffer and a cursor outside it", () => {
@@ -138,5 +138,24 @@ describe("parseNormal", () => {
       status: "complete",
       parsed: { count0: 99_999_999, command: "w" },
     });
+  });
+});
+
+describe("recording a macro with commands filtered", () => {
+  it("leaves a blocked command out of the recording", () => {
+    const noDelete = (c: string) => c !== "dw" && c !== "d";
+    let state = createState(["one two three"], { line: 0, col: 0 });
+    for (const key of ["q", "a", "2", "d", "w", "w", "q"]) {
+      state = step(state, key, (c) => noDelete(c)).state;
+    }
+    expect(state.registers.values.a?.lines).toEqual(["w"]);
+  });
+
+  it("leaves a blocked insert-mode key out, but keeps the rest", () => {
+    let state = createState(["one"], { line: 0, col: 0 });
+    for (const key of ["q", "a", "A", "x", "<C-w>", "y", "<Esc>", "q"]) {
+      state = step(state, key, (c) => c !== "i_<C-w>").state;
+    }
+    expect(state.registers.values.a?.lines).toEqual(["Axy\u001b"]);
   });
 });

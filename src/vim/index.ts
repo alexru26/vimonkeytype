@@ -66,6 +66,16 @@ export function step(
   } else {
     blocked = anyKey(editor, key, allows);
   }
+  // A blocked command never ran, so a macro being recorded leaves it out:
+  // the keys typed for it so far and this one.
+  if (blocked && editor.recording !== null) {
+    const typed = editor.inserting ? 1 : state.pending.length + 1;
+    const keys = editor.recording.keys;
+    editor.recording = {
+      ...editor.recording,
+      keys: keys.slice(0, Math.max(0, keys.length - typed)),
+    };
+  }
   runStuffed(editor);
   editor.executing = false;
   // Neovim's `normal_check` and `insert_check` show the cursor before the
