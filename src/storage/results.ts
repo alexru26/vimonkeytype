@@ -4,6 +4,7 @@
  */
 import type { GroupId } from "@/skills/catalog";
 import type { Results, TaskRecord, TestConfig } from "@/tasks/session";
+import type { Flavor } from "@/vim";
 
 export const DB_NAME = "vimonkeytype";
 export const RESULTS_STORE = "results";
@@ -17,7 +18,7 @@ export interface ResultRecord {
   readonly test: TestConfig;
   readonly groups: readonly GroupId[];
   readonly hints: boolean;
-  readonly flavor: "neovim";
+  readonly flavor: Flavor;
   readonly results: Results;
   readonly tasks: readonly TaskRecord[];
 }

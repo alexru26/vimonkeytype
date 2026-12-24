@@ -84,6 +84,14 @@ const MOVING_GROUPS = MOVEMENT_GROUPS.filter(
 const LINE_GROUPS = MOVING_GROUPS.filter(
   (g) => g !== "find-in-line" && g !== "line-positions",
 );
+/**
+ * Movement that gets far enough for a round trip: to another line, in more
+ * than the one key `%` takes there and back.
+ */
+const TRIP_GROUPS = MOVEMENT_GROUPS.filter(
+  (g) =>
+    g !== "marks-jumplist" && g !== "find-in-line" && g !== "matching-pair",
+);
 
 /**
  * What a group needs before it can make tasks: one group of each set. Text
@@ -107,8 +115,7 @@ export function partners(id: GroupId): readonly (readonly GroupId[])[] {
     return [["visual-char", "visual-line", "visual-block"], MOVING_GROUPS];
   if (id === "dot-repeat") return [CHANGING_GROUPS, MOVING_GROUPS];
   if (id === "insert-editing") return [INSERTING_GROUPS];
-  if (id === "marks-jumplist")
-    return [MOVEMENT_GROUPS.filter((g) => g !== "marks-jumplist")];
+  if (id === "marks-jumplist") return [TRIP_GROUPS];
   if (id === "named-registers") return [["yank-put"], LINE_GROUPS];
   if (id === "insert-put")
     return [

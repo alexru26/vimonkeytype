@@ -23,7 +23,6 @@ import {
   movementCache,
   moveStep,
   type EditPlan,
-  type PlanStep,
 } from "@/solver/edit";
 import {
   movementCommands,
@@ -53,6 +52,7 @@ import {
 import { pick, shuffle, type Random } from "./random";
 import {
   NoTaskError,
+  startEditor,
   targetLines,
   type Task,
   type TaskStart,
@@ -60,7 +60,7 @@ import {
 } from "./task";
 import { MacroMaker } from "./macro";
 import { RegisterMaker } from "./registers";
-import { TripMaker } from "./trip";
+import { TripMaker, addLeg, type Leg } from "./trip";
 import { VisualMaker, normalCursor } from "./visual";
 
 /**
@@ -377,7 +377,10 @@ export function resolveTask(
   );
   const movement = edits.movement(task.lines);
   const cursor = placedCursor(from.line, from.col);
-  if (task.kind === "trip") return resolveTrip(movement, task, from, flavor);
+  if (task.kind === "trip") {
+    const allowed = allowedCommands(flavorGroups(groups, flavor));
+    return resolveTrip(movement, allowed, task, from, flavor);
+  }
   if (task.kind === "move") {
     const windowed = placedCursor(from.line, from.col, from.topline);
     const plan = solveMove(movement, windowed, task.target, MAX_KEYS + 4);
@@ -436,33 +439,26 @@ export function resolveTask(
 }
 
 /**
- * A trip solved again from `from`: the best way to each target in turn.
- * Marks no longer help, as the way back leads to where the trip was made
- * to start rather than to where it did.
+ * A trip solved again from `from`: the best way to each target in turn,
+ * with marks where they still lead there. They lead back to `from`, which
+ * may not be where the trip was made to start.
  */
 function resolveTrip(
   movement: MovementSolver,
+  allowed: ReadonlySet<NormalCommand>,
   task: TripTask,
   from: TaskStart,
   flavor: Flavor,
 ): Resolved | null {
   const options = practiceOptions(flavor, snippetLanguage(task.snippetId));
-  let state = createState(task.lines, from, options, from.topline);
-  const steps: PlanStep[] = [];
+  const begin = createState(task.lines, from, options, from.topline);
+  let legs: readonly Leg[] = [];
   for (const target of task.targets) {
-    const { line, col } = state.cursor;
-    const plan = solveMove(
-      movement,
-      placedCursor(line, col, state.view.topline),
-      target,
-      MAX_KEYS + 4,
-    );
-    if (!plan) return null;
-    for (const s of plan.steps) {
-      steps.push(moveStep(s));
-      for (const key of s.keys) state = step(state, key).state;
-    }
+    const more = addLeg(movement, allowed, begin, legs, target, MAX_KEYS + 4);
+    if (!more) return null;
+    legs = more;
   }
+  const steps = legs.flatMap((leg) => leg.steps);
   return {
     hint: steps,
     optimal: steps.reduce((n, s) => n + s.keys.length, 0),
@@ -483,8 +479,7 @@ function after(
   cursor: Position;
   topline: number;
 } {
-  const options = practiceOptions(flavor, snippetLanguage(task.snippetId));
-  let state = createState(task.lines, task.start, options, task.topline);
+  let state = startEditor(task, flavor);
   for (const s of task.hint)
     for (const key of s.keys) state = step(state, key).state;
   return {

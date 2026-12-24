@@ -22,7 +22,6 @@ import {
   sameSelection,
   selectionOf,
   step,
-  withSelection,
   type EditorState,
   type Flavor,
   type Key,
@@ -32,7 +31,7 @@ import {
 import { snippetLanguage } from "@/content/snippets";
 import { practiceOptions } from "./movement";
 import type { Resolved } from "./stream";
-import { targetLines, type Task, type TaskStart } from "./task";
+import { startEditor, targetLines, type Task, type TaskStart } from "./task";
 
 export const TIME_PRESETS = [15, 30, 60, 120] as const;
 export const GOAL_PRESETS = [10, 25, 50] as const;
@@ -186,19 +185,15 @@ function editorFor(
   previous: EditorState | null,
   flavor: Flavor,
 ): EditorState {
-  const options = practiceOptions(flavor, snippetLanguage(task.snippetId));
-  if (task.kind === "select" && task.from) {
-    const placed = createState(task.lines, task.start, options, task.topline);
-    return withSelection(placed, task.from);
-  }
-  if (previous && sameLines(previous.lines, task.lines))
-    return createState(
-      task.lines,
-      previous.cursor,
-      options,
-      previous.view.topline,
-    );
-  return createState(task.lines, task.start, options, task.topline);
+  const selected = task.kind === "select" && task.from !== null;
+  if (selected || !previous || !sameLines(previous.lines, task.lines))
+    return startEditor(task, flavor);
+  return createState(
+    task.lines,
+    previous.cursor,
+    practiceOptions(flavor, snippetLanguage(task.snippetId)),
+    previous.view.topline,
+  );
 }
 
 function sameStart(a: TaskStart, task: Task): boolean {
@@ -242,7 +237,7 @@ function isDone(task: Task, editor: EditorState, visited = 0): boolean {
 /**
  * Makes the task at `session.index` current, from the editor the last one
  * left, which ends any selection. A move task whose target the cursor is
- * already on is skipped.
+ * already on is skipped, and so is such a first target of a trip.
  */
 function begin(session: Session, previous: EditorState | null): Session {
   let index = session.index;
@@ -259,6 +254,7 @@ function begin(session: Session, previous: EditorState | null): Session {
       col: editor.cursor.col,
       topline: editor.view.topline,
     };
+    const first = task.kind === "trip" ? task.targets[0] : undefined;
     return {
       ...session,
       index,
@@ -266,7 +262,7 @@ function begin(session: Session, previous: EditorState | null): Session {
       settled: startSettled(task),
       taskKeys: 0,
       taskMistakes: 0,
-      visited: 0,
+      visited: first && samePosition(editor.cursor, first) ? 1 : 0,
       resolving: sameStart(from, task)
         ? session.resolving
         : [...session.resolving, { index, from }],

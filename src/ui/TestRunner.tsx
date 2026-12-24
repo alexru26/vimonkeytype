@@ -250,7 +250,7 @@ export function TestRunner({
       test: session.test,
       groups: session.groups,
       hints: session.hints,
-      flavor: "neovim",
+      flavor: session.flavor,
       results: scores,
       tasks: session.records,
     }).catch((error: unknown) => {

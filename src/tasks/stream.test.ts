@@ -11,7 +11,7 @@ import {
   type EditorState,
 } from "@/vim";
 import { snippetLanguage } from "@/content/snippets";
-import { MAX_EDIT_KEYS, idleGroups, unmetPartners } from "./edit";
+import { MAX_EDIT_KEYS, idleGroups, partners, unmetPartners } from "./edit";
 import { MAX_MACRO_KEYS } from "./macro";
 import { MAX_REGISTER_KEYS } from "./registers";
 import {
@@ -22,7 +22,7 @@ import {
 } from "./movement";
 import { seededRandom } from "./random";
 import { TaskStream, resolveTask, taskDocument, workingGroups } from "./stream";
-import { NoTaskError, type Task, type TaskStart } from "./task";
+import { NoTaskError, type Task, type TaskStart, type TripTask } from "./task";
 
 /**
  * Types a task's hint, or another, from where it starts. Returns the editor
@@ -76,7 +76,7 @@ function checkTask(task: Task, groups: readonly GroupId[]): void {
         ? Math.max(MAX_MACRO_KEYS, MAX_REGISTER_KEYS)
         : MAX_EDIT_KEYS
       : task.kind === "trip"
-        ? MAX_KEYS + 4
+        ? MAX_KEYS + 5
         : MAX_KEYS,
   );
   expect(task.hint.reduce((n, s) => n + s.keys.length, 0)).toBe(task.optimal);
@@ -190,6 +190,20 @@ describe("TaskStream with movement", SLOW, () => {
       if (trip.kind !== "trip") continue;
       expect(trip.groups).toContain("marks-jumplist");
       expect(trip.targets.at(1)).toEqual(trip.start);
+    }
+  });
+
+  it("makes round trips with each partner of marks alone", () => {
+    for (const g of partners("marks-jumplist").flat()) {
+      const groups: GroupId[] = ["marks-jumplist", g];
+      const stream = new TaskStream(groups, seededRandom(5));
+      let made = false;
+      for (let n = 0; n < 20 && !made; n++) {
+        const task = stream.next();
+        checkTask(task, groups);
+        made = task.kind === "trip";
+      }
+      expect(made, g).toBe(true);
     }
   });
 
@@ -476,6 +490,35 @@ describe("TaskStream with visual mode", SLOW, () => {
     }
   });
 
+  it("goes on in the window that fixing a selection leaves", () => {
+    const groups: GroupId[] = [
+      "basic-movement",
+      "line-jumps",
+      "screen-scrolling",
+      "visual-line",
+      "visual-extras",
+    ];
+    let fixed = 0;
+    for (let seed = 1; seed <= 3; seed++) {
+      const stream = new TaskStream(groups, seededRandom(seed));
+      let previous: Task | null = null;
+      for (let n = 0; n < 30; n++) {
+        const task = stream.next();
+        if (
+          previous?.kind === "select" &&
+          previous.from &&
+          previous.snippetId === task.snippetId
+        ) {
+          const left = playHint(previous, groups).view.topline;
+          expect(task.topline).toBe(left);
+          fixed++;
+        }
+        previous = task;
+      }
+    }
+    expect(fixed).toBeGreaterThan(5);
+  });
+
   it("selects text objects when no operator takes them", () => {
     const groups: GroupId[] = ["visual-char", "bracket-objects"];
     const tasks = tasksOf(groups, 6);
@@ -593,5 +636,60 @@ describe("resolveTask", SLOW, () => {
       if (task.kind === "move") expect(end.cursor).toEqual(task.target);
       else if (task.kind !== "trip") expect(end.lines).toEqual(task.target);
     }
+  });
+
+  it("keeps the marks of a trip when only its window differs", () => {
+    const groups: GroupId[] = [
+      "marks-jumplist",
+      "basic-movement",
+      "line-jumps",
+      "screen-scrolling",
+    ];
+    const stream = new TaskStream(groups, seededRandom(3));
+    let solved = 0;
+    for (let n = 0; n < 40; n++) {
+      const task = stream.next();
+      if (task.kind !== "trip") continue;
+      const topline = [task.topline - 1, task.topline + 1].find(
+        (t) =>
+          t >= 0 &&
+          createState(task.lines, task.start, {}, t).view.topline === t,
+      );
+      if (topline === undefined) continue;
+      const from = { ...task.start, topline };
+      const result = resolveTask(groups, task, from);
+      expect(result?.groups).toContain("marks-jumplist");
+      const { visited } = playTask(task, groups, from, result?.hint);
+      expect(visited).toBe(task.targets.length);
+      solved++;
+    }
+    expect(solved).toBeGreaterThan(3);
+  });
+
+  it("goes out again by the jumplist on a trip started elsewhere", () => {
+    const groups: GroupId[] = ["marks-jumplist", "line-jumps"];
+    const lines = ["one", "two", "three", "four", "five", "six"];
+    const cell = (line: number) => ({ line, col: 0 });
+    const [home, far] = [cell(1), cell(4)];
+    const trip: TripTask = {
+      kind: "trip",
+      snippetId: "",
+      lines,
+      start: home,
+      topline: 0,
+      targets: [far, home, far],
+      hint: [],
+      optimal: 0,
+      groups: [],
+      end: far,
+    };
+    const from = { ...cell(0), topline: 0 };
+    const result = resolveTask(groups, trip, from);
+    expect(result?.hint.map((s) => s.keys.join(""))).toEqual([
+      "5G",
+      "2G",
+      "<C-o>",
+    ]);
+    expect(playTask(trip, groups, from, result?.hint).visited).toBe(3);
   });
 });

@@ -9,11 +9,20 @@
  * ends. When the cursor ends somewhere else, the hint and the optimal count
  * are solved again from where it is.
  */
+import { snippetLanguage } from "@/content/snippets";
 import type { GroupId } from "@/skills/catalog";
 import type { PlanShape, PlanStep } from "@/solver/edit";
 import type { SelectionGoal, VisualChange } from "@/solver/selection";
 import { sameLines } from "@/solver/diff";
-import type { Position, Selection } from "@/vim";
+import {
+  createState,
+  withSelection,
+  type EditorState,
+  type Flavor,
+  type Position,
+  type Selection,
+} from "@/vim";
+import { practiceOptions } from "./movement";
 
 /** Where a task starts: the cursor, and the first line in the window. */
 export interface TaskStart extends Position {
@@ -99,6 +108,15 @@ export function regionOf(
 /** What a task wants the text to be: an edit's target, or no change. */
 export function targetLines(task: Task): readonly string[] {
   return task.kind === "edit" ? task.target : task.lines;
+}
+
+/** The editor as `task` was made to start: its window, and any selection. */
+export function startEditor(task: Task, flavor: Flavor): EditorState {
+  const options = practiceOptions(flavor, snippetLanguage(task.snippetId));
+  const placed = createState(task.lines, task.start, options, task.topline);
+  return task.kind === "select" && task.from
+    ? withSelection(placed, task.from)
+    : placed;
 }
 
 export class NoTaskError extends Error {

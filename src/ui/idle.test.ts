@@ -60,8 +60,12 @@ describe("idleNotice", () => {
 
   it("asks for another movement skill to make round trips with", () => {
     expect(idleNotice(["marks-jumplist"])).toBe(
-      "marks and jumplist needs another movement skill too",
+      "marks and jumplist needs another movement skill other than find in line or matching pair too",
     );
+    for (const near of ["find-in-line", "matching-pair"] as const)
+      expect(idleNotice(["marks-jumplist", near])).toBe(
+        "marks and jumplist needs another movement skill other than find in line or matching pair too",
+      );
     expect(idleNotice(["marks-jumplist", "word-motions"])).toBeNull();
   });
 

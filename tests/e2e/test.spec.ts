@@ -77,6 +77,20 @@ test("a goal test ends after its tasks, then shows and stores the results", asyn
   await expect(page.getByTestId("live")).toHaveText("0/10");
 });
 
+test("results name and store the flavor the test was in", async ({ page }) => {
+  await presetSettings(page, {
+    test: { mode: "goal", kind: "tasks", count: 10 },
+    flavor: "vim",
+  });
+  await open(page);
+  for (let n = 0; n < 10; n++) await solveTask(page);
+  await expect(page.getByTestId("results")).toContainText(
+    "goal 10 · vim · hints on",
+  );
+  await expect.poll(async () => (await storedResults(page)).length).toBe(1);
+  expect(await storedResults(page)).toMatchObject([{ flavor: "vim" }]);
+});
+
 test("a time test counts down from the first key and ends on time", async ({
   page,
 }) => {

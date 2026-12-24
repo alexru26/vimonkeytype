@@ -14,7 +14,8 @@ import {
   type Session,
   type TestConfig,
 } from "./session";
-import type { EditTask, MoveTask, SelectTask } from "./task";
+import { resolveTask } from "./stream";
+import type { EditTask, MoveTask, SelectTask, TripTask } from "./task";
 
 const LINES = ["one two three", "four five six"];
 const GROUPS: GroupId[] = ["basic-movement", "word-motions"];
@@ -374,6 +375,39 @@ describe("session", () => {
     });
     s = type(s, "jh", 100);
     expect(s.records[1]).toMatchObject({ optimal: 2, keystrokes: 2 });
+  });
+
+  it("finishes a trip that starts on its first target by its hint", () => {
+    const groups: GroupId[] = ["basic-movement", "marks-jumplist"];
+    const home = { line: 0, col: 0 };
+    const far = { line: 2, col: 1 };
+    const lines = ["one", "two", "three"];
+    const trip: TripTask = {
+      kind: "trip",
+      snippetId: "u",
+      topline: 0,
+      lines,
+      start: home,
+      targets: [far, home],
+      end: home,
+      hint: [],
+      optimal: 7,
+      groups,
+    };
+    const before = task([0, 0], [2, 1], "2jl", groups, lines);
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), [
+      before,
+      trip,
+    ]);
+    s = type(s, "2jl", 0);
+    expect(s).toMatchObject({ index: 1, visited: 1 });
+    const from = { ...far, topline: 0 };
+    s = resolved(s, 1, from, resolveTask(groups, trip, from));
+    const hint = currentTask(s)?.hint.flatMap((step) => step.keys) ?? [];
+    expect(hint.length).toBeGreaterThan(0);
+    for (const key of hint) s = pressKey(s, key, 100);
+    expect(s.index).toBe(2);
+    expect(s.records[1]).toMatchObject({ kind: "trip", optimal: hint.length });
   });
 
   it("names the group of a blocked command", () => {

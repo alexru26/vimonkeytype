@@ -72,4 +72,36 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
     }
     expect(atEnd).toBeGreaterThan(0);
   });
+
+  it("keeps nothing across a delete that putting over a selection beats", () => {
+    const options = practiceOptions("neovim", "python");
+    /** The deletes of the keep tasks made, by what they take and how. */
+    const kept = (groups: GroupId[]): string[] => {
+      const allowed = allowedCommands(groups);
+      const solver = new EditSolver(allowed, options);
+      const rivals = new EditSolver(
+        allowedCommands(groups.filter((g) => g !== "named-registers")),
+        options,
+      );
+      const found = new Set<string>();
+      for (let seed = 1; seed <= 20; seed++) {
+        const random = seededRandom(seed);
+        const maker = new RegisterMaker(allowed, solver, rivals, random);
+        const task = maker.registers(LINES, { line: 0, col: 0 });
+        const keys = task?.hint.map((s) => s.keys.join("")) ?? [];
+        const remove = keys.find((k) => /^("_)?d/.test(k));
+        if (remove) found.add(remove);
+      }
+      return [...found].sort();
+    };
+    const base: GroupId[] = ["delete-operator", "yank-put", "named-registers"];
+    const words: GroupId[] = [...base, "word-motions"];
+    const lines: GroupId[] = [...base, "line-jumps"];
+    expect(kept(words)).toEqual(['"_de', "de"]);
+    expect(kept([...words, "visual-line"])).toEqual(['"_de', "de"]);
+    expect(kept([...words, "visual-char"])).toEqual([]);
+    expect(kept(lines)).toEqual(['"_dd', "dd"]);
+    expect(kept([...lines, "visual-char"])).toEqual(['"_dd', "dd"]);
+    expect(kept([...lines, "visual-line"])).toEqual([]);
+  });
 });

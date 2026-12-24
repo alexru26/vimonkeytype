@@ -9,7 +9,7 @@
  * A trip is only made when that return is shorter than any without marks,
  * so the hint always practices them.
  */
-import { COMMANDS, type GroupId } from "@/skills/catalog";
+import type { GroupId } from "@/skills/catalog";
 import { moveStep, type PlanStep } from "@/solver/edit";
 import {
   bestByPosition,
@@ -28,7 +28,7 @@ import {
   type Position,
 } from "@/vim";
 import { MAX_KEYS, MIN_KEYS } from "./movement";
-import { pick, shuffle, type Random } from "./random";
+import { shuffle, type Random } from "./random";
 import type { TaskStart, TripTask } from "./task";
 
 /** A trip, apart from the text it is on. */
@@ -43,9 +43,9 @@ const TRIES = 12;
 /** How far the far cell is, in lines, at least. */
 const MIN_LINES = 2;
 
-/** One way to come back, with what it needs typed before leaving. */
+/** One way back to where a leg began, with what to type before that leg. */
 interface Return {
-  /** Keys typed at the start, before the way out (`ma`). */
+  /** Keys typed before leaving (`ma`). */
   readonly before: readonly Key[];
   readonly back: readonly Key[];
 }
@@ -53,19 +53,27 @@ interface Return {
 /** The ways back marks and the jumplist give, cheapest first. */
 const RETURNS: readonly Return[] = [
   { before: [], back: ["<C-o>"] },
+  { before: [], back: ["<Tab>"] },
   { before: [], back: ["`", "`"] },
   { before: [], back: ["'", "'"] },
   { before: ["m", "a"], back: ["`", "a"] },
   { before: ["m", "a"], back: ["'", "a"] },
 ];
 
-/** The ways out again, from where a return leaves the cursor. */
-const FORWARDS: readonly (readonly Key[])[] = [["<Tab>"], ["`", "`"]];
+/** The way to one target of a trip, typed from the editor `begin`. */
+export interface Leg {
+  readonly begin: EditorState;
+  readonly steps: readonly PlanStep[];
+  readonly end: EditorState;
+}
 
-/** The command each mark key sequence runs, to check it is selected. */
-function commandOf(keys: readonly Key[]): NormalCommand {
-  const first = keys[0] ?? "";
-  return first as NormalCommand;
+/** Whether the command `keys` start, if any, is selected. */
+function allows(
+  allowed: ReadonlySet<NormalCommand>,
+  keys: readonly Key[],
+): boolean {
+  const [command] = keys;
+  return command === undefined || allowed.has(command as NormalCommand);
 }
 
 function typeKeys(state: EditorState, keys: readonly Key[]): EditorState {
@@ -85,6 +93,75 @@ function keyCount(steps: readonly PlanStep[]): number {
   return steps.reduce((n, s) => n + s.keys.length, 0);
 }
 
+function legFrom(begin: EditorState, steps: readonly PlanStep[]): Leg {
+  const keys = steps.flatMap((s) => s.keys);
+  return { begin, steps, end: typeKeys(begin, keys) };
+}
+
+function usesMarks(leg: Leg | undefined): boolean {
+  return leg?.steps.some((s) => s.groups.includes(GROUP)) ?? false;
+}
+
+/**
+ * The shortest way marks give from the end of the leg `out` to `target`, in
+ * fewer than `most` keys: `out`, setting a mark first if need be, and the
+ * leg to `target`. Null when there is none.
+ */
+function returnLeg(
+  allowed: ReadonlySet<NormalCommand>,
+  out: Leg,
+  target: Position,
+  most: number,
+): readonly [Leg, Leg] | null {
+  let best: readonly [Leg, Leg] | null = null;
+  let fewest = most;
+  for (const { before, back } of RETURNS) {
+    const cost = before.length + back.length;
+    if (cost >= fewest) continue;
+    if (!allows(allowed, before) || !allows(allowed, back)) continue;
+    const marked =
+      before.length > 0
+        ? legFrom(out.begin, [{ keys: before, groups: [GROUP] }, ...out.steps])
+        : out;
+    if (!at(marked.end, out.end.cursor)) continue;
+    const leg = legFrom(marked.end, [{ keys: back, groups: [GROUP] }]);
+    if (!at(leg.end, target)) continue;
+    best = [marked, leg];
+    fewest = cost;
+  }
+  return best;
+}
+
+/**
+ * `legs`, typed from `begin`, with the shortest way on to `target` added: a
+ * return marks give when that is shorter than any way without them. Null
+ * when no way fits in `maxKeys`.
+ */
+export function addLeg(
+  solver: MovementSolver,
+  allowed: ReadonlySet<NormalCommand>,
+  begin: EditorState,
+  legs: readonly Leg[],
+  target: Position,
+  maxKeys: number,
+): readonly Leg[] | null {
+  const last = legs.at(-1);
+  const from = last?.end ?? begin;
+  const { cursor, curswant, setCurswant, lastFind, view } = from;
+  const plain = solveMove(
+    solver,
+    { ...cursor, curswant, setCurswant, lastFind, topline: view.topline },
+    target,
+    maxKeys,
+  );
+  const back =
+    last && returnLeg(allowed, last, target, plain?.keystrokes ?? Infinity);
+  if (back) return [...legs.slice(0, -1), ...back];
+  if (!plain) return null;
+  const leg = legFrom(from, plain.steps.map(moveStep));
+  return at(leg.end, target) ? [...legs, leg] : null;
+}
+
 /** Makes round trips for one set of selected commands. */
 export class TripMaker {
   constructor(
@@ -93,18 +170,13 @@ export class TripMaker {
     private readonly random: Random,
   ) {}
 
-  private allows(keys: readonly Key[]): boolean {
-    const command = commandOf(keys);
-    return this.allowed.has(command) && COMMANDS[command].group === GROUP;
-  }
-
   /** A trip from `start`, or null when no far cell makes one here. */
   make(
     solver: MovementSolver,
     lines: readonly string[],
     start: TaskStart,
   ): TripCandidate | null {
-    if (!RETURNS.some((r) => this.allows(r.back))) return null;
+    if (!RETURNS.some((r) => allows(this.allowed, r.back))) return null;
     const from = placedCursor(start.line, start.col, start.topline);
     const reached = solver.explore(from, MAX_KEYS);
     const far: number[] = [];
@@ -123,7 +195,9 @@ export class TripMaker {
       const node = reached.get(id);
       if (!node) continue;
       const target: Position = { line: node.state.line, col: node.state.col };
-      const trip = this.tripTo(solver, begin, out, target, home);
+      const leg = legFrom(begin, out);
+      if (!at(leg.end, target)) continue;
+      const trip = this.tripAlong(solver, leg, target, home);
       if (trip) return trip;
     }
     return null;
@@ -133,76 +207,33 @@ export class TripMaker {
    * The trip out to `target` along `out` and back home, and maybe out
    * again, or null when marks give no shorter way back.
    */
-  private tripTo(
+  private tripAlong(
     solver: MovementSolver,
-    begin: EditorState,
-    out: readonly PlanStep[],
+    out: Leg,
     target: Position,
     home: Position,
   ): TripCandidate | null {
-    const outKeys = out.flatMap((s) => s.keys);
-    const there = typeKeys(begin, outKeys);
-    if (!at(there, target)) return null;
-    // The way back without marks, for the return to beat.
-    const plain = solveMove(
-      solver,
-      placedCursor(target.line, target.col, there.view.topline),
-      home,
-      MAX_KEYS,
-    );
-    const plainKeys = plain?.keystrokes ?? Infinity;
-    let best: { ret: Return; state: EditorState } | null = null;
-    for (const ret of RETURNS) {
-      if (!this.allows(ret.back)) continue;
-      if (ret.before.length > 0 && !this.allows(ret.before)) continue;
-      const cost = ret.before.length + ret.back.length;
-      if (best && best.ret.before.length + best.ret.back.length <= cost)
-        continue;
-      if (cost >= plainKeys) continue;
-      const state = typeKeys(begin, [...ret.before, ...outKeys, ...ret.back]);
-      if (at(state, home)) best = { ret, state };
-    }
-    if (!best) return null;
-    const { ret, state: back } = best;
-    const steps: PlanStep[] = [];
-    if (ret.before.length > 0)
-      steps.push({ keys: ret.before, groups: [GROUP] });
-    steps.push(...out, { keys: ret.back, groups: [GROUP] });
+    const add = (legs: readonly Leg[], to: Position) =>
+      addLeg(solver, this.allowed, out.begin, legs, to, MAX_KEYS);
+    let legs = add([out], home);
+    if (!legs || !usesMarks(legs.at(-1))) return null;
     const targets: Position[] = [target, home];
-    // Now and then out again, when the jumplist makes that shorter too.
+    // Now and then out again, when marks make that shorter too.
     if (this.random() < 0.5) {
-      const forward = this.forward(back, target, keyCount(out));
-      if (forward) {
-        steps.push({ keys: forward, groups: [GROUP] });
+      const again = add(legs, target);
+      if (again && usesMarks(again.at(-1))) {
+        legs = again;
         targets.push(target);
       }
     }
-    const end = targets[targets.length - 1] ?? home;
+    const steps = legs.flatMap((leg) => leg.steps);
     return {
       kind: "trip",
       targets,
       hint: steps,
       optimal: keyCount(steps),
       groups: [...new Set(steps.flatMap((s) => s.groups))],
-      end,
+      end: targets.at(-1) ?? home,
     };
-  }
-
-  /** The shortest way from `back` out to `target` again, or null. */
-  private forward(
-    back: EditorState,
-    target: Position,
-    outKeys: number,
-  ): readonly Key[] | null {
-    const ways = FORWARDS.filter(
-      (keys) => this.allows(keys) && keys.length < outKeys,
-    );
-    const working = ways.filter((keys) => at(typeKeys(back, keys), target));
-    if (working.length === 0) return null;
-    const shortest = Math.min(...working.map((k) => k.length));
-    return pick(
-      this.random,
-      working.filter((k) => k.length === shortest),
-    );
   }
 }

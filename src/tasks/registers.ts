@@ -14,7 +14,7 @@
  * made when nothing without the register is as short: no plan the solver
  * finds directly, nor two plans one after the other in the orders that
  * would do the same without it (delete first and then yank and put, put
- * one thing and then the other, and so on).
+ * one thing and then the other, and so on), nor putting over a selection.
  */
 import type { Snippet } from "@/content/corpus";
 import type { GroupId } from "@/skills/catalog";
@@ -277,7 +277,11 @@ export class RegisterMaker {
         second: "single",
       },
     ];
-    return this.finish(lines, start, [yank, remove, put], rivals, 2);
+    const select = linewise ? "V" : "v";
+    const over: Part[] | null = this.has(select)
+      ? [yank, { to, keys: [select, ...(object ?? []), "p"], groups: [] }]
+      : null;
+    return this.finish(lines, start, [yank, remove, put], rivals, 2, over);
   }
 
   /** Collect lines with `"ayy` and `"Ayy`, then put them in one place. */
@@ -485,7 +489,8 @@ export class RegisterMaker {
 
   /**
    * The task a recipe makes, or null when it fails, is too long, or a
-   * rival without the register is as short.
+   * rival without the register is as short, or the recipe `over` that puts
+   * over a selection, which the edit solver does not look for.
    */
   private finish(
     lines: readonly string[],
@@ -493,6 +498,7 @@ export class RegisterMaker {
     recipe: readonly Part[],
     rivals: readonly Rival[],
     edits: number,
+    over: readonly Part[] | null = null,
   ): EditCandidate | null {
     const made = this.run(lines, start, recipe);
     if (!made) return null;
@@ -501,6 +507,13 @@ export class RegisterMaker {
     const hint = [...reach, ...steps];
     const keys = keyCount(hint);
     if (keys > MAX_REGISTER_KEYS) return null;
+    const other = over && this.run(lines, start, over);
+    if (
+      other &&
+      sameLines(other.state.lines, state.lines) &&
+      keyCount([...other.reach, ...other.steps]) <= keys
+    )
+      return null;
     if (this.beaten(lines, start, state.lines, keys, rivals)) return null;
     return {
       kind: "edit",
