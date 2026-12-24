@@ -74,17 +74,27 @@ describe("idleNotice", () => {
       "named registers needs yank and put too",
     );
     expect(idleNotice(["named-registers", "yank-put", "find-in-line"])).toBe(
-      "named registers needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair or search too",
+      "named registers needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs or search too",
     );
-    expect(
-      idleNotice(["named-registers", "yank-put", "screen-scrolling"]),
-    ).toBe(
-      "named registers needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair or search too",
-    );
+    for (const near of ["screen-scrolling", "matching-pair"] as const)
+      expect(idleNotice(["named-registers", "yank-put", near])).toBe(
+        "named registers needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs or search too",
+      );
     expect(
       idleNotice(["insert-put", "yank-put", "insert-append", "word-objects"]),
     ).toBe(
-      "insert-mode put needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs, matching pair or search too",
+      "insert-mode put needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs or search too",
+    );
+    expect(
+      idleNotice([
+        "insert-put",
+        "yank-put",
+        "insert-append",
+        "word-objects",
+        "matching-pair",
+      ]),
+    ).toBe(
+      "insert-mode put needs basic movement, word motions, WORD motions, line jumps, sentences and paragraphs or search too",
     );
     expect(
       idleNotice(["insert-put", "yank-put", "insert-append", "basic-movement"]),

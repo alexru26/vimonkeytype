@@ -19,8 +19,10 @@
  * matches overlap, and use no `n` or `N`: from a placed cursor a count
  * always types those as short.
  *
- * Two things keep it fast. A count that repeats one step (`3w`, `5j`) is a
- * walk along cached single steps. And a state that remembers a search is
+ * Three things keep it fast. A count that repeats one step (`3w`, `5j`) is a
+ * walk along cached single steps. Commands that do not go by the cursor cell
+ * itself are run once for what they do go by: the word for `*` and `#`, and
+ * the desired column for `G` and `gg`. And a state that remembers a search is
  * dropped when the same cursor without one is reached cheaply enough: the
  * first `;` or `,` after it can be retyped as the search itself for one key
  * more (two for `t` and `T`, whose `;` skips an adjacent match like `2t`
@@ -42,6 +44,7 @@ import { Editor, createState } from "@/vim/editor";
 import { searchChar, type LastFind } from "@/vim/motions";
 import { runNormal } from "@/vim/normal";
 import { lineRows, updateTopline, validateCursor } from "@/vim/screen";
+import { findIdent } from "@/vim/search";
 import { runVisual } from "@/vim/visual";
 import type { MotionCommand, ParsedCommand } from "@/vim/commands";
 import { charAt, nextCol } from "@/vim/text";
@@ -121,6 +124,8 @@ const ITERATED = new Set<NormalCommand>([
   "*",
   "#",
 ]);
+/** The searches for the word under the cursor. */
+const STARS = new Set<NormalCommand>(["*", "#"]);
 const ITERATED_INDEX = [...ITERATED];
 /**
  * Commands that go to the desired column, so states keep it apart. The
@@ -391,6 +396,8 @@ export class MovementSolver {
   private readonly stepIds = new Map<string, number>();
   /** Single steps of the iterated commands, keyed by base and command. */
   private readonly stepCache = new Map<number, number>();
+  /** Where commands go, by command, count and what they go by. */
+  private readonly sharedRuns = new Map<string, number>();
   /** The searches hints may use. */
   private readonly searches: readonly ("/" | "?")[];
   private patterns: SearchPatterns | null = null;
@@ -685,6 +692,31 @@ export class MovementSolver {
     };
   }
 
+  /** Where the word `*` and `#` search for from a state is, or null. */
+  private wordAt(state: CursorState): string | null {
+    const word = findIdent(this.lines[state.line] ?? "", state.col);
+    return word && `${state.line}:${word.start}`;
+  }
+
+  /**
+   * The base a command goes to, run once for all the states that share
+   * `by`, which it goes by; null when it goes by the state itself.
+   */
+  private runToBase(
+    state: CursorState,
+    parsed: ParsedCommand,
+    by: string | null = STARS.has(parsed.command) ? this.wordAt(state) : null,
+  ): number {
+    if (by === null) return this.baseId(this.run(state, parsed));
+    const key = `${parsed.command}${parsed.count0}:${by}`;
+    let to = this.sharedRuns.get(key);
+    if (to === undefined) {
+      to = this.baseId(this.run(state, parsed));
+      this.sharedRuns.set(key, to);
+    }
+    return to;
+  }
+
   /** One plain step of an iterated command from a base state, cached. */
   private single(base: number, command: NormalCommand): number {
     const key = base * 64 + ITERATED_INDEX.indexOf(command);
@@ -692,7 +724,7 @@ export class MovementSolver {
     if (to === undefined) {
       const state = this.bases[base];
       if (!state) throw new Error(`Unknown base ${base}`);
-      to = this.baseId(this.run(state, { count0: 0, command }));
+      to = this.runToBase(state, { count0: 0, command });
       this.stepCache.set(key, to);
     }
     return to;
@@ -723,15 +755,12 @@ export class MovementSolver {
         best.set(key, { to: toBase, find, parsed, cost });
       }
     };
-    const add = (to: CursorState, parsed: ParsedCommand, sets: boolean) => {
-      addBase(this.baseId(to), sets ? this.findId(to.lastFind) : -1, parsed);
-    };
 
     for (const command of this.plain) {
       const kind = COMMANDS[command].count;
       const length = command.length === 2 ? 2 : 1;
       if (length > most) continue;
-      const star = command === "*" || command === "#";
+      const star = STARS.has(command);
       const keyword =
         star && KEYWORD.test(this.lines[state.line]?.slice(state.col) ?? "");
       const limit = Math.min(
@@ -752,21 +781,17 @@ export class MovementSolver {
         }
         continue;
       }
-      add(
-        this.run(state, { count0: 0, command }),
-        { count0: 0, command },
-        false,
-      );
+      const once = { count0: 0, command };
+      addBase(this.runToBase(state, once), -1, once);
       if (kind === "none" || limit === 0) continue;
       if (kind === "line") {
+        const { setCurswant, curswant } = this.run(state, once);
+        const want = setCurswant ? "" : String(curswant);
         // A count past the last line lands on it too, so stop there.
         const lines = Math.min(this.lines.length, 10 ** (most - length) - 1);
         for (let count = 1; count <= lines; count++) {
-          add(
-            this.run(state, { count0: count, command }),
-            { count0: count, command },
-            false,
-          );
+          const parsed = { count0: count, command };
+          addBase(this.runToBase(state, parsed, want), -1, parsed);
         }
         continue;
       }
@@ -775,10 +800,9 @@ export class MovementSolver {
       let previous = base;
       for (let count = 2; count <= Math.min(MAX_COUNT, limit); count++) {
         const parsed = { count0: count, command };
-        const to = this.run(state, parsed);
-        const toBase = this.baseId(to);
+        const toBase = this.runToBase(state, parsed);
         if (toBase === previous || toBase === base) break;
-        add(to, parsed, false);
+        addBase(toBase, -1, parsed);
         previous = toBase;
       }
     }
@@ -816,7 +840,7 @@ export class MovementSolver {
               setCurswant: true,
               lastFind: find,
             };
-            add(to, parsed, true);
+            addBase(this.baseId(to), this.findId(find), parsed);
           }
         }
       }
@@ -973,9 +997,19 @@ export class MovementSolver {
     const cheapest = new RangeMin(best);
     const added: number[] = [];
     for (let target = 0; target < patterns.size; target++) {
-      let found: { from: number; cost: number; step: MoveStep } | null = null;
+      let found: {
+        from: number;
+        cost: number;
+        command: "/" | "?";
+        match: PatternMatch;
+      } | null = null;
       for (const command of this.searches) {
         for (const match of patterns.at(target)) {
+          if (match.keys > maxKeys) break;
+          const typed =
+            match.keys * KEY_WEIGHT + COMMAND_WEIGHT + COMMANDS[command].rank;
+          // Longer texts only cost more, from wherever they are typed.
+          if (found && found.cost <= typed) break;
           const from = cheapest.cyclic(
             command === "/" ? match.before : target + 1,
             command === "/" ? target : match.after + 1,
@@ -983,31 +1017,26 @@ export class MovementSolver {
           );
           if (from < 0) continue;
           const source = reached.get(bestId[from] ?? -1);
-          if (!source) continue;
-          const keys: Key[] = [command, ...Array.from(match.text), "<CR>"];
-          if (source.keystrokes + keys.length > maxKeys) continue;
-          const cost =
-            source.cost +
-            keys.length * KEY_WEIGHT +
-            COMMAND_WEIGHT +
-            COMMANDS[command].rank;
+          if (!source || source.keystrokes + match.keys > maxKeys) continue;
+          const cost = source.cost + typed;
           if (found && found.cost <= cost) continue;
-          const step: MoveStep = {
-            command,
-            count0: 0,
-            text: match.text,
-            keys,
-            group: "search",
-          };
-          found = { from: bestId[from] ?? -1, cost, step };
+          found = { from: bestId[from] ?? -1, cost, command, match };
         }
       }
       if (!found) continue;
       const { line, col } = patterns.position(target);
       const source = reached.get(found.from);
       if (!source) continue;
+      const { command, match } = found;
+      const step: MoveStep = {
+        command,
+        count0: 0,
+        text: match.text,
+        keys: [command, ...Array.from(match.text), "<CR>"],
+        group: "search",
+      };
       const toBase = this.baseId(placedCursor(line, col));
-      const keystrokes = source.keystrokes + found.step.keys.length;
+      const keystrokes = source.keystrokes + match.keys;
       const toTop =
         keystrokes > TRACKED_KEYS
           ? this.untracked
@@ -1018,7 +1047,7 @@ export class MovementSolver {
         cost: found.cost,
         keystrokes,
         parent: found.from,
-        step: found.step,
+        step,
       });
       added.push(id);
     }
@@ -1029,6 +1058,8 @@ export class MovementSolver {
 /** A text a search can look for, and where it matches. */
 interface PatternMatch {
   readonly text: string;
+  /** How many keys type it, with the `/` or `?` and `<CR>`. */
+  readonly keys: number;
   /**
    * The match before this one, in cursor order, wrapping around the
    * buffer. The same match when it is the only one.
@@ -1079,9 +1110,11 @@ class SearchPatterns {
     this.matches = this.cells.map(() => []);
     for (const [text, list] of starts) {
       if (this.overlaps(text, list)) continue;
+      const keys = Array.from(text).length + 2;
       list.forEach((at, k) => {
         this.matches[at]?.push({
           text,
+          keys,
           before: list[(k - 1 + list.length) % list.length] ?? at,
           after: list[(k + 1) % list.length] ?? at,
         });
@@ -1152,6 +1185,18 @@ class RangeMin {
     return (this.values[found] ?? Infinity) === Infinity ? -1 : found;
   }
 
+  /** The cheapest of `from` to `to` inclusive but `skip`, or -1. */
+  private around(from: number, to: number, skip: number): number {
+    // A search from `skip` would not leave it.
+    if (skip < from || skip > to) return this.range(from, to);
+    return this.cheaper(this.range(from, skip - 1), this.range(skip + 1, to));
+  }
+
+  /** The cheaper of two indexes, either of which may be -1. */
+  private cheaper(a: number, b: number): number {
+    return a < 0 ? b : b < 0 ? a : this.better(a, b);
+  }
+
   /**
    * The cheapest index from `from` up to before `to`, wrapping around the
    * end, never `skip`. When `from` is `to` that is every index but `skip`.
@@ -1160,29 +1205,11 @@ class RangeMin {
     const n = this.values.length;
     const a = ((from % n) + n) % n;
     const b = ((to % n) + n) % n;
-    const parts: [number, number][] =
-      a < b
-        ? [[a, b - 1]]
-        : [
-            [a, n - 1],
-            [0, b - 1],
-          ];
-    let found = -1;
-    for (const [lo, hi] of parts) {
-      // Split around `skip`, which a search from there would not leave.
-      const pieces: [number, number][] =
-        skip >= lo && skip <= hi
-          ? [
-              [lo, skip - 1],
-              [skip + 1, hi],
-            ]
-          : [[lo, hi]];
-      for (const [x, y] of pieces) {
-        const i = this.range(x, y);
-        if (i >= 0 && (found < 0 || this.better(found, i) === i)) found = i;
-      }
-    }
-    return found;
+    if (a < b) return this.around(a, b - 1, skip);
+    return this.cheaper(
+      this.around(a, n - 1, skip),
+      this.around(0, b - 1, skip),
+    );
   }
 }
 

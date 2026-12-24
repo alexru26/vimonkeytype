@@ -6,8 +6,8 @@
  * The hint is built, not searched: the edit solver plans a few edits, not a
  * change made over and over. A task is only made when the macro beats both
  * making the change line by line, with `.` repeating one edit of each, and
- * making each edit on every line before the next, with a count or `.`. So
- * the macro is the way to practice.
+ * making each edit on every line before the next, with a count, `.` or a
+ * blockwise selection. So the macro is the way to practice.
  */
 import type { Snippet } from "@/content/corpus";
 import type { GroupId } from "@/skills/catalog";
@@ -53,6 +53,11 @@ interface LineEdit {
   readonly keys: (typed: () => Key[]) => Key[];
   /** A count makes the edit on that many lines at once. */
   readonly counted?: true;
+  /**
+   * The edit works on a blockwise selection of the lines, once these keys
+   * have extended it.
+   */
+  readonly block?: readonly Key[];
 }
 
 /**
@@ -64,15 +69,27 @@ const LINE_EDITS: readonly LineEdit[] = [
     needs: ["I"],
     group: "insert-append",
     keys: (typed) => ["I", ...typed(), "<Esc>"],
+    block: [],
   },
   {
     needs: ["A"],
     group: "insert-append",
     keys: (typed) => ["A", ...typed(), "<Esc>"],
+    block: ["$"],
   },
-  { needs: ["^", "x"], group: "single-chars", keys: () => ["^", "x"] },
+  {
+    needs: ["^", "x"],
+    group: "single-chars",
+    keys: () => ["^", "x"],
+    block: [],
+  },
   { needs: ["$", "x"], group: "single-chars", keys: () => ["$", "x"] },
-  { needs: ["^", "~"], group: "single-chars", keys: () => ["^", "~"] },
+  {
+    needs: ["^", "~"],
+    group: "single-chars",
+    keys: () => ["^", "~"],
+    block: [],
+  },
   {
     needs: ["^", "d", "w"],
     group: "delete-operator",
@@ -125,6 +142,14 @@ const LEADS = new Set<Key>(["^", "$", "b"]);
 /** An edit of the change with the keys it was given. */
 interface MadeEdit extends PlanStep {
   readonly counted: boolean;
+  readonly block: readonly Key[] | null;
+}
+
+/** A cell to start the change from, and the keys that go there. */
+interface Way {
+  readonly keys: readonly Key[];
+  /** It is on the first of the lines, rather than the last. */
+  readonly top: boolean;
 }
 
 function orders<T>(items: readonly T[]): T[][] {
@@ -174,13 +199,26 @@ export class MacroMaker {
     );
     // The cheapest way to each line.
     const toLine = new Map<number, number>();
-    for (const id of bestByPosition(reached).values()) {
+    const cells = bestByPosition(reached);
+    for (const id of cells.values()) {
       const node = reached.get(id);
       if (!node) continue;
       const known = toLine.get(node.state.line);
       const best = known === undefined ? undefined : reached.get(known);
       if (!best || node.cost < best.cost) toLine.set(node.state.line, id);
     }
+    const keysTo = (id: number | undefined) =>
+      id === undefined
+        ? []
+        : [planTo(reached, id).steps.flatMap((s) => moveStep(s).keys)];
+    // A block can start at either end of the lines, `I` at their indent.
+    const blockWays = (first: number, count: number): Way[] =>
+      [first, first + count - 1].flatMap((line) => {
+        const indent = (lines[line] ?? "").search(/\S/);
+        return [toLine.get(line), cells.get(`${line}:${indent}`)]
+          .flatMap(keysTo)
+          .map((keys) => ({ keys, top: line === first }));
+      });
     const base = createState(lines, start, options);
     for (let attempt = 0; attempt < TRIES; attempt++) {
       const count = pickWeighted(this.random, LINE_WEIGHTS);
@@ -198,7 +236,8 @@ export class MacroMaker {
       const typed = () => typedText(this.random, snippet, 3);
       const body = this.body(typed);
       if (!body) continue;
-      const task = this.task(base, reach, body, count);
+      const others = body.some((e) => e.block) ? blockWays(first, count) : [];
+      const task = this.task(base, reach, body, count, others);
       if (task) return task;
     }
     return null;
@@ -220,53 +259,80 @@ export class MacroMaker {
       keys: e.keys(typed),
       groups: [e.group],
       counted: e.counted ?? false,
+      block: (this.allowed.has("<C-v>") && e.block) || null,
     }));
   }
 
   /**
-   * The fewest keys that make each edit on all the lines before the next,
-   * going down the lines and up again, with a count where that does it at
-   * once and otherwise `.`; `Infinity` when none makes `target`.
+   * Whether making each edit on all the lines before the next makes
+   * `target` in at most `most` keys, going down the lines and up again: with
+   * a count where that does it at once, a block where one can be selected,
+   * and otherwise `.`.
    */
   private byEdit(
-    at: EditorState,
+    base: EditorState,
+    ways: readonly Way[],
     edits: readonly MadeEdit[],
     count: number,
     target: readonly string[],
-  ): number {
-    let least = Infinity;
-    for (const order of orders(edits)) {
-      const keys: Key[] = [];
-      let down = true;
-      for (const edit of order) {
-        // A count works down from the top line.
-        if (edit.counted && down) {
-          keys.push(...counted(count, edit.keys));
-          continue;
-        }
-        const lead = edit.keys.findIndex((k) => !LEADS.has(k));
-        const again = this.allowed.has(".")
-          ? [...edit.keys.slice(0, lead), "."]
-          : edit.keys;
-        keys.push(...edit.keys);
-        for (let n = 1; n < count; n++) keys.push(down ? "j" : "k", ...again);
-        down = !down;
+    most: number,
+  ): boolean {
+    const allows = (c: NormalCommand) => this.allowed.has(c);
+    const makes = (keys: readonly Key[]): boolean => {
+      let state = base;
+      for (const key of keys) {
+        const result = step(state, key, allows);
+        if (result.blocked !== null) return false;
+        state = result.state;
       }
-      if (keys.length < least && sameLines(typeKeys(at, keys).lines, target))
-        least = keys.length;
-    }
-    return least;
+      return state.mode === "normal" && sameLines(state.lines, target);
+    };
+    const tryFrom = (
+      keys: readonly Key[],
+      down: boolean,
+      left: readonly MadeEdit[],
+    ): boolean => {
+      if (keys.length > most) return false;
+      const [edit, ...rest] = left;
+      if (!edit) return makes(keys);
+      const lead = edit.keys.findIndex((k) => !LEADS.has(k));
+      const on = down ? "j" : "k";
+      if (edit.block) {
+        const block = [
+          "<C-v>",
+          ...counted(count - 1, [on]),
+          ...edit.block,
+          ...edit.keys.slice(lead),
+        ];
+        // It leaves the cursor on the top line.
+        for (const first of [[], ["^"]])
+          if (tryFrom([...keys, ...first, ...block], true, rest)) return true;
+      }
+      // A count works down from the top line.
+      if (edit.counted && down)
+        return tryFrom([...keys, ...counted(count, edit.keys)], down, rest);
+      const again = this.allowed.has(".")
+        ? [...edit.keys.slice(0, lead), "."]
+        : edit.keys;
+      const repeated = Array.from({ length: count - 1 }, () => [on, ...again]);
+      return tryFrom([...keys, ...edit.keys, ...repeated.flat()], !down, rest);
+    };
+    return orders(edits).some((order) =>
+      ways.some(({ keys, top }) => tryFrom(keys, top, order)),
+    );
   }
 
   /**
    * The task that records `edits` after `reach` and runs them on the next
    * `count - 1` lines, or null when that fails or is not worth a macro.
+   * `others` are more ways to start making the edits without one.
    */
   private task(
     base: EditorState,
     reach: readonly PlanStep[],
     edits: readonly MadeEdit[],
     count: number,
+    others: readonly Way[],
   ): EditCandidate | null {
     if (!this.next) return null;
     const body: PlanStep[] = [
@@ -305,7 +371,8 @@ export class MacroMaker {
     const saved = Math.max(...sizes) - 1;
     const byLine = each + (count - 1) * (1 + each - saved);
     if (keyCount(steps) >= byLine) return null;
-    if (keyCount(steps) >= this.byEdit(at, edits, count, expected.lines))
+    const ways = [{ keys: reachKeys, top: true }, ...others];
+    if (this.byEdit(base, ways, edits, count, expected.lines, keys))
       return null;
     const done = typeKeys(
       at,

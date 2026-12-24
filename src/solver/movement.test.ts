@@ -204,6 +204,32 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
     }
   });
 
+  it("goes where the engine does from every cell on a word", () => {
+    const groups: GroupId[] = ["search", "line-jumps", "basic-movement"];
+    const allowed = allowedCommands(groups);
+    const { lines } = CORPUS.find((s) => s.id === "js-cart") ?? { lines: [] };
+    const solver = new MovementSolver(lines, allowed);
+    const seen = new Set<string>();
+    lines.forEach((text, line) => {
+      for (let col = 0; col < text.length; col += 2) {
+        const reached = solver.explore(placedCursor(line, col), 3);
+        for (const [pos, id] of bestByPosition(reached)) {
+          const keys = planTo(reached, id).steps.flatMap((s) => s.keys);
+          if (!keys.some((k) => "*#Gg".includes(k))) continue;
+          let state = createState(lines, { line, col });
+          for (const key of keys) state = step(state, key).state;
+          const { cursor } = state;
+          expect(
+            `${cursor.line}:${cursor.col}`,
+            `${line}:${col} ${keys.join("")}`,
+          ).toBe(pos);
+          for (const key of keys) seen.add(key);
+        }
+      }
+    });
+    for (const key of ["*", "#", "G", "g"]) expect(seen).toContain(key);
+  });
+
   it("only uses the allowed groups", () => {
     const lines = CORPUS[0]?.lines ?? [];
     const solver = new MovementSolver(

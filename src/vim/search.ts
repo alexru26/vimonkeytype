@@ -521,12 +521,13 @@ export function searchNext(
 
 /**
  * Neovim's `find_ident_at_pos` with `FIND_IDENT | FIND_STRING`: the
- * keyword under or after the cursor, or else the non-blank text. Returns
- * its start and end columns, or null with an error.
+ * keyword under or after `startcol`, or else the non-blank text. Returns
+ * its start and end columns, or null when there is none.
  */
-function findIdent(editor: Editor): { start: number; end: number } | null {
-  const ptr = editor.text;
-  const startcol = editor.cursor.col;
+export function findIdent(
+  ptr: string,
+  startcol: number,
+): { start: number; end: number } | null {
   let col = 0;
   let thisClass = 0;
   let i = 0;
@@ -548,10 +549,7 @@ function findIdent(editor: Editor): { start: number; end: number } | null {
     thisClass = Math.min(thisClass, 2);
     if (thisClass === 2) break;
   }
-  if (col >= ptr.length || (i === 0 && thisClass !== 2)) {
-    editor.emsg("E348: No string under cursor");
-    return null;
-  }
+  if (col >= ptr.length || (i === 0 && thisClass !== 2)) return null;
   const first = charClass(charAtCol(ptr, col));
   let end = col;
   while (
@@ -576,9 +574,12 @@ export function searchIdent(
   command: "*" | "#" | "g*" | "g#",
   count1: number,
 ): boolean {
-  const ident = findIdent(editor);
-  if (ident === null) return false;
   const text = editor.text;
+  const ident = findIdent(text, editor.cursor.col);
+  if (ident === null) {
+    editor.emsg("E348: No string under cursor");
+    return false;
+  }
   const word = text.slice(ident.start, ident.end);
   const gCmd = command.startsWith("g");
   const back = command.endsWith("#");

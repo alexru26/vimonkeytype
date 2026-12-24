@@ -2,25 +2,35 @@ import { describe, expect, it } from "vitest";
 import { CORPUS } from "@/content/corpus";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
 import { EditSolver } from "@/solver/edit";
-import { createState, step } from "@/vim";
+import { createState, step, type Position } from "@/vim";
 import type { EditCandidate } from "./edit";
 import { practiceOptions, randomStart } from "./movement";
 import { seededRandom } from "./random";
 import { MAX_REGISTER_KEYS, RegisterMaker } from "./registers";
+import { resolveTask } from "./stream";
 
 const OPTIONS = practiceOptions("neovim", "javascript");
 const BASE: GroupId[] = ["basic-movement", "word-motions", "yank-put"];
+
+interface Made {
+  readonly task: EditCandidate;
+  readonly keys: readonly string[];
+  readonly lines: readonly string[];
+  readonly snippetId: string;
+  readonly start: Position;
+}
 
 /** Tasks made on the short texts, each typed as hinted. */
 function tasks(
   groups: readonly GroupId[],
   focus: "named-registers" | "insert-put",
   seeds: number,
-): { task: EditCandidate; keys: string[]; lines: readonly string[] }[] {
+  first = 1,
+): Made[] {
   const allowed = allowedCommands(groups);
   const solver = new EditSolver(allowed, OPTIONS);
-  const found = [];
-  for (let seed = 1; seed <= seeds; seed++) {
+  const found: Made[] = [];
+  for (let seed = first; seed < first + seeds; seed++) {
     const random = seededRandom(seed);
     const snippet = CORPUS[(seed * 7) % CORPUS.length];
     if (!snippet) continue;
@@ -46,9 +56,34 @@ function tasks(
     expect(task.optimal).toBeLessThanOrEqual(MAX_REGISTER_KEYS);
     expect(task.groups).toContain(focus);
     for (const g of task.groups) expect(groups).toContain(g);
-    found.push({ task, keys, lines });
+    found.push({ task, keys, lines, snippetId: snippet.id, start });
   }
   return found;
+}
+
+/** Solves tasks again from other cursors and types those hints. */
+function solveAgain(groups: readonly GroupId[], made: readonly Made[]): void {
+  const random = seededRandom(1);
+  let solved = 0;
+  for (const { task, lines, snippetId, start } of made) {
+    for (let n = 0; n < 4; n++) {
+      const from = { ...randomStart(lines, random), topline: 0 };
+      const again = resolveTask(
+        groups,
+        { ...task, lines, snippetId, start, topline: 0 },
+        from,
+      );
+      if (!again) continue;
+      solved++;
+      let state = createState(lines, from, OPTIONS);
+      for (const key of again.hint.flatMap((s) => s.keys))
+        state = step(state, key).state;
+      const hint = again.hint.map((s) => s.keys.join("")).join(" ");
+      expect(state.lines, hint).toEqual(task.target);
+      expect(state.cursor, hint).toEqual(again.end);
+    }
+  }
+  expect(solved).toBeGreaterThan(0);
 }
 
 describe("RegisterMaker", { timeout: 300_000 }, () => {
@@ -110,5 +145,31 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
       const added = task.target.join("\n").length - lines.join("\n").length;
       expect(task.optimal).toBeLessThan(added + 2 + 5);
     }
+  });
+
+  it("repeats the right find, also when solved again", () => {
+    const groups: GroupId[] = [
+      "find-in-line",
+      "line-jumps",
+      "yank-put",
+      "named-registers",
+    ];
+    const made = tasks(groups, "named-registers", 32);
+    const repeats = made.filter(({ keys }) =>
+      keys.some((k) => /^\d?[;,]$/.test(k)),
+    );
+    expect(repeats.length).toBeGreaterThan(0);
+    solveAgain(groups, made);
+  });
+
+  it("repeats the right find around insert-mode puts", () => {
+    const groups: GroupId[] = [
+      "find-in-line",
+      "word-motions",
+      "yank-put",
+      "insert-append",
+      "insert-put",
+    ];
+    solveAgain(groups, tasks(groups, "insert-put", 10, 161));
   });
 });

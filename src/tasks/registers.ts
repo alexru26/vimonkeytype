@@ -24,7 +24,14 @@ import {
 import { flatText, sameLines } from "@/solver/diff";
 import type { EditSolver } from "@/solver/edit";
 import { placedCursor } from "@/solver/movement";
-import type { NormalCommand, Position } from "@/vim";
+import {
+  createState,
+  step,
+  type EditorOptions,
+  type EditorState,
+  type NormalCommand,
+  type Position,
+} from "@/vim";
 import type { EditCandidate } from "./edit";
 import { typedText } from "./edit";
 import { pick, shuffle, type Random } from "./random";
@@ -64,6 +71,7 @@ const byPlace = (a: Site, b: Site) => a.at - b.at;
 /** Makes register tasks for one set of selected commands. */
 export class RegisterMaker {
   private readonly planner: CopyPlanner;
+  private readonly options: EditorOptions | undefined;
 
   constructor(
     private readonly allowed: ReadonlySet<NormalCommand>,
@@ -71,6 +79,7 @@ export class RegisterMaker {
     private readonly random: Random,
   ) {
     this.planner = new CopyPlanner(allowed, solver);
+    this.options = solver.options;
   }
 
   private has(...commands: NormalCommand[]): boolean {
@@ -141,6 +150,17 @@ export class RegisterMaker {
     if (sameLines(end.lines, job.lines)) return null;
     const hint = [...reach, ...steps];
     if (!hint.some((s) => s.groups.includes(focus))) return null;
+    let typed: EditorState = createState(job.lines, job.start, this.options);
+    for (const key of hint.flatMap((s) => s.keys))
+      typed = step(typed, key).state;
+    if (
+      typed.mode !== "normal" ||
+      typed.pending.length > 0 ||
+      !sameLines(typed.lines, end.lines) ||
+      typed.cursor.line !== end.cursor.line ||
+      typed.cursor.col !== end.cursor.col
+    )
+      return null;
     if (this.planner.matched(job, focus, plan.keystrokes)) return null;
     return {
       kind: "edit",

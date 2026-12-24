@@ -1,20 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { CORPUS } from "@/content/corpus";
+import { CORPUS, type Snippet } from "@/content/corpus";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
 import { EditSolver } from "@/solver/edit";
-import { createState, feedKeys } from "@/vim";
+import { createState, feedKeys, type Position } from "@/vim";
 import type { EditCandidate } from "./edit";
 import { MacroMaker } from "./macro";
 import { practiceOptions } from "./movement";
 import { seededRandom } from "./random";
 
-const OPTIONS = practiceOptions("neovim", "python");
+interface Place {
+  readonly id: string;
+  readonly start: Position;
+}
 
-const LINES = CORPUS.find((s) => s.id === "py-words")?.lines ?? [];
-const START = { line: 8, col: 64 };
+const PYTHON: Place = { id: "py-words", start: { line: 8, col: 64 } };
+const C: Place = { id: "c-reverse", start: { line: 7, col: 10 } };
 
-const typed = (keys: string) =>
-  feedKeys(createState(LINES, START, OPTIONS), keys).lines;
+function snippetOf({ id }: Place): Snippet {
+  const snippet = CORPUS.find((s) => s.id === id);
+  if (!snippet) throw new Error(`No text ${id}`);
+  return snippet;
+}
+
+function typed(keys: string, place = PYTHON): readonly string[] {
+  const { lines, language } = snippetOf(place);
+  const options = practiceOptions("neovim", language);
+  return feedKeys(createState(lines, place.start, options), keys).lines;
+}
 
 interface Made {
   readonly task: EditCandidate;
@@ -25,16 +37,16 @@ interface Made {
   readonly lines: number;
 }
 
-/** Macro tasks made on `py-words`. */
-function macros(groups: GroupId[], seeds: number): Made[] {
+/** Macro tasks made from one place. */
+function macros(groups: GroupId[], seeds: number, place = PYTHON): Made[] {
   const allowed = allowedCommands(groups);
-  const solver = new EditSolver(allowed, OPTIONS);
-  const snippet = CORPUS.find((s) => s.id === "py-words");
-  if (!snippet) throw new Error("No such text");
+  const snippet = snippetOf(place);
+  const options = practiceOptions("neovim", snippet.language);
+  const solver = new EditSolver(allowed, options);
   const found: Made[] = [];
   for (let seed = 1; seed <= seeds; seed++) {
     const maker = new MacroMaker(allowed, solver, seededRandom(seed));
-    const task = maker.make(snippet, LINES, START);
+    const task = maker.make(snippet, snippet.lines, place.start);
     if (!task) continue;
     const keys = task.hint.map((s) => s.keys.join(""));
     const from = keys.indexOf("qq");
@@ -49,7 +61,7 @@ function macros(groups: GroupId[], seeds: number): Made[] {
   return found;
 }
 
-const size = (keys: string) => keys.replace(/<\w+>/g, "x").length;
+const size = (keys: string) => keys.replace(/<[\w-]+>/g, "x").length;
 
 describe("MacroMaker", { timeout: 120_000 }, () => {
   it("makes no macro where counts make the same edits in fewer keys", () => {
@@ -84,5 +96,37 @@ describe("MacroMaker", { timeout: 120_000 }, () => {
       expect(task.optimal, keys.join(" ")).toBeLessThan(size(passes));
     }
     expect(checked).toBeGreaterThan(0);
+  });
+
+  it("makes no macro that a blockwise insert or append beats", () => {
+    expect(typed("6j3>><C-v>2j$Awor<Esc>", C)).toEqual(
+      typed("6jqq>>Awor<Esc>jq2@q", C),
+    );
+    const groups: GroupId[] = [
+      "basic-movement",
+      "line-positions",
+      "insert-append",
+      "indent",
+      "macros",
+    ];
+    // Those an indent and a block make in as few keys.
+    const beaten = (made: readonly Made[]) =>
+      made.filter(({ task, reach, edits, lines }) => {
+        const other = edits.find((k) => k !== ">>") ?? "";
+        if (edits.length !== 2 || !edits.includes(">>")) return false;
+        const down = `<C-v>${lines - 1}j`;
+        const block = other.startsWith("A")
+          ? `${down}$${other}`
+          : `^${down}${other}`;
+        return [`${lines}>>${block}`, `${block}${lines}>>`].some((way) => {
+          const keys = `${reach}${way}`;
+          if (size(keys) > task.optimal) return false;
+          return typed(keys, C).join("\n") === task.target.join("\n");
+        });
+      });
+    expect(beaten(macros(groups, 60, C)).length).toBeGreaterThan(0);
+    const blocks = macros([...groups, "visual-block"], 60, C);
+    expect(blocks.length).toBeGreaterThan(0);
+    expect(beaten(blocks).map(({ keys }) => keys.join(" "))).toEqual([]);
   });
 });

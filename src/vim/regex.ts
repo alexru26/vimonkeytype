@@ -90,6 +90,8 @@ export interface Regex {
   readonly ignoreCase: boolean;
   /** How many capturing groups it has. */
   readonly groups: number;
+  /** Text that every match holds, or "" when none is known. */
+  readonly must: string;
 }
 
 export type RegexResult =
@@ -783,6 +785,20 @@ function hasUppercase(pattern: string): boolean {
   return false;
 }
 
+/**
+ * The longest run of literal characters a match has to hold (Neovim's
+ * `regmust`), so lines without it are passed over quickly.
+ */
+function mustHold(node: Node): string {
+  let longest = "";
+  let run = "";
+  for (const item of node.t === "seq" ? node.items : [node]) {
+    run = item.t === "char" ? run + item.c : "";
+    if (run.length > longest.length) longest = run;
+  }
+  return longest;
+}
+
 /** Compiles `pattern`, or gives the error message Neovim would show. */
 export function compileRegex(
   pattern: string,
@@ -797,7 +813,13 @@ export function compileRegex(
     if (parser.ignoreCase !== null) ignoreCase = parser.ignoreCase;
     return {
       ok: true,
-      regex: { source: pattern, node, ignoreCase, groups: parser.groups },
+      regex: {
+        source: pattern,
+        node,
+        ignoreCase,
+        groups: parser.groups,
+        must: ignoreCase ? "" : mustHold(node),
+      },
     };
   } catch (e) {
     if (e instanceof RegexError) return { ok: false, error: e.message };
@@ -983,6 +1005,9 @@ function tryAt(regex: Regex, line: string, pos: number): RegexMatch | null {
   return { start, end: Math.max(stop, start), groups };
 }
 
+/** Text in which every character is one code unit and none combine. */
+const PLAIN = /^[\t -~]*$/;
+
 /**
  * The first match in `line` tried from column `from` on (Neovim's
  * `vim_regexec_multi` for one line). With `\zs` its start may be further
@@ -993,6 +1018,8 @@ export function execRegex(
   line: string,
   from = 0,
 ): RegexMatch | null {
+  // Only in plain text: elsewhere a combining character can split the run.
+  if (!line.includes(regex.must, from) && PLAIN.test(line)) return null;
   for (
     let pos = from;
     pos <= line.length;

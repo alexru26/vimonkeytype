@@ -725,7 +725,8 @@ export class CopyPlanner {
   /**
    * The node after the cheapest move to a cell of `command` and its keys,
    * or null when it does not work. With `guess`, cells out of reach are
-   * just out of reach.
+   * just out of reach. Without, the plan is typed from its first command on
+   * however that is reached, so it remembers no find made on the way there.
    */
   private run(
     { allowed, texts }: Search,
@@ -746,11 +747,16 @@ export class CopyPlanner {
         [at, way] = [p, found];
     }
     if (!at || (!way && !guess)) return null;
+    const moved = way?.state ?? {
+      ...placedCursor(at.line, at.col),
+      lastFind: node.cursor.lastFind,
+    };
     let state: EditorState = {
       ...node.state,
       cursor: { line: at.line, col: at.col },
-      curswant: at.col,
-      setCurswant: true,
+      curswant: moved.curswant,
+      setCurswant: moved.setCurswant,
+      lastFind: guess || node.parent ? moved.lastFind : null,
     };
     for (const key of command.keys) state = step(state, key).state;
     if (state.mode !== "normal" || state.pending.length > 0) return null;
@@ -769,7 +775,7 @@ export class CopyPlanner {
       state,
       cursor: {
         ...placedCursor(state.cursor.line, state.cursor.col),
-        lastFind: way?.state.lastFind ?? null,
+        lastFind: state.lastFind,
       },
       text,
       holds,

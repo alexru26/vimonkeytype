@@ -77,13 +77,15 @@ const MOVEMENT_GROUPS: readonly GroupId[] = groupsIn("movement");
 const MOVING_GROUPS = MOVEMENT_GROUPS.filter(
   (g) => g !== "screen-scrolling" && g !== "marks-jumplist",
 );
-/**
- * Of those, movement that leaves the line, which selecting lines and blocks
- * takes, and going between the places of a register task.
- */
+/** Of those, movement that leaves the line, to select lines and blocks. */
 const LINE_GROUPS = MOVING_GROUPS.filter(
   (g) => g !== "find-in-line" && g !== "line-positions",
 );
+/**
+ * Of those, movement between the places of a register task, more than the
+ * few that `%` goes to.
+ */
+const COPY_GROUPS = LINE_GROUPS.filter((g) => g !== "matching-pair");
 /**
  * Movement that gets far enough for a round trip: to another line, in more
  * than the one key `%` takes there and back.
@@ -116,13 +118,13 @@ export function partners(id: GroupId): readonly (readonly GroupId[])[] {
   if (id === "dot-repeat") return [CHANGING_GROUPS, MOVING_GROUPS];
   if (id === "insert-editing") return [INSERTING_GROUPS];
   if (id === "marks-jumplist") return [TRIP_GROUPS];
-  if (id === "named-registers") return [["yank-put"], LINE_GROUPS];
+  if (id === "named-registers") return [["yank-put"], COPY_GROUPS];
   if (id === "insert-put")
     return [
       ["yank-put"],
       ["insert-append", "open-line"],
       ["word-objects", "word-motions"],
-      LINE_GROUPS,
+      COPY_GROUPS,
     ];
   if (id === "macros") return [["insert-append"], ["basic-movement"]];
   if (id === "neovim-mappings")
