@@ -58,7 +58,7 @@ test("skills that need a partner say so", async ({ page }) => {
   await presetSettings(page, { groups: ["word-objects", "dot-repeat"] });
   await page.goto("/");
   await expect(page.getByTestId("notice")).toHaveText(
-    "dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill too. word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too",
+    "dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill other than marks and jumplist or screen and scrolling too. word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too",
   );
 
   await presetSettings(page, {
