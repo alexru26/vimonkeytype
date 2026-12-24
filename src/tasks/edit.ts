@@ -45,7 +45,7 @@ export const MAX_EDIT_KEYS = 12;
  * a few thousand at most; a draft past this is dropped for another, so the
  * next task never keeps the user waiting.
  */
-export const MAKE_RUNS = 20_000;
+export const MAKE_RUNS = 4_000;
 /** The most characters an edit task asks to type. */
 export const MAX_TYPED = 8;
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  EditedDistance,
   commonPrefix,
   commonSuffix,
   diffText,
@@ -9,6 +10,7 @@ import {
   occurrences,
   type DiffPart,
 } from "./diff";
+import { seededRandom } from "@/tasks/random";
 
 /** Applies a diff to `a`, which must give `b`. */
 function apply(parts: readonly DiffPart[]): { a: string; b: string } {
@@ -43,6 +45,44 @@ describe("editDistance", () => {
   it("measures texts of lines", () => {
     expect(linesDistance(["one", "two"], ["one", "two"])).toBe(0);
     expect(linesDistance(["one", "two"], ["one two"])).toBe(1);
+  });
+});
+
+describe("EditedDistance", () => {
+  it("agrees with the distance of each edited text on its own", () => {
+    const random = seededRandom(3);
+    const letters = (n: number) =>
+      Array.from({ length: n }, () => "ab c\n"[Math.floor(random() * 5)]).join(
+        "",
+      );
+    let over = 0;
+    let within = 0;
+    for (let round = 0; round < 60; round++) {
+      // Far enough apart that the tables are used in most rounds.
+      const text = letters(60 + Math.floor(random() * 90));
+      const target = letters(60 + Math.floor(random() * 90));
+      const distances = new EditedDistance(text, target);
+      const limit = editDistance(text, target);
+      expect(distances.distance).toBe(limit);
+      for (let n = 0; n < 25; n++) {
+        const from = Math.floor(random() * (text.length + 1));
+        const to = Math.min(text.length, from + Math.floor(random() * 12));
+        // Often a piece of the target, which may bring it nearer.
+        const at = Math.floor(random() * target.length);
+        const size = Math.floor(random() * 12);
+        const added =
+          random() < 0.6 ? target.slice(at, at + size) : letters(size);
+        const edited = text.slice(0, from) + added + text.slice(to);
+        const exact = editDistance(edited, target, limit);
+        if (exact > limit) over++;
+        else within++;
+        expect(distances.of(edited)).toBe(exact);
+      }
+      expect(distances.of(text)).toBe(limit);
+      expect(distances.of("")).toBe(editDistance("", target, limit));
+    }
+    expect(over).toBeGreaterThan(0);
+    expect(within).toBeGreaterThan(0);
   });
 });
 

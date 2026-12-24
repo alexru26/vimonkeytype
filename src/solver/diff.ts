@@ -98,6 +98,126 @@ export function linesDistance(
   return editDistance(flatText(a), flatText(b), limit);
 }
 
+/** Distances up to this are quick to work out one at a time. */
+const NEAR = 24;
+
+/**
+ * How far edits of one text are from a target, for the many texts a solver
+ * tries: exact up to the distance of the text itself, `distance`.
+ *
+ * An edit changes one stretch, so the best way from the edited text goes
+ * through the ends of it. Two tables hold the distances between what comes
+ * before each place in both texts, and what comes after. They are only as
+ * wide as `distance` needs, and only the stretch itself is left to compare.
+ */
+export class EditedDistance {
+  private known: number | null = null;
+  private tables: { before: Uint16Array; after: Uint16Array } | null = null;
+
+  constructor(
+    private readonly text: string,
+    private readonly target: string,
+  ) {}
+
+  /** The distance of the text before any edit. */
+  get distance(): number {
+    return (this.known ??= editDistance(this.text, this.target));
+  }
+
+  /** The distance of `edited`, or `distance + 1` when it is more than that. */
+  of(edited: string): number {
+    const { text, target, distance } = this;
+    if (distance <= NEAR) return editDistance(edited, target, distance);
+    if (Math.abs(edited.length - target.length) > distance) return distance + 1;
+    const from = commonPrefix(text, edited);
+    const most = Math.min(text.length, edited.length) - from;
+    const rest = commonSuffix(text, edited, most);
+    const { before, after } = (this.tables ??= this.fill());
+    const width = 2 * distance + 1;
+    let row: Uint16Array = before.slice(from * width, (from + 1) * width);
+    for (let i = from; i < edited.length - rest; i++)
+      row = this.next(row, i, edited.charCodeAt(i));
+    // Cells of the row and of the table after it that share a place in the
+    // target.
+    const shift = edited.length - text.length;
+    const start = (text.length - rest) * width;
+    let least = distance + 1;
+    for (let k = 0; k < width; k++) {
+      const other = k + shift;
+      if (other < 0 || other >= width) continue;
+      const sum = (row[k] ?? 0) + (after[start + other] ?? 0);
+      if (sum < least) least = sum;
+    }
+    return least;
+  }
+
+  /**
+   * The distances from the first `i + 1` characters of a text, the last of
+   * them `code`, given those from the first `i`. Cell `k` is for the first
+   * `i + k - distance` characters of the target.
+   */
+  private next(row: Uint16Array, i: number, code: number): Uint16Array {
+    const { target, distance } = this;
+    const over = distance + 1;
+    const width = row.length;
+    const out = new Uint16Array(width).fill(over);
+    let left = over;
+    for (
+      let k = Math.max(0, distance - i - 1);
+      k < width && i + 1 + k - distance <= target.length;
+      k++
+    ) {
+      const j = i + 1 + k - distance;
+      const same = j > 0 && target.charCodeAt(j - 1) === code;
+      let cost = j > 0 ? (row[k] ?? over) + (same ? 0 : 1) : over;
+      const removed = (k + 1 < width ? (row[k + 1] ?? over) : over) + 1;
+      if (removed < cost) cost = removed;
+      if (left + 1 < cost) cost = left + 1;
+      if (cost > over) cost = over;
+      out[k] = left = cost;
+    }
+    return out;
+  }
+
+  private fill(): { before: Uint16Array; after: Uint16Array } {
+    const { text, target, distance } = this;
+    const over = distance + 1;
+    const width = 2 * distance + 1;
+    const [n, m] = [text.length, target.length];
+    const before = new Uint16Array((n + 1) * width).fill(over);
+    let row: Uint16Array = new Uint16Array(width).fill(over);
+    for (let j = 0; j <= Math.min(distance, m); j++) row[distance + j] = j;
+    before.set(row);
+    for (let i = 0; i < n; i++) {
+      row = this.next(row, i, text.charCodeAt(i));
+      before.set(row, (i + 1) * width);
+    }
+    const after = new Uint16Array((n + 1) * width).fill(over);
+    for (let i = n; i >= 0; i--) {
+      const at = i * width;
+      const code = text.charCodeAt(i);
+      for (let k = Math.min(width - 1, m - i + distance); k >= 0; k--) {
+        const j = i + k - distance;
+        if (j < 0) break;
+        let cost = over;
+        if (i === n) cost = m - j;
+        else {
+          if (j < m)
+            cost =
+              (after[at + width + k] ?? over) +
+              (target.charCodeAt(j) === code ? 0 : 1);
+          if (k > 0)
+            cost = Math.min(cost, (after[at + width + k - 1] ?? over) + 1);
+        }
+        if (k + 1 < width)
+          cost = Math.min(cost, (after[at + k + 1] ?? over) + 1);
+        after[at + k] = Math.min(cost, over);
+      }
+    }
+    return { before, after };
+  }
+}
+
 /** A run of the diff: text both share, text to delete, or text to insert. */
 export interface DiffPart {
   readonly kind: "same" | "delete" | "insert";

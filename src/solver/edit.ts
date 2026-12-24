@@ -47,7 +47,7 @@ import {
   diffText,
   flatText,
   hunks,
-  linesDistance,
+  EditedDistance,
   occurrences,
   sameLines,
   type Hunk,
@@ -739,7 +739,7 @@ export class EditSolver {
       base,
       target,
       targetText,
-      distance: linesDistance(state.lines, target),
+      distances: new EditedDistance(text, targetText),
       places: lastEdit ? [] : places(text, targetText),
       lastEdit,
       followUp,
@@ -1466,16 +1466,13 @@ export class EditSolver {
         // Many commands make the same text.
         let useful = context.approaches.get(after);
         if (useful === undefined) {
-          const distance = linesDistance(
-            editor.lines,
-            context.target,
-            context.distance,
-          );
-          useful =
-            distance <= context.distance &&
-            (usefulRegister ||
-              (distance < context.distance &&
-                finishesPlace(context.text, after, context.targetText)));
+          const { distances } = context;
+          if (usefulRegister)
+            useful = distances.of(after) <= distances.distance;
+          else
+            useful =
+              finishesPlace(context.text, after, context.targetText) &&
+              distances.of(after) < distances.distance;
           context.approaches.set(after, useful);
         }
         if (!useful) return;
@@ -1526,7 +1523,8 @@ interface SegmentContext {
   readonly base: EditorState;
   readonly target: readonly string[];
   readonly targetText: string;
-  readonly distance: number;
+  /** How far the text and edits of it are from the target. */
+  readonly distances: EditedDistance;
   /** The places that still differ from the target, for an edit to finish. */
   readonly places: readonly Place[];
 
