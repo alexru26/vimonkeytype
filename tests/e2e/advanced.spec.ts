@@ -4,6 +4,7 @@ import {
   open,
   presetSettings,
   press,
+  seedRandom,
   solveTask,
 } from "./practice";
 
@@ -84,16 +85,22 @@ test("round trips number their targets, and typing the hints is perfect", async 
 }) => {
   await presetSettings(page, {
     groups: ["word-motions", "line-jumps", "marks-jumplist"],
-    test: { mode: "goal", kind: "tasks", count: 3 },
+    test: { mode: "goal", kind: "tasks", count: 4 },
   });
+  // A run of tasks with round trips among them.
+  await seedRandom(page, 1);
   await open(page);
-  await expect
-    .poll(async () => {
-      if ((await page.locator(".numbered").count()) > 0) return true;
-      await solveTask(page);
-      return false;
-    })
-    .toBe(true);
+  let trips = 0;
+  for (let n = 0; n < 4; n++) {
+    await expect(page.getByTestId("hint-step").first()).toBeVisible({
+      timeout: 20_000,
+    });
+    if ((await page.locator(".numbered").count()) > 0) trips++;
+    await solveTask(page);
+  }
+  expect(trips).toBeGreaterThan(0);
+  await expect(page.getByTestId("results")).toBeVisible();
+  await expect(page.getByTestId("efficiency")).toHaveText("100%");
 });
 
 test("register tasks are perfect when typed as hinted", async ({ page }) => {
