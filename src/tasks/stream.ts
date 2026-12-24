@@ -172,20 +172,8 @@ interface Makers {
   readonly visual: VisualMaker;
   readonly trips: TripMaker;
   readonly macros: MacroMaker;
-  /** Named register tasks, checked against plans without them. */
+  /** Named register and insert-mode put tasks. */
   readonly registers: RegisterMaker;
-  /** Insert-mode put tasks, checked against plans without `<C-r>`. */
-  readonly insertPuts: RegisterMaker;
-}
-
-/** A solver for the same groups but one, for plans without it. */
-function solverWithout(
-  groups: readonly GroupId[],
-  without: GroupId,
-  options: EditorOptions,
-): EditSolver {
-  const allowed = allowedCommands(groups.filter((g) => g !== without));
-  return new EditSolver(allowed, options, sharedMovers(allowed, options));
 }
 
 /** Makes one task at a place, trying the groups in turn order. */
@@ -220,18 +208,7 @@ class TaskMaker {
         visual: new VisualMaker(this.groups, selections, this.random),
         trips: new TripMaker(allowed, selections.options, this.random),
         macros: new MacroMaker(allowed, edits, this.random),
-        registers: new RegisterMaker(
-          allowed,
-          edits,
-          solverWithout(this.groups, "named-registers", selections.options),
-          this.random,
-        ),
-        insertPuts: new RegisterMaker(
-          allowed,
-          edits,
-          solverWithout(this.groups, "insert-put", selections.options),
-          this.random,
-        ),
+        registers: new RegisterMaker(allowed, edits, this.random),
       };
       this.makers.set(key, makers);
     }
@@ -265,7 +242,7 @@ class TaskMaker {
           : focus === "named-registers"
             ? () => makers.registers.registers(lines, cursor)
             : focus === "insert-put"
-              ? () => makers.insertPuts.insertPut(snippet, lines, cursor)
+              ? () => makers.registers.insertPut(snippet, lines, cursor)
               : null;
       if (built) {
         const task = built();

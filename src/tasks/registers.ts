@@ -1,134 +1,77 @@
 /**
  * Register tasks, whose hints use a register other than the unnamed one:
  *
- * - keep: yank a word or line, delete another, and put the first in its
- *   place, keeping it across the delete with `"0p` or `"_d`;
- * - gather: collect lines from around the text with `"ayy` and `"Ayy`, and
- *   put them all in one place;
- * - scatter: yank two things into `"a` and `"b`, and put each somewhere
- *   else;
+ * - scatter: yank two words and put each somewhere else, in one trip;
+ * - gather: collect words or lines with `"ayw` and `"Ayw`, and put them all
+ *   in one place;
+ * - replace: put one word in the place of two others, keeping it across
+ *   the deletes with `"0P` or `"_dw`;
  * - insert put: type text around a yanked word with `<C-r>"` in Insert mode.
  *
- * The edit solver cannot search such plans, so the hint is built from a
- * recipe: moves (the movement solver's best) and commands. A task is only
- * made when nothing without the register is as short: no plan the solver
- * finds directly, nor two plans one after the other in the orders that
- * would do the same without it (delete first and then yank and put, put
- * one thing and then the other, and so on), nor putting over a selection.
+ * Registers cost keys to name, so they only win where they save a long trip.
+ * The makers look for places like that by how far apart things are, and the
+ * copy planner types their outlines the shortest way. A task is only made
+ * when the planner then finds no plan as short without the register.
  */
 import type { Snippet } from "@/content/corpus";
 import type { GroupId } from "@/skills/catalog";
 import {
-  moveStep,
-  type EditSolver,
-  type PlanShape,
-  type PlanStep,
-} from "@/solver/edit";
-import { sameLines } from "@/solver/diff";
-import { bestByPosition, placedCursor, solveMove } from "@/solver/movement";
-import {
-  createState,
-  step,
-  type EditorState,
-  type Key,
-  type NormalCommand,
-  type Position,
-} from "@/vim";
+  CopyPlanner,
+  type CopyJob,
+  type Site,
+  type Stage,
+} from "@/solver/copy";
+import { flatText, sameLines } from "@/solver/diff";
+import type { EditSolver } from "@/solver/edit";
+import { placedCursor } from "@/solver/movement";
+import type { NormalCommand, Position } from "@/vim";
 import type { EditCandidate } from "./edit";
-import { MAKE_RUNS, typedText } from "./edit";
-import { MAX_KEYS } from "./movement";
+import { typedText } from "./edit";
 import { pick, shuffle, type Random } from "./random";
 
 /** The longest register task. */
-export const MAX_REGISTER_KEYS = 22;
-const TRIES = 10;
-/** Cells tried as the start of a recipe. */
-const ANCHORS = 24;
+export const MAX_REGISTER_KEYS = 24;
+/** Plans looked for before giving up on a place, fewer when they are slow. */
+const PLANS = 4;
+const SLOW_PLANS = 2;
+/** Places looked at for each plan, and how many good ones are enough. */
+const LOOKS = 40;
+const ENOUGH = 5;
+/** Searches for moves spent on places for each plan. */
+const SEARCHES = 40;
+const SLOW_SEARCHES = 15;
+/** Searches after which no other plan is looked for, when they are slow. */
+const MOST_SLOW_SEARCHES = 40;
+/** The shortest word copied. */
+const MIN_WORD = 3;
 
-/** One part of a recipe: a move to a cell, if any, then a command. */
-interface Part {
-  readonly to?: Position;
-  readonly keys: readonly Key[];
-  readonly groups: readonly GroupId[];
+/** A word with the space after it, or a line with its newline. */
+interface Unit extends Position {
+  readonly at: number;
+  readonly text: string;
 }
 
-/** A recipe typed into the engine. */
-interface Made {
-  /** The moves and commands after the move to the first part. */
-  readonly steps: readonly PlanStep[];
-  /** The move to the first part. */
-  readonly reach: readonly PlanStep[];
-  /** Where the first part starts. */
-  readonly anchor: Position;
-  readonly state: EditorState;
+/** A job, and how many keys the register is expected to save. */
+interface Idea {
+  readonly job: CopyJob;
+  /** The ways to use the register. */
+  readonly outlines: readonly (readonly Stage[])[];
+  readonly saves: number;
 }
 
-/** A plan without the register that a task must not be beaten by. */
-interface Rival {
-  /** The text after the first plan, or null for one plan to the target. */
-  readonly mid: readonly string[] | null;
-  readonly first: PlanShape;
-  readonly second: PlanShape;
-}
-
-const DIRECT: readonly Rival[] = [
-  { mid: null, first: "single", second: "single" },
-  { mid: null, first: "put", second: "put" },
-];
-
-function typeKeys(state: EditorState, keys: readonly Key[]): EditorState {
-  return keys.reduce((s, key) => step(s, key).state, state);
-}
-
-function keyCount(steps: readonly PlanStep[]): number {
-  return steps.reduce((n, s) => n + s.keys.length, 0);
-}
-
-const WORD = /[A-Za-z0-9_]/;
-
-/** Whether keys yank, which leaves the text as it was. */
-function isYank(keys: readonly Key[]): boolean {
-  const command = keys[0] === '"' ? keys.slice(2) : keys;
-  return command[0] === "y";
-}
-
-/** Whether a word of at least `min` characters starts at `pos`. */
-function wordStart(lines: readonly string[], pos: Position, min: number) {
-  const line = lines[pos.line] ?? "";
-  if (!WORD.test(line.charAt(pos.col))) return false;
-  if (pos.col > 0 && WORD.test(line.charAt(pos.col - 1))) return false;
-  let end = pos.col;
-  while (WORD.test(line.charAt(end))) end++;
-  return end - pos.col >= min;
-}
-
-/** Whether the word at `pos` ends its line. */
-function endsLine(lines: readonly string[], pos: Position): boolean {
-  const line = lines[pos.line] ?? "";
-  let end = pos.col;
-  while (WORD.test(line.charAt(end))) end++;
-  return end === line.length;
-}
-
-/** Every cell of a text, in order. */
-function cells(lines: readonly string[]): Position[] {
-  const out: Position[] = [];
-  lines.forEach((text, line) => {
-    for (let col = 0; col < Math.max(text.length, 1); col++)
-      out.push({ line, col });
-  });
-  return out;
-}
+const byPlace = (a: Site, b: Site) => a.at - b.at;
 
 /** Makes register tasks for one set of selected commands. */
 export class RegisterMaker {
+  private readonly planner: CopyPlanner;
+
   constructor(
     private readonly allowed: ReadonlySet<NormalCommand>,
-    private readonly solver: EditSolver,
-    /** The same commands without the register ones, for the rivals. */
-    private readonly rivals: EditSolver,
+    solver: EditSolver,
     private readonly random: Random,
-  ) {}
+  ) {
+    this.planner = new CopyPlanner(allowed, solver);
+  }
 
   private has(...commands: NormalCommand[]): boolean {
     return commands.every((c) => this.allowed.has(c));
@@ -136,17 +79,17 @@ export class RegisterMaker {
 
   /** A named register task from `start`, or null when none was found. */
   registers(lines: readonly string[], start: Position): EditCandidate | null {
-    if (!this.has('"', "y")) return null;
+    if (!this.has('"', "y", "p", "P")) return null;
+    const words = this.words(lines);
     const kinds = [
-      () => this.keep(lines, start),
-      () => this.gather(lines, start),
-      () => this.scatter(lines, start),
+      () => this.scatter(lines, start, words),
+      () => this.gather(lines, start, words),
     ];
-    for (let n = 0; n < TRIES; n++) {
-      const task = pick(this.random, kinds)();
-      if (task) return task;
-    }
-    return null;
+    if (this.has("d")) kinds.push(() => this.replace(lines, start, words));
+    // With `d`, one yank from the first line to the last and deletes of
+    // what is between are as short.
+    else kinds.push(() => this.gather(lines, start, this.wholeLines(lines)));
+    return this.best(kinds, "named-registers");
   }
 
   /** An insert-mode put task from `start`, or null when none was found. */
@@ -155,412 +98,447 @@ export class RegisterMaker {
     lines: readonly string[],
     start: Position,
   ): EditCandidate | null {
-    const inserts = (["A", "I", "o", "O"] as const).filter((c) => this.has(c));
-    const operand = this.wordOperand();
-    if (!this.has("y", "i_<C-r>") || inserts.length === 0 || !operand)
-      return null;
-    for (let n = 0; n < TRIES; n++) {
-      const [from, to] = this.pair(lines, start, (p) => wordStart(lines, p, 3));
-      if (!from || !to) continue;
-      const insert = pick(this.random, inserts);
-      const pre = typedText(this.random, snippet, 3);
-      const post = typedText(this.random, snippet, 3);
-      const take: Part = {
-        to: from,
-        keys: ["y", ...operand],
-        groups: ["yank-put"],
-      };
-      const enter: { to: Position; groups: readonly GroupId[] } = {
-        to,
-        groups: [this.insertGroup(insert), "insert-put"],
-      };
-      const recipe: Part[] = [
-        take,
-        {
-          ...enter,
-          keys: [insert, ...pre, "<C-r>", '"', ...post, "<Esc>"],
-        },
-      ];
-      const rivals: Rival[] = [
-        // Put the word, then type around it.
-        {
-          mid: this.text(lines, start, [
-            take,
-            { ...enter, keys: [insert, "<C-r>", '"', "<Esc>"] },
-          ]),
-          first: "put",
-          second: "single",
-        },
-        // Type around where it goes, then put it there.
-        {
-          mid: this.text(lines, start, [
-            take,
-            { ...enter, keys: [insert, ...pre, ...post, "<Esc>"] },
-          ]),
-          first: "single",
-          second: "put",
-        },
-      ];
-      const task = this.finish(lines, start, recipe, rivals, 1);
+    if (!this.has("y", "i_<C-r>")) return null;
+    const words = this.words(lines);
+    return this.best(
+      [() => this.around(snippet, lines, start, words)],
+      "insert-put",
+    );
+  }
+
+  /** The first idea, of those that promise most, that needs `focus`. */
+  private best(
+    kinds: readonly (() => Idea | null)[],
+    focus: GroupId,
+  ): EditCandidate | null {
+    const order = shuffle(this.random, kinds);
+    const plans = this.planner.slow ? SLOW_PLANS : PLANS;
+    const begun = this.planner.looks;
+    for (let n = 0; n < plans; n++) {
+      if (this.planner.slow && this.planner.looks - begun > MOST_SLOW_SEARCHES)
+        return null;
+      const kind = order[n % order.length];
+      let idea: Idea | null = null;
+      const most =
+        this.planner.looks + (this.planner.slow ? SLOW_SEARCHES : SEARCHES);
+      for (let look = 0, good = 0; look < LOOKS && good < ENOUGH; look++) {
+        if (this.planner.looks > most) break;
+        const other = kind?.() ?? null;
+        if (!other || other.saves <= 0) continue;
+        good++;
+        if (other.saves > (idea?.saves ?? 0)) idea = other;
+      }
+      const task = idea && this.task(idea, focus);
       if (task) return task;
     }
     return null;
   }
 
-  private insertGroup(command: string): GroupId {
-    return command === "o" || command === "O" ? "open-line" : "insert-append";
-  }
-
-  /** What a word yank or delete takes: `iw`, or `e` from its start. */
-  private wordOperand(): Key[] | null {
-    if (this.has("iw")) return ["i", "w"];
-    if (this.has("e")) return ["e"];
-    return null;
-  }
-
-  /**
-   * Yank a word or line, delete another, and put the first in its place,
-   * with `"0P` or with the delete into `"_`.
-   */
-  private keep(
-    lines: readonly string[],
-    start: Position,
-  ): EditCandidate | null {
-    if (!this.has("d", "P", "p")) return null;
-    const operand = this.random() < 0.5 ? this.wordOperand() : null;
-    const linewise = operand === null;
-    const fits = (p: Position) =>
-      linewise
-        ? p.col === 0 && (lines[p.line] ?? "").trim() !== ""
-        : wordStart(lines, p, 2);
-    const [from, to] = this.pair(lines, start, fits);
-    if (!from || !to) return null;
-    const object = operand ?? null;
-    const yank: Part = {
-      to: from,
-      keys: object ? ["y", ...object] : ["y", "y"],
-      groups: ["yank-put"],
-    };
-    const blackHole = this.random() < 0.5;
-    const deleteKeys = object ? ["d", ...object] : ["d", "d"];
-    const remove: Part = blackHole
-      ? {
-          to,
-          keys: ['"', "_", ...deleteKeys],
-          groups: ["named-registers", "delete-operator"],
-        }
-      : { to, keys: deleteKeys, groups: ["delete-operator"] };
-    const putKey = (
-      linewise ? to.line === lines.length - 1 : endsLine(lines, to)
-    )
-      ? "p"
-      : "P";
-    const put: Part = blackHole
-      ? { keys: [putKey], groups: ["yank-put"] }
-      : { keys: ['"', "0", putKey], groups: ["named-registers", "yank-put"] };
-    const plainDelete: Part = {
-      to,
-      keys: deleteKeys,
-      groups: ["delete-operator"],
-    };
-    const rivals: Rival[] = [
-      // Delete first, then yank and put.
-      {
-        mid: this.text(lines, start, [plainDelete]),
-        first: "single",
-        second: "put",
-      },
-      // Yank and put next to it, then delete.
-      {
-        mid: this.text(lines, start, [yank, { to, keys: ["P"], groups: [] }]),
-        first: "put",
-        second: "single",
-      },
-    ];
-    const select = linewise ? "V" : "v";
-    const over: Part[] | null = this.has(select)
-      ? [yank, { to, keys: [select, ...(object ?? []), "p"], groups: [] }]
-      : null;
-    return this.finish(lines, start, [yank, remove, put], rivals, 2, over);
-  }
-
-  /** Collect lines with `"ayy` and `"Ayy`, then put them in one place. */
-  private gather(
-    lines: readonly string[],
-    start: Position,
-  ): EditCandidate | null {
-    if (!this.has("p")) return null;
-    const count = this.random() < 0.3 ? 3 : 2;
-    const usable = cells(lines).filter(
-      (p) => p.col === 0 && (lines[p.line] ?? "").trim() !== "",
-    );
-    const picked = shuffle(this.random, usable).slice(0, count);
-    if (picked.length < count) return null;
-    picked.sort((a, b) => a.line - b.line);
-    // Apart, or one yank of several lines would do.
-    for (let i = 1; i < picked.length; i++) {
-      if ((picked[i]?.line ?? 0) - (picked[i - 1]?.line ?? 0) < 2) return null;
-    }
-    const first = picked[0]?.line ?? 0;
-    const last = picked[picked.length - 1]?.line ?? 0;
-    const far = usable.filter((p) => p.line < first - 2 || p.line > last + 2);
-    if (far.length === 0) return null;
-    const dest = pick(this.random, far);
-    const yanks: Part[] = picked.map((p, i) => ({
-      to: p,
-      keys: ['"', i === 0 ? "a" : "A", "y", "y"],
-      groups: ["named-registers", "yank-put"],
-    }));
-    const recipe: Part[] = [
-      ...yanks,
-      {
-        to: dest,
-        keys: ['"', "a", "p"],
-        groups: ["named-registers", "yank-put"],
-      },
-    ];
-    // One line at a time: yank it and put it below the ones put so far.
-    const rivals: Rival[] = picked.slice(0, -1).map((_, i) => ({
-      mid: this.gathered(lines, start, picked.slice(0, i + 1), dest),
-      first: "put",
-      second: "put",
-    }));
-    return this.finish(lines, start, recipe, rivals, count + 1);
-  }
-
-  /** The text with `picked` lines put below `dest` in order, or null. */
-  private gathered(
-    lines: readonly string[],
-    start: Position,
-    picked: readonly Position[],
-    dest: Position,
-  ): readonly string[] | null {
-    const recipe: Part[] = [
-      ...picked.map((p, i) => ({
-        to: p,
-        keys: ['"', i === 0 ? "a" : "A", "y", "y"],
-        groups: [],
-      })),
-      { to: dest, keys: ['"', "a", "p"], groups: [] },
-    ];
-    return this.text(lines, start, recipe);
-  }
-
-  /** Yank two things into `"a` and `"b`, then put each somewhere else. */
-  private scatter(
-    lines: readonly string[],
-    start: Position,
-  ): EditCandidate | null {
-    if (!this.has("p")) return null;
-    const operand = this.random() < 0.5 ? this.wordOperand() : null;
-    const fits = (p: Position) =>
-      operand
-        ? wordStart(lines, p, 2)
-        : p.col === 0 && (lines[p.line] ?? "").trim() !== "";
-    const [a, b] = this.pair(lines, start, fits);
-    // Words go at the end of a line, lines below one.
-    const lineEnd = (p: Position) => {
-      const text = lines[p.line] ?? "";
-      return text !== "" && p.col === text.length - 1;
-    };
-    const [p1, p2] = this.pair(lines, start, (p) =>
-      operand ? lineEnd(p) : p.col === 0,
-    );
-    if (!a || !b || !p1 || !p2) return null;
-    if (Math.min(Math.abs(p1.line - a.line), Math.abs(p1.line - b.line)) < 3)
-      return null;
-    const take = operand ?? ["y"];
-    const named = (reg: string, to: Position): Part => ({
-      to,
-      keys: ['"', reg, "y", ...take],
-      groups: ["named-registers", "yank-put"],
-    });
-    const putter = (reg: string, to: Position): Part => ({
-      to,
-      keys: ['"', reg, "p"],
-      groups: ["named-registers", "yank-put"],
-    });
-    const first = named("a", a);
-    const recipe: Part[] = [first, named("b", b), putter("a", p1)];
-    const afterFirst = this.text(lines, start, recipe);
-    if (!afterFirst) return null;
-    // Where the second put goes, after the first moved the text.
-    const shift = operand ? 0 : p2.line > p1.line ? 1 : 0;
-    const second = putter("b", { line: p2.line + shift, col: p2.col });
-    const rivals: Rival[] = [
-      // Yank and put one, then the other.
-      {
-        mid: this.text(lines, start, [
-          { to: a, keys: ["y", ...take], groups: [] },
-          { to: p1, keys: ["p"], groups: [] },
-        ]),
-        first: "put",
-        second: "put",
-      },
-    ];
-    return this.finish(lines, start, [...recipe, second], rivals, 4);
-  }
-
-  /**
-   * Two different cells that `fits`, on different lines, near enough to
-   * `start` to reach, or nulls.
-   */
-  private pair(
-    lines: readonly string[],
-    start: Position,
-    fits: (p: Position) => boolean,
-  ): [Position | null, Position | null] {
-    const movement = this.solver.movement(lines);
-    const reached = movement.explore(
-      placedCursor(start.line, start.col),
-      MAX_KEYS,
-    );
-    const near: Position[] = [];
-    for (const id of bestByPosition(reached).values()) {
-      const node = reached.get(id);
-      if (!node) continue;
-      const p = { line: node.state.line, col: node.state.col };
-      if (fits(p)) near.push(p);
-    }
-    const all = cells(lines).filter(fits);
-    const from = near.length > 0 ? pick(this.random, near) : null;
-    if (!from) return [null, null];
-    const others = shuffle(this.random, all)
-      .filter((p) => p.line !== from.line)
-      .slice(0, ANCHORS);
-    return [from, others[0] ?? null];
-  }
-
-  /** The text a recipe leaves, typed from `start`, or null. */
-  private text(
-    lines: readonly string[],
-    start: Position,
-    recipe: readonly Part[],
-  ): readonly string[] | null {
-    return this.run(lines, start, recipe)?.state.lines ?? null;
-  }
-
-  /** Types a recipe from `start`, moving the best way to each part. */
-  private run(
-    lines: readonly string[],
-    start: Position,
-    recipe: readonly Part[],
-  ): Made | null {
-    let state = createState(lines, start, this.solver.options);
-    const steps: PlanStep[] = [];
-    let reach: PlanStep[] = [];
-    let anchor: Position | null = null;
-    for (const part of recipe) {
-      if (part.to) {
-        const { line, col } = state.cursor;
-        const plan = solveMove(
-          this.solver.movement(state.lines),
-          placedCursor(line, col),
-          part.to,
-          MAX_KEYS,
-        );
-        if (!plan) return null;
-        const moves = plan.steps.map(moveStep);
-        state = typeKeys(
-          state,
-          moves.flatMap((s) => s.keys),
-        );
-        if (
-          state.cursor.line !== part.to.line ||
-          state.cursor.col !== part.to.col
-        )
-          return null;
-        if (anchor === null) reach = moves;
-        else steps.push(...moves);
-      }
-      anchor ??= { line: state.cursor.line, col: state.cursor.col };
-      if (part.keys.length === 0) continue;
-      const before = state;
-      state = typeKeys(state, part.keys);
-      if (state.mode !== "normal" || state.pending.length > 0) return null;
-      // A command that did nothing, such as a put with nothing to put.
-      if (sameLines(before.lines, state.lines) && !isYank(part.keys))
-        return null;
-      steps.push({ keys: part.keys, groups: part.groups });
-    }
-    if (!anchor) return null;
-    return { steps, reach, anchor, state };
-  }
-
-  /**
-   * The task a recipe makes, or null when it fails, is too long, or a
-   * rival without the register is as short, or the recipe `over` that puts
-   * over a selection, which the edit solver does not look for.
-   */
-  private finish(
-    lines: readonly string[],
-    start: Position,
-    recipe: readonly Part[],
-    rivals: readonly Rival[],
-    edits: number,
-    over: readonly Part[] | null = null,
-  ): EditCandidate | null {
-    const made = this.run(lines, start, recipe);
-    if (!made) return null;
-    const { steps, reach, anchor, state } = made;
-    if (sameLines(state.lines, lines)) return null;
+  private task({ job, outlines }: Idea, focus: GroupId): EditCandidate | null {
+    const plan = this.planner.follow(job, outlines, MAX_REGISTER_KEYS);
+    if (!plan) return null;
+    const { reach, steps, anchor, end } = plan;
+    if (sameLines(end.lines, job.lines)) return null;
     const hint = [...reach, ...steps];
-    const keys = keyCount(hint);
-    if (keys > MAX_REGISTER_KEYS) return null;
-    const other = over && this.run(lines, start, over);
-    if (
-      other &&
-      sameLines(other.state.lines, state.lines) &&
-      keyCount([...other.reach, ...other.steps]) <= keys
-    )
-      return null;
-    if (this.beaten(lines, start, state.lines, keys, rivals)) return null;
+    if (!hint.some((s) => s.groups.includes(focus))) return null;
+    if (this.planner.matched(job, focus, plan.keystrokes)) return null;
     return {
       kind: "edit",
-      target: state.lines,
+      target: end.lines,
       hint,
-      optimal: keys,
+      optimal: plan.keystrokes,
       groups: [...new Set(hint.flatMap((s) => s.groups))],
-      end: { line: state.cursor.line, col: state.cursor.col },
+      end: { line: end.cursor.line, col: end.cursor.col },
       shape: "fixed",
       fixed: { anchor, steps },
-      edits,
+      edits: job.sites.length,
       visual: null,
     };
   }
 
-  /** Whether a plan without the register is at most `keys` long. */
-  private beaten(
+  /** The words with a space after them. */
+  private words(lines: readonly string[]): Unit[] {
+    const found: Unit[] = [];
+    let at = 0;
+    lines.forEach((text, line) => {
+      for (const match of text.matchAll(/\w+ (?=\S)/g))
+        if (match[0].length > MIN_WORD)
+          found.push({
+            line,
+            col: match.index,
+            at: at + match.index,
+            text: match[0],
+          });
+      at += text.length + 1;
+    });
+    return found;
+  }
+
+  private wholeLines(lines: readonly string[]): Unit[] {
+    const found: Unit[] = [];
+    let at = 0;
+    lines.forEach((text, line) => {
+      if (text.trim() !== "" && line < lines.length - 1)
+        found.push({ line, col: 0, at, text: `${text}\n` });
+      at += text.length + 1;
+    });
+    return found;
+  }
+
+  /** Keys from one place to another, or one more than looked at. */
+  private hop(lines: readonly string[], from: Position, to: Unit): number {
+    const reached = this.planner.reached(
+      lines,
+      placedCursor(from.line, from.col),
+    );
+    if (!to.text.endsWith("\n"))
+      return (
+        reached.get(`${to.line}:${to.col}`)?.keystrokes ?? this.planner.hop + 1
+      );
+    let least = this.planner.hop + 1;
+    for (let col = 0; col < Math.max(to.text.length - 1, 1); col++)
+      least = Math.min(
+        least,
+        reached.get(`${to.line}:${col}`)?.keystrokes ?? least,
+      );
+    return least;
+  }
+
+  /** Units within `most` keys of a place, and at least `least`. */
+  private near(
+    lines: readonly string[],
+    from: Position,
+    units: readonly Unit[],
+    least: number,
+    most: number,
+  ): Unit[] {
+    return units.filter((u) => {
+      const keys = this.hop(lines, from, u);
+      return keys >= least && keys <= most;
+    });
+  }
+
+  /** The keys of a trip through places in order. */
+  private trip(
     lines: readonly string[],
     start: Position,
-    target: readonly string[],
-    keys: number,
-    rivals: readonly Rival[],
-  ): boolean {
-    const solver = this.rivals;
-    const begin = solver.startState(lines, placedCursor(start.line, start.col));
-    const limits = (maxKeys: number, shape: PlanShape) => ({
-      maxKeys,
-      shape,
-      maxRuns: MAKE_RUNS,
-    });
-    for (const rival of [...DIRECT, ...rivals]) {
-      if (!rival.mid) {
-        if (solver.solve(begin, target, limits(keys, rival.first))) return true;
-        continue;
-      }
-      if (sameLines(rival.mid, lines) || sameLines(rival.mid, target)) continue;
-      const first = solver.solve(
-        begin,
-        rival.mid,
-        limits(keys - 1, rival.first),
-      );
-      if (!first) continue;
-      const then = solver.startState(rival.mid, first.end);
-      const rest = keys - first.keystrokes;
-      if (rest > 0 && solver.solve(then, target, limits(rest, rival.second)))
-        return true;
+    stops: readonly Unit[],
+  ): number {
+    let from = start;
+    let keys = 0;
+    for (const stop of stops) {
+      keys += this.hop(lines, from, stop);
+      from = stop;
     }
-    return false;
+    return keys;
+  }
+
+  /** Two units close together, the first of them close to the cursor. */
+  private two(
+    lines: readonly string[],
+    start: Position,
+    units: readonly Unit[],
+  ): [Unit, Unit] | null {
+    const first = this.some(
+      this.near(lines, start, units, 0, this.planner.hop),
+    );
+    if (!first) return null;
+    const second = this.some(
+      this.near(lines, first, units, 1, 2).filter((u) => u.text !== first.text),
+    );
+    return second ? [first, second] : null;
+  }
+
+  private some<T>(items: readonly T[]): T | null {
+    return items.length > 0 ? pick(this.random, items) : null;
+  }
+
+  /** Yank two words, then put each before a word somewhere else. */
+  private scatter(
+    lines: readonly string[],
+    start: Position,
+    words: readonly Unit[],
+  ): Idea | null {
+    const taken = this.two(lines, start, words);
+    if (!taken) return null;
+    const [a, b] = taken;
+    const p = this.some(
+      this.near(lines, b, words, this.planner.hop - 1, this.planner.hop + 1),
+    );
+    if (!p) return null;
+    const q = this.some(this.near(lines, p, words, 1, 3));
+    if (!q || q === a || q === b) return null;
+    const trip = (...stops: Unit[]) => this.trip(lines, start, stops);
+    const saves =
+      Math.min(trip(a, p, b, q), trip(b, q, a, p)) -
+      4 -
+      Math.min(trip(a, b, p, q), trip(b, a, p, q), trip(a, b, q, p));
+    const all = [this.span(lines, taken)];
+    const site = (at: Unit, unit: Unit): Site => ({
+      at: at.at,
+      from: "",
+      goal: unit.text,
+      between: [...all, ...this.joined(taken)],
+      pieces: [unit.text],
+      typed: 0,
+    });
+    const sites = [site(p, a), site(q, b)].sort(byPlace);
+    const put = (unit: Unit): Stage => ({
+      site: sites.findIndex((s) => s.goal === unit.text),
+      holds: unit.text,
+    });
+    const outlines = [
+      [a, b],
+      [b, a],
+    ].flatMap(([x, y]): Stage[][] => {
+      if (!x || !y) return [];
+      const yanks = [
+        { take: x.text, name: "a" },
+        { take: y.text, name: null },
+      ];
+      return [
+        [...yanks, put(x), put(y)],
+        [...yanks, put(y), put(x)],
+      ];
+    });
+    return {
+      saves,
+      outlines,
+      job: {
+        lines,
+        start,
+        sites,
+        takes: [a.text, b.text, ...all],
+      },
+    };
+  }
+
+  /** Collect words or lines, then put them all in one place. */
+  private gather(
+    lines: readonly string[],
+    start: Position,
+    units: readonly Unit[],
+  ): Idea | null {
+    const taken = this.two(lines, start, units);
+    if (!taken) return null;
+    const [a, b] = taken;
+    const lined = a.text.endsWith("\n");
+    // Lines next to each other are one yank.
+    if (lined && Math.abs(a.line - b.line) < 2) return null;
+    let all = [a, b];
+    if (this.random() < 0.4) {
+      const c = this.some(this.near(lines, b, units, 1, 2));
+      if (c && c.text !== a.text && c.text !== b.text)
+        if (!lined || all.every((u) => Math.abs(u.line - c.line) > 1))
+          all = [a, b, c];
+    }
+    const last = all[all.length - 1] ?? b;
+    const far = this.near(
+      lines,
+      last,
+      units,
+      lined ? 2 : 3,
+      this.planner.hop + 1,
+    );
+    const to = this.some(far.filter((u) => !all.includes(u)));
+    if (!to) return null;
+    const goal = all.map((u) => u.text).join("");
+    const saves =
+      this.trip(
+        lines,
+        start,
+        all.flatMap((u) => [u, to]),
+      ) -
+      (all.length + 1) -
+      this.trip(lines, start, [...all, to]);
+    // Units that follow each other in the text are one yank.
+    const text = `${flatText(lines)}\n`;
+    if (all.some((u, i) => i > 0 && text.includes(all[i - 1]?.text + u.text)))
+      return null;
+    // One yank from any of them to another, put with the rest around it.
+    const spans = all.flatMap((u, i) =>
+      all.slice(i + 1).map((other) => ({
+        text: this.span(lines, [u, other]),
+        rest: all.filter((o) => o !== u && o !== other).map((o) => o.text),
+      })),
+    );
+    const partly = spans.flatMap(({ text: span, rest }) => [
+      span,
+      ...rest.flatMap((r) => [span + r, r + span]),
+    ]);
+    const takes = new Set([
+      ...all.map((u) => u.text),
+      ...spans.map((s) => s.text),
+      this.span(lines, all),
+    ]);
+    const outline: Stage[] = [
+      ...all.map((u, i) => ({ take: u.text, name: i === 0 ? "a" : "A" })),
+      { site: 0, holds: goal },
+    ];
+    return {
+      saves,
+      outlines: [outline],
+      job: {
+        lines,
+        start,
+        sites: [
+          {
+            at: to.at,
+            from: "",
+            goal,
+            between: [...takes, ...this.joined(all), ...partly],
+            pieces: all.map((u) => u.text),
+            typed: 0,
+          },
+        ],
+        takes: [...takes],
+      },
+    };
+  }
+
+  /** Put one word in the place of two others. */
+  private replace(
+    lines: readonly string[],
+    start: Position,
+    words: readonly Unit[],
+  ): Idea | null {
+    const word = this.some(this.near(lines, start, words, 0, this.planner.hop));
+    if (!word) return null;
+    const others = words.filter((u) => u.text !== word.text);
+    const p = this.some(
+      this.near(lines, word, others, 1, this.planner.hop + 1),
+    );
+    if (!p) return null;
+    const q = this.some(this.near(lines, p, others, 4, this.planner.hop + 1));
+    if (!q) return null;
+    const bare = word.text.trimEnd();
+    const site = (u: Unit): Site => ({
+      at: u.at,
+      from: u.text,
+      goal: word.text,
+      between: ["", " ", word.text + u.text, bare + u.text],
+      pieces: [word.text],
+      typed: 0,
+    });
+    const sites = [site(p), site(q)].sort(byPlace);
+    // With its space: put before the delete, or after it.
+    const spaced = sites.map((s, i): Stage[][] => [
+      [
+        { site: i, holds: word.text + s.from },
+        { site: i, holds: s.goal },
+      ],
+      [
+        { site: i, holds: "" },
+        { site: i, holds: s.goal },
+      ],
+    ]);
+    // Without: put where the word was, or over it.
+    const over = sites.map((s, i): Stage[][] => [
+      [
+        { site: i, holds: " " },
+        { site: i, holds: s.goal },
+      ],
+      [{ site: i, holds: s.goal }],
+    ]);
+    const first = p.at < q.at ? 0 : 1;
+    const outlines = [
+      { take: word.text, ways: spaced },
+      { take: bare, ways: over },
+    ].flatMap(({ take, ways }) =>
+      (ways[first] ?? []).flatMap((one) =>
+        (ways[1 - first] ?? []).map((other): Stage[] => [
+          { take, name: null },
+          ...one,
+          ...other,
+        ]),
+      ),
+    );
+    return {
+      saves:
+        this.trip(lines, start, [word, p, q, p]) -
+        3 -
+        this.trip(lines, start, [word, p, q]),
+      outlines,
+      job: { lines, start, sites, takes: [word.text, bare] },
+    };
+  }
+
+  /** Type a new line, or more of one, with a yanked word in it. */
+  private around(
+    snippet: Snippet,
+    lines: readonly string[],
+    start: Position,
+    words: readonly Unit[],
+  ): Idea | null {
+    const word = this.some(this.near(lines, start, words, 0, this.planner.hop));
+    const to = Math.floor(this.random() * lines.length);
+    const line = lines[to] ?? "";
+    if (!word || line.trim() === "" || to === word.line) return null;
+    const inserts = (["A", "I", "o"] as const).filter((c) => this.has(c));
+    const insert = this.some(inserts);
+    // The next line down has to be there to open one before it.
+    if (!insert || (insert === "o" && to === lines.length - 1)) return null;
+    const bare = word.text.trimEnd();
+    const pre = typedText(this.random, snippet, 3).join("");
+    const post = typedText(this.random, snippet, 3).join("");
+    const indent = line.length - line.trimStart().length;
+    const from = flatText(lines.slice(0, to)).length + (to > 0 ? 1 : 0);
+    const ends = insert === "o" ? "\n" : "";
+    const lead = insert === "o" ? line.slice(0, indent) : "";
+    const held = (text: string) => `${lead}${text}${ends}`;
+    const at =
+      insert === "I"
+        ? from + indent
+        : from + line.length + (insert === "o" ? 1 : 0);
+    const reached = this.trip(lines, start, [word]);
+    return {
+      // Typing it all takes no trip, but the word's own keys.
+      saves: bare.length - reached - 3,
+      outlines: [
+        [
+          { take: bare, name: null },
+          { site: 0, holds: held(pre + bare + post) },
+        ],
+      ],
+      job: {
+        lines,
+        start,
+        sites: [
+          {
+            at,
+            from: "",
+            goal: held(pre + bare + post),
+            between: [pre + post, bare, pre + bare, bare + post, pre, post].map(
+              held,
+            ),
+            pieces: [bare],
+            typed: pre.length + post.length,
+          },
+        ],
+        takes: [bare],
+      },
+    };
+  }
+
+  /** The text from the first unit to the end of the last. */
+  private span(lines: readonly string[], units: readonly Unit[]): string {
+    const from = Math.min(...units.map((u) => u.at));
+    const to = Math.max(...units.map((u) => u.at + u.text.length));
+    return `${flatText(lines)}\n`.slice(from, to);
+  }
+
+  /** Two or more of the units one after the other, in any order. */
+  private joined(units: readonly Unit[]): string[] {
+    const found = new Set<string>();
+    const add = (text: string, left: readonly Unit[]) => {
+      if (left.length < units.length - 1) found.add(text);
+      for (const u of left)
+        add(
+          text + u.text,
+          left.filter((o) => o !== u),
+        );
+    };
+    add("", units);
+    return [...found];
   }
 }
