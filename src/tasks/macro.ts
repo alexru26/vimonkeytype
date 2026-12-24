@@ -145,18 +145,18 @@ interface MadeEdit extends PlanStep {
   readonly block: readonly Key[] | null;
 }
 
+/** Keys that make an edit on all the lines, from one end of them. */
+interface Pass {
+  readonly keys: readonly Key[];
+  /** It leaves the cursor on the first line, rather than the last. */
+  readonly top: boolean;
+}
+
 /** A cell to start the change from, and the keys that go there. */
 interface Way {
   readonly keys: readonly Key[];
   /** It is on the first of the lines, rather than the last. */
   readonly top: boolean;
-}
-
-function orders<T>(items: readonly T[]): T[][] {
-  if (items.length < 2) return [[...items]];
-  return items.flatMap((item, i) =>
-    orders(items.filter((_, n) => n !== i)).map((rest) => [item, ...rest]),
-  );
 }
 
 /** Makes macro tasks for one set of selected commands. */
@@ -211,8 +211,8 @@ export class MacroMaker {
       id === undefined
         ? []
         : [planTo(reached, id).steps.flatMap((s) => moveStep(s).keys)];
-    // A block can start at either end of the lines, `I` at their indent.
-    const blockWays = (first: number, count: number): Way[] =>
+    // The edits can start at either end of the lines, `I` at their indent.
+    const endWays = (first: number, count: number): Way[] =>
       [first, first + count - 1].flatMap((line) => {
         const indent = (lines[line] ?? "").search(/\S/);
         return [toLine.get(line), cells.get(`${line}:${indent}`)]
@@ -236,7 +236,7 @@ export class MacroMaker {
       const typed = () => typedText(this.random, snippet, 3);
       const body = this.body(typed);
       if (!body) continue;
-      const others = body.some((e) => e.block) ? blockWays(first, count) : [];
+      const others = endWays(first, count);
       const task = this.task(base, reach, body, count, others);
       if (task) return task;
     }
@@ -264,10 +264,50 @@ export class MacroMaker {
   }
 
   /**
+   * Every way to make `edit` on all the lines at once, or on one after the
+   * other, from the first line (`top`) or the last. Not all of them work.
+   */
+  private passes(edit: MadeEdit, count: number, top: boolean): Pass[] {
+    const { keys, block } = edit;
+    const found: Pass[] = [];
+    const on = top ? ["j", "+"] : ["k", "-"];
+    const many = (key: Key) => counted(count - 1, [key]);
+    // An operator leaves the cursor on the first line it takes.
+    if (edit.counted) {
+      if (top) found.push({ keys: counted(count, keys), top: true });
+      for (const key of on)
+        found.push({ keys: [...keys.slice(0, -1), ...many(key)], top: true });
+    }
+    const lead = keys.findIndex((k) => !LEADS.has(k));
+    const [leading, change] = [keys.slice(0, lead), keys.slice(lead)];
+    // So does a block.
+    if (block)
+      for (const first of [[], ["^"]])
+        for (const key of on)
+          found.push({
+            keys: [...first, "<C-v>", ...many(key), ...block, ...change],
+            top: true,
+          });
+    // One line after the other. `+` and `-` go to the first character, as
+    // `^` does.
+    for (const again of [["."], change])
+      for (const key of on)
+        for (const lead of key === "+" || key === "-"
+          ? [leading, leading.filter((k) => k !== "^")]
+          : [leading]) {
+          const next = [key, ...lead, ...again];
+          const rest = Array.from({ length: count - 1 }, () => next).flat();
+          found.push({ keys: [...keys, ...rest], top: !top });
+        }
+    return found.filter(
+      ({ keys }, i) =>
+        found.findIndex((o) => o.keys.join() === keys.join()) === i,
+    );
+  }
+
+  /**
    * Whether making each edit on all the lines before the next makes
-   * `target` in at most `most` keys, going down the lines and up again: with
-   * a count where that does it at once, a block where one can be selected,
-   * and otherwise `.`.
+   * `target` in at most `most` keys, in any order and by any of `passes`.
    */
   private byEdit(
     base: EditorState,
@@ -278,48 +318,53 @@ export class MacroMaker {
     most: number,
   ): boolean {
     const allows = (c: NormalCommand) => this.allowed.has(c);
-    const makes = (keys: readonly Key[]): boolean => {
-      let state = base;
+    const type = (from: EditorState, keys: readonly Key[]) => {
+      let state = from;
       for (const key of keys) {
         const result = step(state, key, allows);
-        if (result.blocked !== null) return false;
+        if (result.blocked !== null) return null;
         state = result.state;
       }
-      return state.mode === "normal" && sameLines(state.lines, target);
+      return state.mode === "normal" && state.pending.length === 0
+        ? state
+        : null;
+    };
+    const known = new Map<string, readonly Pass[]>();
+    const passesOf = (edit: MadeEdit, top: boolean) => {
+      const key = `${top} ${edit.keys.join(" ")}`;
+      const found = known.get(key) ?? this.passes(edit, count, top);
+      known.set(key, found);
+      return found;
     };
     const tryFrom = (
-      keys: readonly Key[],
-      down: boolean,
+      state: EditorState,
+      typed: number,
+      top: boolean,
       left: readonly MadeEdit[],
     ): boolean => {
-      if (keys.length > most) return false;
-      const [edit, ...rest] = left;
-      if (!edit) return makes(keys);
-      const lead = edit.keys.findIndex((k) => !LEADS.has(k));
-      const on = down ? "j" : "k";
-      if (edit.block) {
-        const block = [
-          "<C-v>",
-          ...counted(count - 1, [on]),
-          ...edit.block,
-          ...edit.keys.slice(lead),
-        ];
-        // It leaves the cursor on the top line.
-        for (const first of [[], ["^"]])
-          if (tryFrom([...keys, ...first, ...block], true, rest)) return true;
-      }
-      // A count works down from the top line.
-      if (edit.counted && down)
-        return tryFrom([...keys, ...counted(count, edit.keys)], down, rest);
-      const again = this.allowed.has(".")
-        ? [...edit.keys.slice(0, lead), "."]
-        : edit.keys;
-      const repeated = Array.from({ length: count - 1 }, () => [on, ...again]);
-      return tryFrom([...keys, ...edit.keys, ...repeated.flat()], !down, rest);
+      if (left.length === 0) return sameLines(state.lines, target);
+      return left.some((edit) =>
+        passesOf(edit, top).some((pass) => {
+          const keys = typed + pass.keys.length;
+          // Every edit still to come takes two keys at least.
+          if (keys + 2 * (left.length - 1) > most) return false;
+          const after = type(state, pass.keys);
+          return (
+            after !== null &&
+            tryFrom(
+              after,
+              keys,
+              pass.top,
+              left.filter((e) => e !== edit),
+            )
+          );
+        }),
+      );
     };
-    return orders(edits).some((order) =>
-      ways.some(({ keys, top }) => tryFrom(keys, top, order)),
-    );
+    return ways.some(({ keys, top }) => {
+      const at = type(base, keys);
+      return at !== null && tryFrom(at, keys.length, top, edits);
+    });
   }
 
   /**

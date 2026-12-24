@@ -98,6 +98,41 @@ describe("MacroMaker", { timeout: 120_000 }, () => {
     expect(checked).toBeGreaterThan(0);
   });
 
+  it("makes no macro that going back up the lines beats", () => {
+    const pride: Place = { id: "prose-pride", start: { line: 3, col: 58 } };
+    expect(typed("jIhad<Esc>j.j.gc2k", pride)).toEqual(
+      typed("jqqIhad<Esc>gccjq2@q", pride),
+    );
+    const rust: Place = { id: "rust-stack", start: { line: 10, col: 17 } };
+    expect(typed("9k^x+.+.>2k", rust)).toEqual(typed("9kqq^x>>jq2@q", rust));
+    const made = macros(
+      [
+        "basic-movement",
+        "line-positions",
+        "insert-append",
+        "single-chars",
+        "indent",
+        "commenting",
+        "dot-repeat",
+        "macros",
+      ],
+      150,
+    );
+    let checked = 0;
+    for (const { task, keys, reach, edits, lines } of made) {
+      const other = edits.find((k) => k !== ">>" && k !== "gcc");
+      const lined = edits.find((k) => k === ">>" || k === "gcc");
+      if (edits.length !== 2 || !other || !lined) continue;
+      checked++;
+      const on = other.startsWith("^") ? "+." : "j.";
+      const up = `${lined.slice(0, -1)}${lines - 1}k`;
+      const way = `${reach}${other}${on.repeat(lines - 1)}${up}`;
+      if (size(way) <= task.optimal)
+        expect(typed(way), keys.join(" ")).not.toEqual(task.target);
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
   it("makes no macro that a blockwise insert or append beats", () => {
     expect(typed("6j3>><C-v>2j$Awor<Esc>", C)).toEqual(
       typed("6jqq>>Awor<Esc>jq2@q", C),
