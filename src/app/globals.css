@@ -196,11 +196,6 @@ kbd {
   position: relative;
   display: flex;
   flex-direction: column;
-  /* The gutter, 72 columns of text (the corpus limit) and an end-of-line
-     cursor, so the editor keeps its place when the text changes. A definite
-     width, so it does not shrink to the text inside the centered stage. */
-  width: 77ch;
-  max-width: 100%;
   line-height: 1.5;
 }
 
@@ -437,6 +432,12 @@ kbd {
    does, so it is clear why keys do nothing. */
 .editor {
   position: relative;
+  /* The gutter, 72 columns of text (the corpus limit) and an end-of-line
+     cursor, so the editor keeps its place when the text changes and while
+     tasks are being made. A definite width, so it does not shrink to the text
+     inside the centered stage. */
+  width: 77ch;
+  max-width: 100%;
 }
 
 .buffer .lines {
