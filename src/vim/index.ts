@@ -1,7 +1,8 @@
 /**
- * A vim engine that follows Neovim's default behavior, apart from the indent
- * options a state is created with. States are immutable: `feed` returns a
- * new state and never changes the one it was given.
+ * A vim engine that follows the default behavior of Neovim, or of Vim with
+ * the `vim` flavor (see `Flavor`), apart from the options a state is created
+ * with. States are immutable: `feed` returns a new state and never changes
+ * the one it was given.
  */
 import {
   Editor,
@@ -37,7 +38,7 @@ export interface StepResult {
  * Visual mode commands, text objects, and the insert-mode keys in
  * `INSERT_KEYS`.
  * Counts, `<Esc>`, typing and `<BS>` in insert mode are never filtered, and
- * neither are the keys `.` replays.
+ * neither are the keys `.` or a macro replays.
  */
 export function step(
   state: EditorState,

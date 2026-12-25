@@ -3,10 +3,10 @@
  * editor, finished tasks are recorded, and the test ends by time or goal.
  *
  * Each task gets a fresh editor on its text (no undo history, registers or
- * change to repeat from earlier tasks) in normal mode, with the cursor where
- * the last task left it. When that is not where the task was made to start,
- * the task is solved again from there (see `resolve`). Only a task that
- * starts with a selection to fix always starts the same.
+ * change to repeat from earlier tasks) in normal mode, with the cursor and
+ * the window where the last task left them. When that is not where the task
+ * was made to start, the task is solved again from there (see `resolved`).
+ * Only a task that starts with a selection to fix always starts the same.
  */
 import {
   COMMANDS,
@@ -119,8 +119,8 @@ export interface Session {
   readonly mistakeSerial: number;
   readonly blocked: BlockedNotice | null;
   /**
-   * Tasks started from another cursor than they were made for, waiting to
-   * be solved again from there. Their hints are stale meanwhile.
+   * Tasks started from another cursor or window than they were made for,
+   * waiting to be solved again from there. Their hints are stale meanwhile.
    */
   readonly resolving: readonly Resolving[];
 }
@@ -360,7 +360,7 @@ export function pressKey(session: Session, key: Key, now: number): Session {
       }
     : running.blocked;
   // A mistake is a complete change that leaves the text further from what
-  // the task wants; in a move or select task, that is any change. Undo and
+  // the task wants; in any but an edit task, that is any change. Undo and
   // redo only step back and forth through changes already counted, and text
   // taken out for a put to bring back elsewhere is on its way to the target.
   let settled = running.settled ?? startSettled(task);

@@ -5,8 +5,8 @@
  * from the state's options.
  *
  * Neovim maps `<C-w>` and `<C-u>` to `<C-g>u<C-w>` and `<C-g>u<C-u>`, which
- * start a new undo block first (Vim's `defaults.vim` maps only `<C-u>`). That is modeled here too, except for keys
- * replayed by `.`, which are not mapped.
+ * start a new undo block first (Vim's `defaults.vim` maps only `<C-u>`). That
+ * is modeled here too, except for keys replayed by `.`, which are not mapped.
  *
  * Replace mode (`R`) shares this code, as in Neovim: typed characters
  * replace the ones under the cursor, and Neovim's replace stack remembers
@@ -659,8 +659,8 @@ export function insertKey(editor: Editor, key: Key): void {
  * The register's text is typed, line breaks and all, from the stuff buffer,
  * so `.` repeats the text rather than the `<C-r>`; with `<C-r><C-r>` its
  * control characters are inserted as they are. `"-` is put instead (see
- * `putSmallDelete`), unless it holds a block, which is typed. `<C-r><C-o>` and `<C-r><C-p>` are not supported and
- * insert nothing.
+ * `putSmallDelete`), unless it holds a block, which is typed. `<C-r><C-o>`
+ * and `<C-r><C-p>` are not supported and insert nothing.
  */
 function insertRegister(
   editor: Editor,

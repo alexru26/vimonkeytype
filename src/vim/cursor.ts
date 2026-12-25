@@ -163,9 +163,9 @@ function findChar(
 
 /**
  * `%` with an operator, which Neovim's default matchit plugin maps. Without
- * a count it selects up to the match, including the whole matched word
- * (a comment end, `#endif`), or only the character under the cursor when there is no
- * match. With a count it is a charwise exclusive jump.
+ * a count it selects up to the match, including the whole matched word (a
+ * comment end, `#endif`), or only the character under the cursor when there
+ * is no match. With a count it is a charwise exclusive jump.
  */
 function matchitOperator(editor: Editor, oap: OpArg, count0: number): boolean {
   const cursor = editor.cursor;

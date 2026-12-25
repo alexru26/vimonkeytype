@@ -1,7 +1,7 @@
 /**
  * Settings kept in localStorage: the skill selection, the test type, the
- * hints toggle and the editor flavor. Stored with a schema version; anything unreadable falls back
- * to the default, field by field.
+ * hints toggle and the editor flavor. Stored with a schema version; anything
+ * unreadable falls back to the default, field by field.
  */
 import {
   DEFAULT_GROUPS,

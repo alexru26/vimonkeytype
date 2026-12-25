@@ -1139,9 +1139,9 @@ interface PutArea {
 }
 
 /**
- * `p` and `P`: Neovim's `do_put` for the unnamed register, or over a Visual
- * selection that was just deleted. An empty register is an error, which
- * flushes keys waiting to be replayed.
+ * `p` and `P`: Neovim's `do_put` for the register `regname` (see
+ * `putRegister`), or over a Visual selection that was just deleted. An empty
+ * register is an error, which flushes keys waiting to be replayed.
  */
 export function doPut(
   editor: Editor,

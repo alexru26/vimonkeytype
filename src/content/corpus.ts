@@ -1,13 +1,14 @@
 /**
- * The starter corpus: hand-written code snippets and public-domain prose.
- * M8 grows it and adds generated variations and user text.
+ * The short texts: hand-written code snippets and public-domain prose. The
+ * ones that scroll are in `long.ts`. M8 grows the corpus and adds generated
+ * variations and user text.
  *
  * Rules, checked by tests: printable ASCII only (every character can be
  * typed as an `f` argument), no tabs, no trailing blanks, at most 72
  * columns, and 8 to 16 lines, so a text fits the editor without scrolling.
  */
 
-/** The size of the largest texts, which the editor shows whole. */
+/** The size of the largest of these texts, which the editor shows whole. */
 export const MAX_COLUMNS = 72;
 export const MAX_LINES = 16;
 

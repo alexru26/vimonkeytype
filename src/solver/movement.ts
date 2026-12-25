@@ -3,10 +3,11 @@
  * every other, using only the allowed commands.
  *
  * It is Dijkstra over cursor states. A state is the cursor plus what later
- * motions remember: the desired column for `j`, `k`, `G` and `gg`, and
- * the last `f`/`t` search for `;` and `,`. Every edge is one complete command
- * with its count, worked out by running the real engine, so the solver can
- * never disagree with what the keys do.
+ * motions go by: the desired column for `j`, `k`, `G` and `gg`, the last
+ * `f`/`t` search for `;` and `,`, and early in a path the window for the
+ * screen commands. Every edge is one complete command with its count, worked
+ * out by running the real engine, so the solver can never disagree with what
+ * the keys do.
  *
  * Ties between solutions of the same length go to the one with fewer
  * commands, then to the lower total preference rank (see `COMMANDS`).

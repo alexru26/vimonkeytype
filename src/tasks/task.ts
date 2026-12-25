@@ -1,13 +1,12 @@
 /**
  * Practice tasks. A move task asks for the cursor to reach a cell; a trip
- * for it to visit a few cells in order; a select
- * task for a region to be selected, in a given Visual mode and from either
- * end; and an edit task for the text to become a target text, with the cursor
- * anywhere.
+ * for it to visit a few cells in order; a select task for a region to be
+ * selected, in a given Visual mode and from either end; and an edit task for
+ * the text to become a target text, with the cursor anywhere.
  *
  * Tasks are made ahead of time, each starting where the last one's hint
- * ends. When the cursor ends somewhere else, the hint and the optimal count
- * are solved again from where it is.
+ * ends. When the cursor or the window ends somewhere else, the hint and the
+ * optimal count are solved again from there.
  */
 import { snippetLanguage } from "@/content/snippets";
 import type { GroupId } from "@/skills/catalog";

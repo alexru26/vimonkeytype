@@ -2534,8 +2534,8 @@ const VISUAL_INSERTS = new Set([..."csCSRIA".split("")]);
 
 /**
  * Random keys that start Visual mode, change the selection and use it. A `%`
- * without a match may go to where the last jump started, which the engine
- * does not track, so `jumped` leaves `%` out.
+ * without a match may go to where the last jump started, so `jumped` leaves
+ * `%` out.
  */
 function visualKeys(
   next: () => number,

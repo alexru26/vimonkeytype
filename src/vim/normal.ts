@@ -627,9 +627,9 @@ function visualKey(
 }
 
 /**
- * Handles one key in normal or Visual mode. A complete command that `allows` rejects
- * is dropped, like an unknown one, and the first rejected part (operator
- * or motion) is returned so the caller can say why.
+ * Handles one key in normal or Visual mode. A complete command that `allows`
+ * rejects is dropped, like an unknown one, and the first rejected part
+ * (operator or motion) is returned so the caller can say why.
  */
 export function normalKey(
   editor: Editor,
