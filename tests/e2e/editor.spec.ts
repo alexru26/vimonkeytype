@@ -178,6 +178,32 @@ test("wraps a line wider than the page, keeping numbers and mode in view", async
   ).toBe(true);
 });
 
+test("wraps a long run of punctuation within the editor", async ({ page }) => {
+  await presetSettings(page, { groups: ["basic-movement", "insert-append"] });
+  await open(page);
+  await press(page, "A");
+  // Longer than one screen row of each character.
+  await page.keyboard.type(";".repeat(100) + ".".repeat(100) + ")".repeat(100));
+  await press(page, "Escape");
+  await expect(page.getByTestId("mode")).toHaveText("NORMAL");
+  await expect(page.locator(".row.current")).toContainText(")".repeat(100));
+
+  const editor = (await page.locator(".buffer").boundingBox())!;
+  const edges = await page.locator(".row.current .text").evaluate((text) => {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    return [...range.getClientRects()].map((rect) => rect.right);
+  });
+  expect(edges.length).toBeGreaterThan(0);
+  // Half a pixel for browsers that round the box and the text differently.
+  expect(Math.max(...edges)).toBeLessThanOrEqual(editor.x + editor.width + 0.5);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
+
 test.describe("browser-reserved shortcuts", () => {
   test("Chromium offers a fullscreen mode that locks the keyboard", async ({
     page,

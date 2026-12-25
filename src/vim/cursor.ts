@@ -4,6 +4,10 @@
  */
 import type { MotionCommand } from "./commands";
 import { MAXCOL, isVisualMode, type Editor } from "./editor";
+import { findMatch } from "./findmatch";
+import { gotoMark } from "./marks";
+import { screenLine } from "./screen";
+import { normalSearch, searchIdent, searchNext } from "./search";
 import {
   bckWord,
   bckendWord,
@@ -24,7 +28,14 @@ import {
   newVisualRegion,
   type OpArg,
 } from "./operators";
-import { byteLength, isWhite, lastCol, nextCol, prevCol } from "./text";
+import {
+  byteLength,
+  colForByte,
+  isWhite,
+  lastCol,
+  nextCol,
+  prevCol,
+} from "./text";
 
 /** Neovim's `cursor_down`: false when already on the last line. */
 export function cursorDown(editor: Editor, n: number): boolean {
@@ -152,9 +163,9 @@ function findChar(
 
 /**
  * `%` with an operator, which Neovim's default matchit plugin maps. Without
- * a count it selects up to the match, including the whole matched word
- * (a comment end, `#endif`), or only the character under the cursor when there is no
- * match. With a count it is a charwise exclusive jump.
+ * a count it selects up to the match, including the whole matched word (a
+ * comment end, `#endif`), or only the character under the cursor when there
+ * is no match. With a count it is a charwise exclusive jump.
  */
 function matchitOperator(editor: Editor, oap: OpArg, count0: number): boolean {
   const cursor = editor.cursor;
@@ -162,12 +173,17 @@ function matchitOperator(editor: Editor, oap: OpArg, count0: number): boolean {
   oap.inclusive = false;
   if (count0 !== 0) {
     if (count0 > 100) return true;
+    editor.setPcmark();
     cursor.line = percentLine(editor.lineCount, count0);
     editor.beginlineSol();
+    // matchit runs `normal! {count}%`, a command of its own, which checks
+    // the jump when it ends.
+    editor.checkPcmark();
     return true;
   }
   const start = { ...cursor };
-  if (matchPair(editor.lines, cursor) && isBefore(start, cursor)) {
+  const matched = matchPair(editor.lines, cursor, () => editor.markContext());
+  if (matched && isBefore(start, cursor)) {
     const end = matchTokenEnd(editor.lines, cursor);
     if (end - 1 > cursor.col) cursor.col = end - 1;
   }
@@ -199,22 +215,58 @@ function matchitVisual(editor: Editor, count0: number): void {
   }
   if (cursor.col > 0 && editor.gchar() === "")
     cursor.col = prevCol(editor.text, cursor.col);
-  const from = { ...cursor };
   if (count0 === 0) {
-    matchPair(editor.lines, cursor);
+    matchPair(editor.lines, cursor, () => editor.markContext());
   } else if (count0 <= 100) {
+    editor.setPcmark();
     cursor.line = percentLine(editor.lineCount, count0);
     editor.beginlineSol();
   }
-  const startText = editor.lines[from.line] ?? "";
-  if (byteLength(startText.slice(0, from.col)) === byteLength(editor.text)) {
-    cursor.line = from.line;
-    cursor.col = from.col;
+  // `:if col("''") != col("$")`: the mark goes on the match unless the
+  // mark's column is just past the end of the match's line.
+  const before = editor.jumps.pcmark;
+  if ((before === null ? 0 : before.col + 1) !== byteLength(editor.text) + 1)
+    editor.markContext();
+  // `gv` goes back to the end of the selection, and `` ` `` jumps from
+  // there to the mark.
+  const target = editor.jumps.pcmark;
+  if (target === null) {
+    cursor.line = end.line;
+    cursor.col = end.col;
+    editor.beepFlush();
+  } else {
+    editor.setPcmark(end);
+    cursor.line = target.line;
+    cursor.col = colForByte(editor.lines[target.line] ?? "", target.col);
   }
   editor.mode = mode;
   editor.visual.anchor = anchor;
   editor.tab = null;
   editor.setCurswant = true;
+}
+
+/** The built-in `%`: Neovim's `nv_percent` without matchit. */
+function builtinPercent(editor: Editor, oap: OpArg, count0: number): boolean {
+  const cursor = editor.cursor;
+  oap.inclusive = true;
+  if (count0 !== 0) {
+    if (count0 > 100) return false;
+    oap.motionType = "line";
+    editor.setPcmark();
+    cursor.line = percentLine(editor.lineCount, count0);
+    editor.beginlineSol();
+    return true;
+  }
+  oap.motionType = "char";
+  oap.useRegOne = true;
+  const match = findMatch(editor.lines, cursor);
+  if (!match) return false;
+  editor.setPcmark();
+  if (match.linewise) oap.motionType = "line";
+  cursor.line = match.pos.line;
+  cursor.col = match.pos.col;
+  editor.setCurswant = true;
+  return true;
 }
 
 /**
@@ -227,6 +279,7 @@ export function runMotion(
   command: MotionCommand,
   count0: number,
   char: string | undefined,
+  text?: string,
 ): boolean {
   const count1 = Math.max(count0, 1);
   const cursor = editor.cursor;
@@ -247,9 +300,10 @@ export function runMotion(
       right(editor, oap, count1, true);
       return true;
     case "j":
+    case "<NL>":
     case "k":
       oap.motionType = "line";
-      return command === "j"
+      return command !== "k"
         ? cursorDown(editor, count1)
         : cursorUp(editor, count1);
     // Neovim's `nv_down` and `nv_up` with `cap->arg` set: the line move,
@@ -351,7 +405,9 @@ export function runMotion(
     }
     case "gg":
     case "G": {
+      // Neovim's `nv_goto`.
       oap.motionType = "line";
+      editor.setPcmark();
       const lnum =
         count0 !== 0 ? count0 : command === "gg" ? 1 : editor.lineCount;
       cursor.line = Math.min(Math.max(lnum, 1), editor.lineCount) - 1;
@@ -359,6 +415,8 @@ export function runMotion(
       return true;
     }
     case "%":
+      if (editor.options.flavor === "vim")
+        return builtinPercent(editor, oap, count0);
       if (editor.visual.anchor) {
         matchitVisual(editor, count0);
         return true;
@@ -367,13 +425,14 @@ export function runMotion(
       if (count0 !== 0) {
         if (count0 > 100) return false;
         oap.motionType = "line";
+        editor.setPcmark();
         cursor.line = percentLine(editor.lineCount, count0);
         editor.beginlineSol();
         return true;
       }
       oap.motionType = "char";
       oap.inclusive = true;
-      if (!matchPair(lines, cursor)) return false;
+      if (!matchPair(lines, cursor, () => editor.markContext())) return false;
       editor.setCurswant = true;
       return true;
     case "(":
@@ -383,7 +442,8 @@ export function runMotion(
       oap.useRegOne = true;
       oap.inclusive = false;
       editor.setCurswant = true;
-      if (!findSent(lines, cursor, command === ")", count1)) return false;
+      if (!findSent(lines, cursor, command === ")", count1, jump(editor)))
+        return false;
       adjustCursor(editor, oap);
       return true;
     case "{":
@@ -395,10 +455,42 @@ export function runMotion(
       oap.useRegOne = true;
       editor.setCurswant = true;
       const forward = command === "}";
-      if (!findPar(lines, cursor, forward, count1)) return false;
+      if (!findPar(lines, cursor, forward, count1, jump(editor))) return false;
       if (forward && cursor.line === lines.length - 1 && editor.text !== "")
         oap.inclusive = true;
       return true;
     }
+    case "'":
+    case "`":
+    case "g'":
+    case "g`":
+      return gotoMark(editor, oap, command, char ?? "");
+    case "H":
+    case "M":
+    case "L":
+      oap.motionType = "line";
+      screenLine(editor, command, count1, operating);
+      return true;
+    case "/":
+    case "?":
+      // Neovim's `nv_search`.
+      return (
+        normalSearch(editor, oap, command, text ?? "", count1, {
+          mark: true,
+        }) !== 0
+      );
+    case "n":
+    case "N":
+      return searchNext(editor, oap, count1, command === "N");
+    case "*":
+    case "#":
+    case "g*":
+    case "g#":
+      return searchIdent(editor, oap, command, count1);
   }
+}
+
+/** Neovim's `setpcmark` where a search moves the cursor. */
+function jump(editor: Editor): () => void {
+  return () => editor.setPcmark();
 }

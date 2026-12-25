@@ -1,3 +1,4 @@
+import { FlavorToggle } from "@/ui/FlavorToggle";
 import { FullscreenControl } from "@/ui/FullscreenControl";
 import { PracticeScreen } from "@/ui/PracticeScreen";
 import { ThemeToggle } from "@/ui/ThemeToggle";
@@ -7,7 +8,10 @@ export default function Home() {
     <main className="home">
       <header className="topbar">
         <h1 className="title">vimonkeytype</h1>
-        <ThemeToggle />
+        <div className="topbar-controls">
+          <FlavorToggle />
+          <ThemeToggle />
+        </div>
       </header>
       <PracticeScreen />
       <footer className="footnote">

@@ -14,6 +14,7 @@ import type { GroupId } from "@/skills/catalog";
 import { seededRandom } from "@/tasks/random";
 import { TaskStream, resolveTask, taskDocument } from "@/tasks/stream";
 import { NoTaskError, type Task } from "@/tasks/task";
+import type { Flavor } from "@/vim";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 
 /** Tasks the spare opening holds: enough to start without waiting. */
@@ -29,23 +30,25 @@ interface Spare {
   readonly tasks: Task[];
 }
 
-function groupsKey(groups: readonly GroupId[]): string {
-  return [...groups].sort().join(",");
+function streamKey(groups: readonly GroupId[], flavor: Flavor): string {
+  return `${flavor}:${[...groups].sort().join(",")}`;
 }
 
 export class TaskProducer {
   private session = -1;
   private groups: readonly GroupId[] = [];
+  private flavor: Flavor = "neovim";
   private stream: TaskStream | null = null;
   /** Tasks to solve again, for the current session. */
   private resolves: Extract<WorkerRequest, { type: "resolve" }>[] = [];
   private wanted = 0;
   /** A document to make on the next turn, for the current session. */
   private document: (() => void) | null = null;
-  /** The skills and seed the next spare is made from. */
+  /** The skills, flavor and seed the next spare is made from. */
   private spareFor: {
     readonly key: string;
     readonly groups: readonly GroupId[];
+    readonly flavor: Flavor;
     readonly seed: number;
   } | null = null;
   private spare: Spare | null = null;
@@ -73,18 +76,25 @@ export class TaskProducer {
     const session = request.session;
     this.session = session;
     this.groups = request.groups;
+    this.flavor = request.flavor;
     this.resolves = [];
     this.stream = null;
     this.wanted = 0;
     this.document = null;
-    const key = groupsKey(request.groups);
+    const { flavor } = request;
+    const key = streamKey(request.groups, flavor);
     try {
       if (request.document) {
         // A document is made whole, since all its targets show at once.
         const random = seededRandom(request.seed);
         this.document = () =>
           this.guard(session, () => {
-            const tasks = taskDocument(request.groups, request.count, random);
+            const tasks = taskDocument(
+              request.groups,
+              request.count,
+              random,
+              flavor,
+            );
             this.post({ type: "tasks", session, tasks });
           });
       } else if (this.spare?.key === key) {
@@ -97,11 +107,17 @@ export class TaskProducer {
         this.stream = new TaskStream(
           request.groups,
           seededRandom(request.seed),
+          flavor,
         );
         this.wanted = request.count;
       }
       if (this.spare?.key !== key) this.spare = null;
-      this.spareFor = { key, groups: request.groups, seed: request.seed };
+      this.spareFor = {
+        key,
+        groups: request.groups,
+        flavor,
+        seed: request.seed,
+      };
     } catch (error) {
       this.spare = null;
       this.spareFor = null;
@@ -138,7 +154,7 @@ export class TaskProducer {
     if (resolve) {
       const { session, index, task, from } = resolve;
       this.guard(session, () => {
-        const result = resolveTask(this.groups, task, from);
+        const result = resolveTask(this.groups, task, from, this.flavor);
         this.post({ type: "resolved", session, index, from, result });
       });
       return;
@@ -168,6 +184,7 @@ export class TaskProducer {
         stream: new TaskStream(
           spareFor.groups,
           seededRandom((spareFor.seed ^ SPARE_SALT) >>> 0),
+          spareFor.flavor,
         ),
         tasks: [],
       };

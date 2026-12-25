@@ -4,7 +4,7 @@
  * way Neovim places it.
  */
 import type { Editor } from "./editor";
-import type { UndoEntry, UndoHeader } from "./state";
+import type { Position, UndoEntry, UndoHeader } from "./state";
 import { colForByte } from "./text";
 
 /** Swaps the lines of every entry in `header` and returns the reverse header. */
@@ -17,6 +17,9 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
   let newCursor = { line: editor.cursor.line, col: editor.cursor.col };
   const reversed: UndoEntry[] = [];
   const visualBefore = editor.visual.last;
+  editor.setPcmark();
+  editor.view.valid = false;
+  const marksBefore = editor.marks;
   header.entries.forEach((uep, index) => {
     const lines = editor.lines;
     const top = uep.top;
@@ -85,20 +88,42 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
   if (header.emptyBuffer && lines.length === 1 && lines[0] === "")
     editor.emptyBuffer = true;
   if (header.visual) editor.visual.last = header.visual;
+  // Marks `a` to `z` go back to where they were before the change; the
+  // reverse change remembers where they are now.
+  const marks: Record<string, Position> = {};
+  const reverseMarks: Record<string, Position> = {};
+  for (const [name, pos] of Object.entries(editor.marks)) {
+    if (pos) marks[name] = pos;
+  }
+  for (const name of "abcdefghijklmnopqrstuvwxyz") {
+    const saved = header.marks[name];
+    if (saved) marks[name] = saved;
+    const before = marksBefore[name];
+    if (before) reverseMarks[name] = before;
+  }
+  editor.marks = marks;
   return {
     entries: reversed,
     cursor: uh,
     emptyBuffer: wasEmpty,
     visual: header.visual && visualBefore,
+    marks: reverseMarks,
   };
 }
 
-/** `u` with a count. Stops early when there is nothing left to undo. */
+/**
+ * `u` with a count. Stops early when there is nothing left to undo. A
+ * replayed `u` undoes only the block still open, whatever its count.
+ */
 export function undo(editor: Editor, count: number): void {
+  const times = editor.open ? 1 : count;
   editor.uSync();
-  for (let n = 0; n < count; n++) {
+  for (let n = 0; n < times; n++) {
     const header = editor.done.pop();
-    if (!header) break;
+    if (!header) {
+      editor.beepFlush();
+      break;
+    }
     editor.undone.push(undoRedo(editor, header));
   }
   editor.setCurswant = true;
@@ -106,10 +131,12 @@ export function undo(editor: Editor, count: number): void {
 
 /** `<C-r>` with a count. Stops early when there is nothing left to redo. */
 export function redo(editor: Editor, count: number): void {
-  editor.uSync();
   for (let n = 0; n < count; n++) {
     const header = editor.undone.pop();
-    if (!header) break;
+    if (!header) {
+      editor.beepFlush();
+      break;
+    }
     editor.done.push(undoRedo(editor, header));
   }
   editor.setCurswant = true;

@@ -1,12 +1,15 @@
 import { flatText } from "./diff";
 
 /**
- * Keeps what `make` works out about a text for the `limit` texts used last.
- * Solving fills these in by tens of megabytes a text, so they cannot all stay.
+ * Keeps what `make` works out about the texts used last, up to `limit`
+ * lines of them: solving fills these in by tens of megabytes a text, more
+ * the longer it is, so they cannot all stay. The text used last always
+ * stays, however long.
  */
 export class TextCache<T> {
   /** Least recently used first. */
-  private readonly entries = new Map<string, T>();
+  private readonly entries = new Map<string, { value: T; lines: number }>();
+  private lines = 0;
 
   constructor(
     private readonly limit: number,
@@ -15,12 +18,18 @@ export class TextCache<T> {
 
   get(lines: readonly string[]): T {
     const key = flatText(lines);
-    const value = this.entries.get(key) ?? this.make(lines);
-    this.entries.delete(key);
-    this.entries.set(key, value);
-    const [oldest] = this.entries.keys();
-    if (oldest !== undefined && this.entries.size > this.limit)
+    const entry = this.entries.get(key) ?? {
+      value: this.make(lines),
+      lines: lines.length,
+    };
+    if (this.entries.delete(key)) this.lines -= entry.lines;
+    this.entries.set(key, entry);
+    this.lines += entry.lines;
+    for (const [oldest, { lines: size }] of this.entries) {
+      if (this.lines <= this.limit || this.entries.size === 1) break;
       this.entries.delete(oldest);
-    return value;
+      this.lines -= size;
+    }
+    return entry.value;
   }
 }

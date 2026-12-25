@@ -1,7 +1,11 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CATEGORIES, practiceGroups, type CategoryId } from "@/skills/catalog";
+import {
+  practiceCategories,
+  practiceGroups,
+  type CategoryId,
+} from "@/skills/catalog";
 import { MAX_SECONDS, MAX_TASKS, type Settings } from "@/storage/settings";
 import {
   GOAL_PRESETS,
@@ -150,9 +154,10 @@ function CustomNumber({
 }
 
 /**
- * Test settings. The test types stay in the middle whatever is chosen. The
- * skill categories sit to their left. To their right the chosen type's
- * options open and close, and the hints toggle slides along beside them.
+ * Test settings, in two centered rows, so neither outweighs the other
+ * however many skills there are. On top the test types, the chosen type's
+ * options, which open and close, and the hints toggle, which slides along
+ * beside them. Below, the skill categories, right above the panel they open.
  */
 export function TestBar({
   settings,
@@ -190,47 +195,27 @@ export function TestBar({
         if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
       }}
     >
-      <div className="bar-side bar-left">
-        <div className="bar-group bar-categories">
-          {CATEGORIES.map((category) => {
-            const groups = practiceGroups(category.id);
-            const chosen = groups.filter((g) => settings.groups.includes(g.id));
-            return (
-              <button
-                key={category.id}
-                type="button"
-                className="bar-option bar-category"
-                aria-expanded={openCategory === category.id}
-                aria-haspopup="dialog"
-                data-chosen={chosen.length > 0}
-                title={chosen.map((g) => g.name).join(", ") || "none chosen"}
-                tabIndex={-1}
-                onClick={() => onToggleCategory(category.id)}
-              >
-                {category.name}
-              </button>
-            );
-          })}
+      <div className="bar-settings">
+        <div className="bar-group bar-modes">
+          <Option
+            active={time}
+            onPick={() => setTest({ mode: "time", seconds })}
+          >
+            time
+          </Option>
+          <Option
+            active={goal}
+            onPick={() => setTest({ mode: "goal", kind: "tasks", count })}
+          >
+            goal
+          </Option>
+          <Option
+            active={test.mode === "unlimited"}
+            onPick={() => setTest({ mode: "unlimited" })}
+          >
+            unlimited
+          </Option>
         </div>
-      </div>
-      <div className="bar-group bar-modes">
-        <Option active={time} onPick={() => setTest({ mode: "time", seconds })}>
-          time
-        </Option>
-        <Option
-          active={goal}
-          onPick={() => setTest({ mode: "goal", kind: "tasks", count })}
-        >
-          goal
-        </Option>
-        <Option
-          active={test.mode === "unlimited"}
-          onPick={() => setTest({ mode: "unlimited" })}
-        >
-          unlimited
-        </Option>
-      </div>
-      <div className="bar-side bar-right">
         <div className="bar-group bar-options" data-empty={!time && !goal}>
           <span className="bar-stack" ref={stackRef}>
             <Shown open={time} className="bar-set">
@@ -310,6 +295,27 @@ export function TestBar({
             hints
           </Option>
         </div>
+      </div>
+      <div className="bar-group bar-categories">
+        {practiceCategories(settings.flavor).map((category) => {
+          const groups = practiceGroups(category.id, settings.flavor);
+          const chosen = groups.filter((g) => settings.groups.includes(g.id));
+          return (
+            <button
+              key={category.id}
+              type="button"
+              className="bar-option bar-category"
+              aria-expanded={openCategory === category.id}
+              aria-haspopup="dialog"
+              data-chosen={chosen.length > 0}
+              title={chosen.map((g) => g.name).join(", ") || "none chosen"}
+              tabIndex={-1}
+              onClick={() => onToggleCategory(category.id)}
+            >
+              {category.name}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

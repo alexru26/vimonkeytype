@@ -1,3 +1,5 @@
+import type { EditorOptions } from "@/vim";
+
 /**
  * Shared contract for the differential tests. The vim engine (M1+) and a real
  * headless Neovim both implement `EditorDriver`, the same cases run through
@@ -20,12 +22,8 @@ export interface Position {
   col: number;
 }
 
-/** Indent options set before the keys run. */
-export interface IndentOptions {
-  tabstop: number;
-  shiftwidth: number;
-  expandtab: boolean;
-}
+/** Options set before the keys run; the flavor's defaults fill in the rest. */
+export type CaseOptions = Partial<EditorOptions>;
 
 export interface EditorCase {
   /** Initial buffer contents, one entry per line. Must not be empty. */
@@ -37,8 +35,8 @@ export interface EditorCase {
    * A literal `<` is written `<lt>`.
    */
   keys: string;
-  /** Indent options. Neovim's defaults when left out. */
-  options?: IndentOptions;
+  /** Options. Neovim's defaults when left out. */
+  options?: CaseOptions;
 }
 
 /** A register's contents, as Vim's `getreg(name, 1, 1)` and `getregtype()`. */
@@ -51,8 +49,26 @@ export interface RegisterSnapshot {
   lines: string[];
 }
 
-/** The registers the engine fills: unnamed (`"`), `0` to `9` and `-`. */
-export const REGISTER_NAMES = ['"', ..."0123456789", "-"] as const;
+/** The registers the engine fills: unnamed (`"`), numbered, `-` and named. */
+export const REGISTER_NAMES = [
+  '"',
+  ..."0123456789",
+  "-",
+  ..."abcdefghijklmnopqrstuvwxyz",
+] as const;
+
+/** A mark position: zero-based line and UTF-8 byte column. */
+export interface MarkSnapshot {
+  line: number;
+  byte: number;
+}
+
+/** The marks `m` sets: buffer marks `a` to `z`, file marks and digits. */
+export const MARK_NAMES = [
+  ..."abcdefghijklmnopqrstuvwxyz",
+  ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  ..."0123456789",
+] as const;
 
 export interface EditorSnapshot {
   lines: string[];
@@ -61,6 +77,25 @@ export interface EditorSnapshot {
   visualStart: Position | null;
   mode: Mode;
   registers: Record<string, RegisterSnapshot>;
+  /** Every mark in `MARK_NAMES`, null when not set. */
+  marks: Record<string, MarkSnapshot | null>;
+  /** The previous context mark (`''`), null when not set. */
+  pcmark: MarkSnapshot | null;
+  /** The jumplist as `getjumplist()` gives it, after its clean-up. */
+  jumplist: { list: MarkSnapshot[]; index: number };
+  /** The first line in the window, zero-based. */
+  topline: number;
+  /** The 'scroll' option. */
+  scroll: number;
+  /**
+   * The last search: the `"/` register, `v:hlsearch` and
+   * `v:searchforward`.
+   */
+  search: { pattern: string; hlsearch: boolean; forward: boolean };
+  /** The open command line, `getcmdtype()` and `getcmdline()`. */
+  cmdline: { type: string; text: string } | null;
+  /** `reg_recording()` and `reg_recorded()`, "" for none. */
+  macro: { recording: string; recorded: string };
 }
 
 export interface EditorDriver {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CORPUS } from "@/content/corpus";
+import { LONG_CORPUS } from "@/content/long";
 import {
   COMMANDS,
   PRACTICE_GROUPS,
@@ -9,6 +10,7 @@ import {
 } from "@/skills/catalog";
 import {
   createState,
+  flavorOptions,
   step,
   type EditorState,
   type Key,
@@ -159,6 +161,73 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
         );
       }
     }
+  });
+
+  it("keeps the window for hints that scroll on a long text", () => {
+    const lines = LONG_CORPUS[0]?.lines ?? [];
+    const groups: GroupId[] = [
+      "basic-movement",
+      "line-jumps",
+      "screen-scrolling",
+      "search",
+    ];
+    const allowed = allowedCommands(groups);
+    for (const flavor of ["neovim", "vim"] as const) {
+      const options = flavorOptions({ flavor });
+      const solver = new MovementSolver(lines, allowed, options);
+      for (const [line, top] of [
+        [40, 30],
+        [5, 0],
+        [70, 60],
+      ] as const) {
+        const reached = solver.explore(placedCursor(line, 3, top), 5);
+        let screens = 0;
+        for (const [pos, key] of bestByPosition(reached)) {
+          const plan = planTo(reached, key);
+          let state = createState(lines, { line, col: 3 }, options, top);
+          for (const s of plan.steps) {
+            for (const k of s.keys) {
+              const result = step(state, k, (c) => allowed.has(c));
+              expect(result.blocked).toBeNull();
+              state = result.state;
+            }
+          }
+          const where = `${flavor} ${line}/${top}: ${plan.steps.map((s) => s.keys.join("")).join(" ")}`;
+          expect(`${state.cursor.line}:${state.cursor.col}`, where).toBe(pos);
+          const node = reached.get(key);
+          if (node?.state.topline !== undefined)
+            expect(state.view.topline, where).toBe(node.state.topline);
+          if (plan.steps.some((s) => s.group === "screen-scrolling")) screens++;
+        }
+        expect(screens).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("goes where the engine does from every cell on a word", () => {
+    const groups: GroupId[] = ["search", "line-jumps", "basic-movement"];
+    const allowed = allowedCommands(groups);
+    const { lines } = CORPUS.find((s) => s.id === "js-cart") ?? { lines: [] };
+    const solver = new MovementSolver(lines, allowed);
+    const seen = new Set<string>();
+    lines.forEach((text, line) => {
+      for (let col = 0; col < text.length; col += 2) {
+        const reached = solver.explore(placedCursor(line, col), 3);
+        for (const [pos, id] of bestByPosition(reached)) {
+          const keys = planTo(reached, id).steps.flatMap((s) => s.keys);
+          if (!keys.some((k) => "*#Gg".includes(k))) continue;
+          let state = createState(lines, { line, col });
+          for (const key of keys) state = step(state, key).state;
+          const { cursor } = state;
+          expect(
+            `${cursor.line}:${cursor.col}`,
+            `${line}:${col} ${keys.join("")}`,
+          ).toBe(pos);
+          for (const key of keys) seen.add(key);
+        }
+      }
+    });
+    for (const key of ["*", "#", "G", "g"]) expect(seen).toContain(key);
   });
 
   it("only uses the allowed groups", () => {

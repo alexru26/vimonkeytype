@@ -3,7 +3,10 @@
  * command with its character argument, and for an operator its motion, text
  * object or line.
  */
-import { isPrintable, type Key } from "./keys";
+import { isPrintable, parseKeys, type Key } from "./keys";
+import { isRegisterChar } from "./registers";
+import { Z_COMMANDS } from "./screen";
+import type { Flavor } from "./state";
 
 /** Commands that move the cursor, alone or as an operator's region. */
 export const MOTIONS = [
@@ -11,6 +14,7 @@ export const MOTIONS = [
   "j",
   "k",
   "l",
+  "<NL>",
   "<BS>",
   "<C-h>",
   " ",
@@ -42,10 +46,35 @@ export const MOTIONS = [
   "{",
   "}",
   "%",
+  "'",
+  "`",
+  "g'",
+  "g`",
+  "H",
+  "M",
+  "L",
+  "/",
+  "?",
+  "n",
+  "N",
+  "*",
+  "#",
+  "g*",
+  "g#",
 ] as const;
 
 /** Operators, which take a motion, a text object or themselves (`dd`). */
-export const OPERATORS = ["d", "c", "y", "g~", "gu", "gU", ">", "<"] as const;
+export const OPERATORS = [
+  "d",
+  "c",
+  "y",
+  "g~",
+  "gu",
+  "gU",
+  ">",
+  "<",
+  "gc",
+] as const;
 
 /** Text objects, typed after an operator. */
 export const TEXT_OBJECTS = [
@@ -87,11 +116,46 @@ export const TEXT_OBJECTS = [
   "a`",
 ] as const;
 
+/** Commands that scroll the window, in normal and Visual mode. */
+export const SCROLL_COMMANDS = [
+  "<C-e>",
+  "<C-y>",
+  "<C-d>",
+  "<C-u>",
+  "<C-f>",
+  "<C-b>",
+  ...Z_COMMANDS,
+] as const;
+
+export type ScrollCommand = (typeof SCROLL_COMMANDS)[number];
+
+export const SCROLL_SET: ReadonlySet<string> = new Set<string>(SCROLL_COMMANDS);
+
+/**
+ * `z` commands that scroll sideways, which do nothing while lines wrap, as
+ * they do in the window here.
+ */
+const SIDEWAYS_Z = new Set<string>([
+  "h",
+  "l",
+  "H",
+  "L",
+  "s",
+  "e",
+  "<Left>",
+  "<Right>",
+]);
+
 /** The commands that start a selection, or change its kind. */
 export const VISUAL_MODES = ["v", "V", "<C-v>"] as const;
 
 /** Insert-mode keys that a skill group can block, written `i_<key>`. */
-export const INSERT_KEYS = ["i_<C-w>", "i_<C-u>", "i_<C-h>"] as const;
+export const INSERT_KEYS = [
+  "i_<C-w>",
+  "i_<C-u>",
+  "i_<C-h>",
+  "i_<C-r>",
+] as const;
 
 /**
  * Keys that mean something else with a selection than without one, written
@@ -135,6 +199,16 @@ export const NORMAL_COMMANDS = [
   "<C-x>",
   "g<C-a>",
   "g<C-x>",
+  "m",
+  "<C-o>",
+  "<Tab>",
+  "<C-l>",
+  "q",
+  "@",
+  "Q",
+  // A register named before a command (`"a`), as skills see it.
+  '"',
+  ...SCROLL_COMMANDS,
   ...VISUAL_MODES,
   "gv",
   ...TEXT_OBJECTS,
@@ -164,30 +238,55 @@ const SINGLE_KEY = new Set<string>(
       !TEXT_OBJECT_SET.has(c) &&
       !c.startsWith("i_") &&
       !c.startsWith("v_") &&
+      c !== '"' &&
       (c.length === 1 || c.startsWith("<")),
   ),
 );
-const CHAR_ARG = new Set<string>(["f", "F", "t", "T", "r"]);
+const CHAR_ARG = new Set<string>(["f", "F", "t", "T", "r", "m", "'", "`", "@"]);
+/** Commands that take a character but cancel a pending operator. */
+const NO_OPERATOR = new Set<string>(["r", "m", "q", "@", "Q"]);
+
+/** What the parser needs to know about the editor. */
+export interface ParseContext {
+  /**
+   * Keys are being recorded, or a register run: `q` takes no register name
+   * then (Neovim's `normal_cmd_needs_more_chars`).
+   */
+  readonly bareQ?: boolean;
+  /** Vim has no `gc`, which Neovim maps by default. Neovim when unset. */
+  readonly flavor?: Flavor;
+}
+/** `g` commands that take a character: the marks `g'` and `` g` ``. */
+const G_CHAR_ARG = new Set<string>(["g'", "g`"]);
 
 /** The motion, text object or line (`dd`) an operator works on. */
 export interface ParsedMotion {
   /** The count typed between the operator and the motion, 0 for none. */
   count0: number;
-  /** A motion, a text object, or "line" for a doubled operator. */
-  command: MotionCommand | TextObject | "line";
-  /** The character argument of `f`, `F`, `t` and `T`. */
+  /**
+   * A motion, a text object, "line" for a doubled operator, or "gc" for
+   * Neovim's text object of the commented lines around the cursor.
+   */
+  command: MotionCommand | TextObject | "line" | "gc";
+  /** The character argument of `f`, `F`, `t`, `T` and the mark jumps. */
   char?: string;
+  /** What was typed on the command line after `/` or `?`. */
+  text?: string;
 }
 
 /** A fully typed normal-mode command. */
 export interface ParsedCommand {
   /** The count typed before the command, 0 when there was none. */
   count0: number;
+  /** The register named with `"` before the command. */
+  register?: string;
   command: NormalCommand;
-  /** The character argument of `f`, `F`, `t`, `T` and `r`. */
+  /** The character argument of `f`, `F`, `t`, `T`, `r`, `m` and marks. */
   char?: string;
   /** For an operator, what it works on. */
   motion?: ParsedMotion;
+  /** What was typed on the command line after `/` or `?`. */
+  text?: string;
 }
 
 export type ParseResult =
@@ -197,7 +296,7 @@ export type ParseResult =
    * Not a command. `setCurswant` is set for an operator with an unknown
    * text object, which Neovim still treats as a cursor move.
    */
-  | { status: "invalid"; setCurswant?: true }
+  | { status: "invalid"; setCurswant?: true; quiet?: true }
   | { status: "complete"; parsed: ParsedCommand };
 
 export const MAX_COUNT = 99_999_999;
@@ -246,29 +345,81 @@ function readCount(
   return { count, next: i };
 }
 
+/**
+ * Reads the counts and `"x` register names before a command. Counts on both
+ * sides of a register name multiply, as in Neovim's `normal_cmd`.
+ */
+function readPrefix(
+  keys: readonly Key[],
+):
+  | { count: number; register?: string; next: number }
+  | "incomplete"
+  | "invalid" {
+  let { count, next } = readCount(keys, 0);
+  let register: string | undefined;
+  while (keys[next] === '"') {
+    const name = keys[next + 1];
+    if (name === undefined) return "incomplete";
+    if (!isRegisterChar(name)) return "invalid";
+    register = name;
+    const more = readCount(keys, next + 2);
+    next = more.next;
+    if (more.count > 0)
+      count = count > 0 ? Math.min(count * more.count, MAX_COUNT) : more.count;
+  }
+  return register === undefined ? { count, next } : { count, register, next };
+}
+
 type ReadResult =
   | { command: NormalCommand; char?: string; next: number }
   | "incomplete"
-  | "invalid";
+  | "invalid"
+  /** A command that does nothing here, without a beep (`zh`). */
+  | "quiet";
+
+/** Reads the character argument of `command` at `i`. */
+function readChar(
+  keys: readonly Key[],
+  command: string,
+  i: number,
+): ReadResult {
+  const key = keys[i];
+  if (key === undefined) return "incomplete";
+  const char = keyChar(key);
+  return char === null
+    ? "invalid"
+    : { command: command as NormalCommand, char, next: i + 1 };
+}
 
 /** Reads one command name, with its character argument if it takes one. */
-function readCommand(keys: readonly Key[], i: number): ReadResult {
+function readCommand(
+  keys: readonly Key[],
+  i: number,
+  context: ParseContext = {},
+): ReadResult {
   const first = keys[i];
   if (first === undefined) return "incomplete";
+  if (first === "q")
+    return context.bareQ
+      ? { command: "q", next: i + 1 }
+      : readChar(keys, "q", i + 1);
   const second = keys[i + 1];
   if (first === "g") {
     if (second === undefined) return "incomplete";
     const command = `g${second}`;
+    if (G_CHAR_ARG.has(command)) return readChar(keys, command, i + 2);
+    if (command === "gc" && context.flavor === "vim") return "invalid";
     return G_COMMANDS.has(command) && !VISUAL_G_COMMANDS.has(command)
       ? { command: command as NormalCommand, next: i + 2 }
       : "invalid";
   }
-  if (CHAR_ARG.has(first)) {
+  if (CHAR_ARG.has(first)) return readChar(keys, first, i + 1);
+  if (first === "z") {
     if (second === undefined) return "incomplete";
-    const char = keyChar(second);
-    return char === null
-      ? "invalid"
-      : { command: first as NormalCommand, char, next: i + 2 };
+    const command = second === "<NL>" ? "z<CR>" : `z${second}`;
+    if (SCROLL_SET.has(command))
+      return { command: command as NormalCommand, next: i + 2 };
+    return SIDEWAYS_Z.has(second) ? "quiet" : "invalid";
   }
   return SINGLE_KEY.has(first)
     ? { command: first as NormalCommand, next: i + 1 }
@@ -284,6 +435,8 @@ function doubled(
   const k = keys[i];
   if (op.length === 1) return k === op;
   const last = op.charAt(1);
+  // Neovim maps `gcc`, but `gcgc` is `gc` on the `gc` text object.
+  if (op === "gc") return k === last;
   if (k === last) return true;
   if (k !== "g") return false;
   const next = keys[i + 1];
@@ -292,12 +445,23 @@ function doubled(
 }
 
 /** Parses the keys of a normal-mode command typed so far. */
-export function parseNormal(keys: readonly Key[]): ParseResult {
-  const { count: count0, next } = readCount(keys, 0);
-  const first = readCommand(keys, next);
+export function parseNormal(
+  keys: readonly Key[],
+  context: ParseContext = {},
+): ParseResult {
+  const prefix = readPrefix(keys);
+  if (prefix === "incomplete") return { status: "incomplete", operator: false };
+  if (prefix === "invalid") return { status: "invalid" };
+  const { count: count0, next } = prefix;
+  const first = readCommand(keys, next, context);
   if (first === "incomplete") return { status: "incomplete", operator: false };
   if (first === "invalid") return { status: "invalid" };
-  const base = { count0, command: first.command };
+  if (first === "quiet") return { status: "invalid", quiet: true };
+  const base: ParsedCommand = {
+    count0,
+    command: first.command,
+    ...(prefix.register !== undefined && { register: prefix.register }),
+  };
   if (!OPERATOR_SET.has(first.command)) {
     return {
       status: "complete",
@@ -324,15 +488,22 @@ export function parseNormal(keys: readonly Key[]): ParseResult {
       ? { status: "invalid", setCurswant: true }
       : { status: "invalid" };
   }
-  const line = doubled(keys, i, op);
+  if (k === "g" && keys[i + 1] === "c" && context.flavor !== "vim")
+    return complete({ count0: inner.count, command: "gc" });
+  // `gc3c` is no `gcc`, which Neovim maps only typed in a row.
+  const line = op === "gc" && inner.count > 0 ? false : doubled(keys, i, op);
   if (line === "incomplete") return pending;
   if (line) return complete({ count0: inner.count, command: "line" });
-  // `r` takes its character only without an operator (Neovim's
-  // `NV_NCH_NOP`), so after one it cancels at once.
-  if (k === "r") return { status: "invalid" };
+  // `r`, `m`, `q` and `@` take their character only without an operator
+  // (Neovim's `NV_NCH_NOP`), so after one they cancel at once, as `Q` does.
+  if (NO_OPERATOR.has(k)) return { status: "invalid" };
   const motion = readCommand(keys, i);
   if (motion === "incomplete") return pending;
-  if (motion === "invalid" || !MOTION_SET.has(motion.command))
+  if (
+    motion === "invalid" ||
+    motion === "quiet" ||
+    !MOTION_SET.has(motion.command)
+  )
     return { status: "invalid" };
   const parsed: ParsedMotion = {
     count0: inner.count,
@@ -349,13 +520,18 @@ export function countKeys(count: number): Key[] {
 
 /** The keys of one command name, such as `["g", "~"]` or `["<C-a>"]`. */
 export function nameKeys(command: string): Key[] {
-  return command.startsWith("<") ? [command] : Array.from(command);
+  return parseKeys(command);
 }
 
 /** The keys that type `parsed`, in canonical form (`guu`, not `gugu`). */
 export function commandKeys(parsed: ParsedCommand): Key[] {
-  const keys = [...countKeys(parsed.count0), ...nameKeys(parsed.command)];
+  const keys = [
+    ...(parsed.register !== undefined ? ['"', parsed.register] : []),
+    ...countKeys(parsed.count0),
+    ...nameKeys(parsed.command),
+  ];
   if (parsed.char !== undefined) keys.push(charKey(parsed.char));
+  if (parsed.text !== undefined) keys.push(...cmdlineKeys(parsed.text));
   const motion = parsed.motion;
   if (motion) {
     keys.push(...countKeys(motion.count0));
@@ -366,14 +542,38 @@ export function commandKeys(parsed: ParsedCommand): Key[] {
     } else {
       keys.push(...nameKeys(motion.command));
       if (motion.char !== undefined) keys.push(charKey(motion.char));
+      if (motion.text !== undefined) keys.push(...cmdlineKeys(motion.text));
     }
   }
   return keys;
 }
 
+/**
+ * The keys that type `text` on the command line and enter it. Like
+ * Neovim's `AppendToRedobuffLit`, a character the line acts on (`<C-w>`)
+ * is escaped with `<C-v>`.
+ */
+function cmdlineKeys(text: string): Key[] {
+  const keys: Key[] = [];
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (ch === "\t") keys.push("<Tab>");
+    else if (code < 0x20 || code === 0x7f) keys.push("<C-v>", ch);
+    else keys.push(ch);
+  }
+  keys.push("<CR>");
+  return keys;
+}
+
+/** True for a command that opens the command line: `/` and `?`. */
+export function isSearchCommand(command: string): command is "/" | "?" {
+  return command === "/" || command === "?";
+}
+
 /** The commands a filter checks for `parsed`: the command and its motion. */
 export function commandParts(parsed: ParsedCommand): NormalCommand[] {
   const parts: NormalCommand[] = [parsed.command];
+  if (parsed.register !== undefined) parts.push('"');
   const motion = parsed.motion?.command;
   if (motion !== undefined && motion !== "line") parts.push(motion);
   return parts;
@@ -411,6 +611,7 @@ const VISUAL_OPERATIONS = {
   "<C-x>": "<C-x>",
   "g<C-a>": "g<C-a>",
   "g<C-x>": "g<C-x>",
+  gc: "gc",
 } as const satisfies Record<string, NormalCommand>;
 
 /** Commands that change the selection without moving as a motion does. */
@@ -428,7 +629,16 @@ export type VisualChange = keyof typeof VISUAL_CHANGES;
 
 /** A command typed in Visual mode, named by its keys (`u` for lowercase). */
 export type VisualCommand =
-  MotionCommand | TextObject | VisualOperation | VisualChange | "<Esc>";
+  | MotionCommand
+  | TextObject
+  | VisualOperation
+  | VisualChange
+  | ScrollCommand
+  | "m"
+  | "q"
+  | "@"
+  | "Q"
+  | "<Esc>";
 
 export function isVisualOperation(
   command: VisualCommand,
@@ -440,9 +650,13 @@ export function isVisualOperation(
 export interface ParsedVisual {
   /** The count typed before the command, 0 when there was none. */
   count0: number;
+  /** The register named with `"` before the command. */
+  register?: string;
   command: VisualCommand;
   /** The character argument of `f`, `F`, `t`, `T` and `r`. */
   char?: string;
+  /** What was typed on the command line after `/` or `?`. */
+  text?: string;
 }
 
 export type VisualParseResult =
@@ -451,12 +665,18 @@ export type VisualParseResult =
    * Not a command. `setCurswant` is set for an unknown text object, which
    * Neovim still treats as a cursor move.
    */
-  | { status: "invalid"; setCurswant?: true }
+  | { status: "invalid"; setCurswant?: true; quiet?: true }
   | { status: "complete"; parsed: ParsedVisual };
 
 /** Parses the keys of a Visual mode command typed so far. */
-export function parseVisual(keys: readonly Key[]): VisualParseResult {
-  const { count: count0, next: i } = readCount(keys, 0);
+export function parseVisual(
+  keys: readonly Key[],
+  context: ParseContext = {},
+): VisualParseResult {
+  const prefix = readPrefix(keys);
+  if (prefix === "incomplete") return { status: "incomplete" };
+  if (prefix === "invalid") return { status: "invalid" };
+  const { count: count0, next: i, register } = prefix;
   const first = keys[i];
   const second = keys[i + 1];
   if (first === undefined) return { status: "incomplete" };
@@ -465,13 +685,37 @@ export function parseVisual(keys: readonly Key[]): VisualParseResult {
     parsed: {
       count0,
       command: command as VisualCommand,
+      ...(register !== undefined && { register }),
       ...(char !== undefined && { char }),
     },
   });
   if (first === "<Esc>") return complete(first);
+  if (first === "q" || first === "Q") {
+    const read = readCommand(keys, i, context);
+    if (read === "incomplete") return { status: "incomplete" };
+    if (typeof read === "string") return { status: "invalid" };
+    return complete(read.command, read.char);
+  }
+  // `<C-l>` redraws, and Neovim maps it only in normal mode.
+  if (first === "<C-l>") return { status: "invalid", quiet: true };
+  if (first === "g" && G_CHAR_ARG.has(`g${second}`)) {
+    const read = readChar(keys, `g${second}`, i + 2);
+    if (read === "incomplete") return { status: "incomplete" };
+    if (typeof read === "string") return { status: "invalid" };
+    return complete(read.command, read.char);
+  }
+  if (first === "z") {
+    const read = readCommand(keys, i);
+    if (read === "incomplete") return { status: "incomplete" };
+    if (read === "invalid") return { status: "invalid" };
+    if (read === "quiet") return { status: "invalid", quiet: true };
+    return complete(read.command);
+  }
   if (first === "i" || first === "a" || first === "g") {
     if (second === undefined) return { status: "incomplete" };
     const command = first + second;
+    if (command === "gc" && context.flavor === "vim")
+      return { status: "invalid" };
     if (
       TEXT_OBJECT_SET.has(command) ||
       MOTION_SET.has(command) ||
@@ -489,6 +733,7 @@ export function parseVisual(keys: readonly Key[]): VisualParseResult {
     return char === null ? { status: "invalid" } : complete(first, char);
   }
   return MOTION_SET.has(first) ||
+    SCROLL_SET.has(first) ||
     Object.hasOwn(VISUAL_OPERATIONS, first) ||
     Object.hasOwn(VISUAL_CHANGES, first)
     ? complete(first)
@@ -506,7 +751,7 @@ export function visualPart(parsed: ParsedVisual): NormalCommand | null {
   if (isVisualOperation(command)) return VISUAL_OPERATIONS[command];
   if (Object.hasOwn(VISUAL_CHANGES, command))
     return VISUAL_CHANGES[command as VisualChange];
-  return command as MotionCommand | TextObject;
+  return command as NormalCommand;
 }
 
 /** Decides whether a complete command may run. */

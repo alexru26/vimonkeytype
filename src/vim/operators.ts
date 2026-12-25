@@ -11,12 +11,13 @@ import {
   shiftBlock,
   type BlockArea,
 } from "./block";
+import { opComment } from "./comment";
 import { MAXCOL, type Editor } from "./editor";
 import { startInsert } from "./insert";
 import type { Key } from "./keys";
 import type { Operator } from "./commands";
 import { dec, inc, isBefore, samePos, type Pos } from "./motions";
-import { putRegister, setRegister, shiftDeleteRegisters } from "./registers";
+import { deleteInto, putRegister, yankInto } from "./registers";
 import { reachesLineEnds } from "./selection";
 import type {
   BlockInsert,
@@ -57,8 +58,6 @@ export interface VisualRegion {
   readonly char?: string;
   /** `g<C-a>`: every number changes by more than the one before. */
   sequential: boolean;
-  /** Deleted text goes to no register (`P`). */
-  readonly keepRegisters: boolean;
 }
 
 export function newVisualRegion(selected: VisualMode): VisualRegion {
@@ -67,7 +66,6 @@ export function newVisualRegion(selected: VisualMode): VisualRegion {
     selected,
     count0: 0,
     sequential: false,
-    keepRegisters: false,
   };
 }
 
@@ -75,6 +73,8 @@ export function newVisualRegion(selected: VisualMode): VisualRegion {
 export interface OpArg {
   /** The pending operator, or null when a motion runs on its own. */
   op: Operator | VisualOperator | null;
+  /** The register typed after `"`, or null for none. */
+  regname: string | null;
   motionType: "char" | "line" | "block";
   inclusive: boolean;
   /** Deletes always go to `"1` (`%`, `(`, `)`, `{`, `}`). */
@@ -101,6 +101,7 @@ export interface OpArg {
 export function newOpArg(op: OpArg["op"], cursor: Pos): OpArg {
   return {
     op,
+    regname: null,
     motionType: "char",
     inclusive: false,
     useRegOne: false,
@@ -377,6 +378,9 @@ export function doPendingOperator(
       opAddSub(editor, oap, oap.op === "<C-x>", count1);
       editor.checkCursor();
       break;
+    case "gc":
+      if (!opComment(editor, oap)) editor.beepFlush();
+      break;
     case null:
       break;
   }
@@ -384,6 +388,7 @@ export function doPendingOperator(
   // With 'nostartofline' a linewise shift or delete goes back to the column
   // the command started in.
   if (
+    !editor.options.startofline &&
     oap.motionType === "line" &&
     !oap.endAdjusted &&
     (oap.op === "<" || oap.op === ">" || oap.op === "d")
@@ -441,7 +446,7 @@ function yankRegion(editor: Editor, oap: OpArg): Register {
 
 /** `y`: Neovim's `op_yank`. */
 function opYank(editor: Editor, oap: OpArg): void {
-  setRegister(editor, "0", yankRegion(editor, oap));
+  yankInto(editor, oap.regname, yankRegion(editor, oap));
 }
 
 /**
@@ -491,7 +496,6 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
     return false;
   }
   const cursor = editor.cursor;
-  const yanks = !oap.visual?.keepRegisters;
 
   // A charwise delete over several lines that leaves only blanks after the
   // region, and starts in the indent, deletes whole lines.
@@ -518,16 +522,13 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
     return false;
   }
 
-  if (
-    yanks &&
-    (oap.motionType === "line" || oap.lineCount > 1 || oap.useRegOne)
-  ) {
-    const region = yankRegion(editor, oap);
-    shiftDeleteRegisters(editor);
-    setRegister(editor, "1", region);
-  }
-  if (yanks && oap.motionType !== "line" && oap.lineCount === 1)
-    setRegister(editor, "-", yankRegion(editor, oap));
+  deleteInto(
+    editor,
+    oap.regname,
+    () => yankRegion(editor, oap),
+    oap.motionType === "line" || oap.lineCount > 1 || oap.useRegOne,
+    oap.motionType !== "line" && oap.lineCount === 1,
+  );
 
   if (oap.motionType === "block") {
     editor.uSave(oap.start.line, oap.end.line + 2);
@@ -563,9 +564,14 @@ function opDelete(editor: Editor, oap: OpArg): boolean {
       editor.uSaveCursor();
       // 'autoindent' keeps the indent; leaving insert mode without typing
       // removes it again.
-      editor.beginlineWhite(false);
+      const keepIndent = editor.options.autoindent;
+      if (keepIndent) editor.beginlineWhite(false);
+      else {
+        editor.cursor.col = 0;
+        editor.setCurswant = true;
+      }
       truncateLine(editor, false);
-      return true;
+      return keepIndent;
     }
     delLines(editor, oap.lineCount, true);
     editor.beginlineWhite(true);
@@ -1031,7 +1037,8 @@ function skipComment(
 /**
  * Neovim's `do_join`: joins `count` lines from the cursor line. With
  * `insertSpace` (`J`) leading white space is removed and a space put
- * between the parts; `useFormatOptions` removes comment leaders ('fo' `j`).
+ * between the parts (two after a sentence with 'joinspaces');
+ * `useFormatOptions` removes comment leaders when 'formatoptions' has `j`.
  */
 export function doJoin(
   editor: Editor,
@@ -1046,13 +1053,16 @@ export function doJoin(
   const spaces: number[] = [];
   const removed: number[] = [];
   let endcurr1 = "";
+  let endcurr2 = "";
   let sumsize = 0;
   let prevWasComment = false;
+  const removeComments =
+    useFormatOptions && editor.options.formatoptions.includes("j");
   for (let t = 0; t < count; t++) {
     const whole = editor.lines[first + t] ?? "";
     let curr = whole;
     spaces.push(0);
-    if (useFormatOptions) {
+    if (removeComments) {
       const skipped = skipComment(curr, t > 0 && prevWasComment, insertSpace);
       curr = skipped.rest;
       prevWasComment = skipped.isComment;
@@ -1065,14 +1075,29 @@ export function doJoin(
         sumsize !== 0 &&
         endcurr1 !== "\t"
       ) {
-        if (endcurr1 !== " ") spaces[t] = 1;
+        // No space after a line that ends in one.
+        let n = 0;
+        if (endcurr1 === " ") endcurr1 = endcurr2;
+        else n++;
+        // 'joinspaces' adds one after the end of a sentence.
+        if (
+          editor.options.joinspaces &&
+          (endcurr1 === "." || endcurr1 === "?" || endcurr1 === "!")
+        )
+          n++;
+        spaces[t] = n;
       }
     }
     parts.push(curr);
     removed.push(whole.length - curr.length - (spaces[t] ?? 0));
     sumsize += curr.length + (spaces[t] ?? 0);
     endcurr1 = "";
-    if (insertSpace && curr.length > 0) endcurr1 = charAt(curr, lastCol(curr));
+    endcurr2 = "";
+    if (insertSpace && curr.length > 0) {
+      const end = lastCol(curr);
+      endcurr1 = charAt(curr, end);
+      if (end > 0) endcurr2 = charAt(curr, prevCol(curr, end));
+    }
   }
   const joined = parts
     .map((part, t) => " ".repeat(spaces[t] ?? 0) + part)
@@ -1086,7 +1111,8 @@ export function doJoin(
     offset -= byteLength(parts[t] ?? "") + (spaces[t] ?? 0);
     editor.moveMarks(first + t, 0, -t, offset - gone, gone);
   }
-  editor.setText(joined, first);
+  // Neovim's `changed_lines` starts the change after the last part.
+  editor.setText(joined, first, last.length);
   editor.cursor.line = first + 1;
   delLines(editor, count - 1, false);
   editor.cursor.line = first;
@@ -1113,19 +1139,20 @@ interface PutArea {
 }
 
 /**
- * `p` and `P`: Neovim's `do_put` for the unnamed register, or over a Visual
- * selection that was just deleted. An empty register is an error, which
- * flushes keys waiting to be replayed.
+ * `p` and `P`: Neovim's `do_put` for the register `regname` (see
+ * `putRegister`), or over a Visual selection that was just deleted. An empty
+ * register is an error, which flushes keys waiting to be replayed.
  */
 export function doPut(
   editor: Editor,
   forward: boolean,
   count: number,
   visual: VisualPut | null = null,
+  regname: string | null = null,
 ): PutArea {
   const cursor = editor.cursor;
   editor.uSave(cursor.line + 1, cursor.line + 2);
-  const register = visual ? visual.register : putRegister(editor);
+  const register = visual ? visual.register : putRegister(editor, regname);
   if (!register || register.lines.length === 0) {
     editor.beepFlush();
     return { start: { ...cursor }, end: { ...cursor } };
@@ -1283,7 +1310,9 @@ function putBlock(
   let end: Position = { ...cursor };
   register.lines.forEach((put, i) => {
     const line = first + i;
-    if (line >= editor.lineCount) editor.insertLines(line, [""]);
+    // Lines added past the end move no marks, not even stale ones there.
+    if (line >= editor.lineCount)
+      editor.insertLines(line, [""], Number.POSITIVE_INFINITY);
     const text = editor.lines[line] ?? "";
     let at = 0;
     let width = 0;
@@ -1614,6 +1643,12 @@ export function replaceChars(
     end = nextCol(text, end);
   }
   editor.uSaveCursor();
+  // Neovim replaces each character in Replace mode, which pushes the old
+  // ones onto the replace stack and leaves them there.
+  const stack = [...editor.replaceStack];
+  for (let col = cursor.col; col < end; col = nextCol(text, col))
+    stack.push(null, charAt(text, col));
+  editor.replaceStack = stack;
   editor.setText(
     text.slice(0, cursor.col) + ch.repeat(count) + text.slice(end),
   );

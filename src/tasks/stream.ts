@@ -1,45 +1,109 @@
 /**
- * The task stream: move, select and edit tasks for the selected groups, one
- * group's turn after another. Movement groups make move tasks, the visual
- * groups select tasks and edits made through a selection, and the others
- * edit tasks. Edits change the text the following tasks work on. The text
- * switches every few tasks.
+ * The task stream: move, trip, select and edit tasks for the selected
+ * groups, one group's turn after another. Movement groups make move tasks,
+ * except that marks make round trips; the visual groups make select tasks and
+ * edits made through a selection; and the others make edit tasks, with makers
+ * of their own for registers and macros. Edits change the text the following
+ * tasks work on. The text switches every few tasks.
  *
  * Each task starts where the last one's hint ends, so the stream can run
  * ahead of the person typing.
  */
 import { CORPUS, type Snippet } from "@/content/corpus";
-import { allowedCommands, group, type GroupId } from "@/skills/catalog";
-import { EditSolver, moveStep, type EditPlan } from "@/solver/edit";
-import { placedCursor, solveMove } from "@/solver/movement";
+import { LONG_CORPUS } from "@/content/long";
+import { snippetLanguage } from "@/content/snippets";
+import {
+  allowedCommands,
+  flavorGroups,
+  group,
+  type GroupId,
+} from "@/skills/catalog";
+import type { TextCache } from "@/solver/cache";
+import {
+  EditSolver,
+  movementCache,
+  moveStep,
+  type EditPlan,
+} from "@/solver/edit";
+import {
+  movementCommands,
+  placedCursor,
+  solveMove,
+  type MovementSolver,
+} from "@/solver/movement";
 import { SelectionSolver } from "@/solver/selection";
-import type { Position } from "@/vim";
+import {
+  createState,
+  step,
+  type EditorOptions,
+  type Flavor,
+  type NormalCommand,
+  type Position,
+} from "@/vim";
 import { EditMaker, OPERATOR_GROUPS, idleGroups, isMovement } from "./edit";
 import {
   FocusCycle,
   MAX_KEYS,
-  PRACTICE_OPTIONS,
   TASKS_PER_TEXT,
   fittingSnippets,
   pickTarget,
+  practiceOptions,
   randomStart,
 } from "./movement";
 import { pick, shuffle, type Random } from "./random";
-import { NoTaskError, targetLines, type Task } from "./task";
+import {
+  NoTaskError,
+  startEditor,
+  targetLines,
+  type Task,
+  type TaskStart,
+  type TripTask,
+} from "./task";
+import { MacroMaker } from "./macro";
+import { RegisterMaker } from "./registers";
+import { TripMaker, addLeg, type Leg } from "./trip";
 import { VisualMaker, normalCursor } from "./visual";
 
-/** Where the stream is: a text, as edited so far, and the cursor on it. */
+/**
+ * Where the stream is: a text, as edited so far, the cursor on it and the
+ * first line in the window.
+ */
 interface Place {
   readonly snippet: Snippet;
   readonly lines: readonly string[];
   readonly cursor: Position;
+  readonly topline: number;
 }
 
-/** The groups that make tasks: the selected ones minus any left idle. */
-export function workingGroups(groups: readonly GroupId[]): GroupId[] {
+/** A text as the stream comes to it, with the cursor somewhere on it. */
+function arrive(snippet: Snippet, random: Random, flavor: Flavor): Place {
+  const cursor = randomStart(snippet.lines, random);
+  const options = practiceOptions(flavor, snippet.language);
+  const state = createState(snippet.lines, cursor, options);
+  return { snippet, lines: snippet.lines, cursor, topline: state.view.topline };
+}
+
+/**
+ * The groups that make tasks: the selected ones the flavor has, minus any
+ * left idle.
+ */
+export function workingGroups(
+  groups: readonly GroupId[],
+  flavor: Flavor = "neovim",
+): GroupId[] {
   for (const g of groups) group(g);
-  const idle = idleGroups(groups);
-  return groups.filter((g) => !idle.includes(g));
+  const usable = flavorGroups(groups, flavor);
+  const idle = idleGroups(usable);
+  return usable.filter((g) => !idle.includes(g));
+}
+
+/**
+ * The texts tasks are made on: long ones that scroll when the screen
+ * commands are practiced, for every group's tasks then, and otherwise short
+ * ones the window shows whole.
+ */
+function corpusFor(working: readonly GroupId[]): readonly Snippet[] {
+  return working.includes("screen-scrolling") ? LONG_CORPUS : CORPUS;
 }
 
 interface Solvers {
@@ -47,40 +111,109 @@ interface Solvers {
   readonly selections: SelectionSolver;
 }
 
-let shared: (Solvers & { readonly key: string }) | null = null;
+let shared: {
+  readonly key: string;
+  readonly solvers: Map<string, Solvers>;
+  /**
+   * Movement solvers by the commands they use, shared by the languages:
+   * movement does not depend on how a language comments.
+   */
+  readonly movers: Map<string, TextCache<MovementSolver>>;
+} | null = null;
+
+/** The shared movement cache for a set of allowed commands. */
+function sharedMovers(
+  allowed: ReadonlySet<NormalCommand>,
+  options: EditorOptions,
+): TextCache<MovementSolver> {
+  if (!shared) throw new Error("No solvers yet");
+  const key = movementCommands(allowed).sort().join(",");
+  let movers = shared.movers.get(key);
+  if (!movers) {
+    movers = movementCache(allowed, options);
+    shared.movers.set(key, movers);
+  }
+  return movers;
+}
 
 /**
- * The solvers for a set of groups. Kept between streams, so the next test
- * with the same skills, and re-solves, reuse what they learned of each text.
+ * The solvers for a set of groups, in one flavor, for texts of one
+ * language. Kept between streams, so the next test with the same skills,
+ * and re-solves, reuse what they learned of each text.
  */
-function solversFor(groups: readonly GroupId[]): Solvers {
-  const key = [...groups].sort().join(",");
-  if (shared?.key !== key) {
-    const allowed = allowedCommands(groups);
-    const edits = new EditSolver(allowed, PRACTICE_OPTIONS);
-    const selections = new SelectionSolver(edits, allowed, PRACTICE_OPTIONS);
-    shared = { key, edits, selections };
-  }
-  return shared;
+function solversFor(
+  groups: readonly GroupId[],
+  flavor: Flavor,
+  language: string,
+): Solvers {
+  const usable = flavorGroups(groups, flavor);
+  const key = `${flavor}:${[...usable].sort().join(",")}`;
+  if (shared?.key !== key)
+    shared = { key, solvers: new Map(), movers: new Map() };
+  const options = practiceOptions(flavor, language);
+  // Texts of languages that comment alike share solvers.
+  const found = shared.solvers.get(options.commentstring);
+  if (found) return found;
+  const allowed = allowedCommands(usable);
+  const edits = new EditSolver(
+    allowed,
+    options,
+    sharedMovers(allowed, options),
+  );
+  const selections = new SelectionSolver(edits, allowed, options);
+  const solvers = { edits, selections };
+  shared.solvers.set(options.commentstring, solvers);
+  return solvers;
+}
+
+/** The task makers for texts of one language. */
+interface Makers {
+  readonly solver: EditSolver;
+  readonly edits: EditMaker;
+  readonly visual: VisualMaker;
+  readonly trips: TripMaker;
+  readonly macros: MacroMaker;
+  /** Named register and insert-mode put tasks. */
+  readonly registers: RegisterMaker;
 }
 
 /** Makes one task at a place, trying the groups in turn order. */
 class TaskMaker {
-  private readonly solver: EditSolver;
-  private readonly edits: EditMaker;
-  private readonly visual: VisualMaker;
+  private readonly groups: readonly GroupId[];
+  private readonly makers = new Map<string, Makers>();
   /** An operator can take the text objects, rather than a selection. */
   private readonly operator: boolean;
 
   constructor(
     groups: readonly GroupId[],
     private readonly random: Random,
+    private readonly flavor: Flavor,
   ) {
-    const { edits, selections } = solversFor(groups);
-    this.solver = edits;
-    this.edits = new EditMaker(groups, edits, random);
-    this.visual = new VisualMaker(groups, selections, random);
-    this.operator = OPERATOR_GROUPS.some((g) => groups.includes(g));
+    this.groups = flavorGroups(groups, flavor);
+    this.operator = OPERATOR_GROUPS.some((g) => this.groups.includes(g));
+  }
+
+  private makersFor(language: string): Makers {
+    const { edits, selections } = solversFor(
+      this.groups,
+      this.flavor,
+      language,
+    );
+    const key = edits.options?.commentstring ?? "";
+    let makers = this.makers.get(key);
+    if (!makers) {
+      const allowed = allowedCommands(this.groups);
+      makers = {
+        solver: edits,
+        edits: new EditMaker(this.groups, edits, this.random),
+        visual: new VisualMaker(this.groups, selections, this.random),
+        trips: new TripMaker(allowed, selections.options, this.random),
+        macros: new MacroMaker(allowed, edits, this.random),
+        registers: new RegisterMaker(allowed, edits, this.random),
+      };
+      this.makers.set(key, makers);
+    }
+    return makers;
   }
 
   private isVisual(id: GroupId): boolean {
@@ -99,16 +232,38 @@ class TaskMaker {
     order: readonly GroupId[],
     used: ReadonlySet<string>,
   ): Task | null {
-    const { snippet, lines, cursor } = place;
+    const { snippet, lines, cursor, topline } = place;
+    const makers = this.makersFor(snippet.language);
     const moves = order.filter(isMovement);
     for (const focus of order) {
-      const common = { snippetId: snippet.id, lines, start: cursor };
+      const common = { snippetId: snippet.id, lines, start: cursor, topline };
+      const built =
+        focus === "macros" || focus === "neovim-mappings"
+          ? () => makers.macros.make(snippet, lines, cursor)
+          : focus === "named-registers"
+            ? () => makers.registers.registers(lines, cursor)
+            : focus === "insert-put"
+              ? () => makers.registers.insertPut(snippet, lines, cursor)
+              : null;
+      if (built) {
+        const task = built();
+        if (task) return { ...common, ...task };
+        continue;
+      }
+      if (focus === "marks-jumplist") {
+        const trip = makers.trips.make(makers.solver.movement(lines), lines, {
+          ...cursor,
+          topline,
+        });
+        if (trip) return { ...common, ...trip };
+        continue;
+      }
       if (isMovement(focus)) {
         // Move tasks favor the focus, then the other movement groups.
         const found = pickTarget(
-          this.solver.movement(lines),
+          makers.solver.movement(lines),
           lines,
-          cursor,
+          { ...cursor, topline },
           [focus, ...moves.filter((g) => g !== focus)],
           used,
           this.random,
@@ -116,7 +271,7 @@ class TaskMaker {
         if (found) return { ...common, ...found };
         continue;
       }
-      const maker = this.isVisual(focus) ? this.visual : this.edits;
+      const maker = this.isVisual(focus) ? makers.visual : makers.edits;
       const task = maker.make(snippet, lines, cursor, focus);
       if (task) return { ...common, ...task };
     }
@@ -135,13 +290,13 @@ export class TaskStream {
   constructor(
     groups: readonly GroupId[],
     private readonly random: Random,
-    corpus: readonly Snippet[] = CORPUS,
+    private readonly flavor: Flavor = "neovim",
   ) {
-    const working = workingGroups(groups);
+    const working = workingGroups(groups, flavor);
     if (working.length === 0) throw new NoTaskError();
-    this.maker = new TaskMaker(groups, random);
+    this.maker = new TaskMaker(groups, random, flavor);
     this.focus = new FocusCycle(working, random);
-    this.snippets = fittingSnippets(working, corpus);
+    this.snippets = fittingSnippets(working, corpusFor(working));
   }
 
   private switchText(): Place {
@@ -152,11 +307,7 @@ export class TaskStream {
       others.length > 0 ? others : this.snippets,
     );
     this.onText = 0;
-    return {
-      snippet,
-      lines: snippet.lines,
-      cursor: randomStart(snippet.lines, this.random),
-    };
+    return arrive(snippet, this.random, this.flavor);
   }
 
   next(): Task {
@@ -171,7 +322,7 @@ export class TaskStream {
         this.onText = TASKS_PER_TEXT;
         continue;
       }
-      this.place = { ...this.place, ...after(task) };
+      this.place = { ...this.place, ...after(task, this.flavor) };
       this.onText++;
       return task;
     }
@@ -194,19 +345,42 @@ export interface Resolved {
 export function resolveTask(
   groups: readonly GroupId[],
   task: Task,
-  from: Position,
+  from: TaskStart,
+  flavor: Flavor = "neovim",
 ): Resolved | null {
-  const { edits, selections } = solversFor(groups);
+  const { edits, selections } = solversFor(
+    groups,
+    flavor,
+    snippetLanguage(task.snippetId),
+  );
   const movement = edits.movement(task.lines);
   const cursor = placedCursor(from.line, from.col);
+  if (task.kind === "trip") {
+    const allowed = allowedCommands(flavorGroups(groups, flavor));
+    return resolveTrip(movement, allowed, task, from, flavor);
+  }
   if (task.kind === "move") {
-    const plan = solveMove(movement, cursor, task.target, MAX_KEYS + 4);
+    const windowed = placedCursor(from.line, from.col, from.topline);
+    const plan = solveMove(movement, windowed, task.target, MAX_KEYS + 4);
     if (!plan) return null;
     return {
       hint: plan.steps.map(moveStep),
       optimal: plan.keystrokes,
       groups: [...new Set(plan.steps.map((s) => s.group))],
       end: task.target,
+    };
+  }
+  if (task.kind === "edit" && task.fixed) {
+    // A built hint: the way to where its built part starts, then that.
+    const { anchor, steps } = task.fixed;
+    const way = solveMove(movement, cursor, anchor, MAX_KEYS + 4);
+    if (!way) return null;
+    const hint = [...way.steps.map(moveStep), ...steps];
+    return {
+      hint,
+      optimal: hint.reduce((n, s) => n + s.keys.length, 0),
+      groups: [...new Set(hint.flatMap((s) => s.groups))],
+      end: task.end,
     };
   }
   // Going to the planned start and typing the hint is one way; the best
@@ -226,6 +400,7 @@ export function resolveTask(
       maxKeys,
     });
   } else {
+    if (task.shape === "fixed") return null;
     plan = edits.solve(edits.startState(task.lines, cursor), task.target, {
       maxKeys,
       shape: task.shape,
@@ -241,9 +416,55 @@ export function resolveTask(
   };
 }
 
-/** The text and cursor a task leaves when solved as its hint does. */
-function after(task: Task): { lines: readonly string[]; cursor: Position } {
-  return { lines: targetLines(task), cursor: task.end };
+/**
+ * A trip solved again from `from`: the best way to each target in turn,
+ * with marks where they still lead there. They lead back to `from`, which
+ * may not be where the trip was made to start.
+ */
+function resolveTrip(
+  movement: MovementSolver,
+  allowed: ReadonlySet<NormalCommand>,
+  task: TripTask,
+  from: TaskStart,
+  flavor: Flavor,
+): Resolved | null {
+  const options = practiceOptions(flavor, snippetLanguage(task.snippetId));
+  const begin = createState(task.lines, from, options, from.topline);
+  let legs: readonly Leg[] = [];
+  for (const target of task.targets) {
+    const more = addLeg(movement, allowed, begin, legs, target, MAX_KEYS + 4);
+    if (!more) return null;
+    legs = more;
+  }
+  const steps = legs.flatMap((leg) => leg.steps);
+  return {
+    hint: steps,
+    optimal: steps.reduce((n, s) => n + s.keys.length, 0),
+    groups: [...new Set(steps.flatMap((s) => s.groups))],
+    end: task.targets[task.targets.length - 1] ?? task.end,
+  };
+}
+
+/**
+ * The text, cursor and window a task leaves when solved as its hint does.
+ * The window is where the hint, typed, leaves it.
+ */
+function after(
+  task: Task,
+  flavor: Flavor,
+): {
+  lines: readonly string[];
+  cursor: Position;
+  topline: number;
+} {
+  let state = startEditor(task, flavor);
+  for (const s of task.hint)
+    for (const key of s.keys) state = step(state, key).state;
+  return {
+    lines: targetLines(task),
+    cursor: task.end,
+    topline: state.view.topline,
+  };
 }
 
 /**
@@ -254,18 +475,15 @@ export function taskDocument(
   groups: readonly GroupId[],
   count: number,
   random: Random,
-  corpus: readonly Snippet[] = CORPUS,
+  flavor: Flavor = "neovim",
 ): Task[] {
-  const working = workingGroups(groups);
+  const working = workingGroups(groups, flavor);
   if (working.length === 0) throw new NoTaskError();
-  const maker = new TaskMaker(groups, random);
+  const maker = new TaskMaker(groups, random, flavor);
   const focus = new FocusCycle(working, random);
-  for (const snippet of shuffle(random, fittingSnippets(working, corpus))) {
-    let place: Place = {
-      snippet,
-      lines: snippet.lines,
-      cursor: randomStart(snippet.lines, random),
-    };
+  const texts = fittingSnippets(working, corpusFor(working));
+  for (const snippet of shuffle(random, texts)) {
+    let place = arrive(snippet, random, flavor);
     const used = new Set<string>([`${place.cursor.line}:${place.cursor.col}`]);
     const tasks: Task[] = [];
     while (tasks.length < count) {
@@ -275,7 +493,7 @@ export function taskDocument(
       // An edit moves the text under the cells used so far.
       if (task.kind === "edit") used.clear();
       used.add(`${task.end.line}:${task.end.col}`);
-      place = { ...place, ...after(task) };
+      place = { ...place, ...after(task, flavor) };
     }
     if (tasks.length === count) return tasks;
   }

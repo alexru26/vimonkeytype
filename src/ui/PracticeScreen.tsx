@@ -90,6 +90,7 @@ export function PracticeScreen() {
         <SkillPicker
           category={category}
           selected={settings.groups}
+          flavor={settings.flavor}
           onChange={(groups) => change({ groups })}
           onClose={closePicker}
         />

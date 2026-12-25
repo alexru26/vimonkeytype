@@ -3,14 +3,15 @@
  * editor, finished tasks are recorded, and the test ends by time or goal.
  *
  * Each task gets a fresh editor on its text (no undo history, registers or
- * change to repeat from earlier tasks) in normal mode, with the cursor where
- * the last task left it. When that is not where the task was made to start,
- * the task is solved again from there (see `resolve`). Only a task that
- * starts with a selection to fix always starts the same.
+ * change to repeat from earlier tasks) in normal mode, with the cursor and
+ * the window where the last task left them. When that is not where the task
+ * was made to start, the task is solved again from there (see `resolved`).
+ * Only a task that starts with a selection to fix always starts the same.
  */
 import {
   COMMANDS,
   allowedCommands,
+  flavorGroups,
   group,
   type GroupId,
 } from "@/skills/catalog";
@@ -21,15 +22,16 @@ import {
   sameSelection,
   selectionOf,
   step,
-  withSelection,
   type EditorState,
+  type Flavor,
   type Key,
   type NormalCommand,
   type Position,
 } from "@/vim";
-import { PRACTICE_OPTIONS } from "./movement";
+import { snippetLanguage } from "@/content/snippets";
+import { practiceOptions } from "./movement";
 import type { Resolved } from "./stream";
-import { targetLines, type Task } from "./task";
+import { startEditor, targetLines, type Task, type TaskStart } from "./task";
 
 export const TIME_PRESETS = [15, 30, 60, 120] as const;
 export const GOAL_PRESETS = [10, 25, 50] as const;
@@ -94,6 +96,8 @@ export interface Session {
   readonly test: TestConfig;
   readonly groups: readonly GroupId[];
   readonly hints: boolean;
+  /** Which editor's defaults the practice editor has. */
+  readonly flavor: Flavor;
   readonly phase: Phase;
   /** Tasks received so far; `index` is the current one. */
   readonly tasks: readonly Task[];
@@ -106,6 +110,8 @@ export interface Session {
   /** Keys typed on the current task. */
   readonly taskKeys: number;
   readonly taskMistakes: number;
+  /** How many of a trip's targets the cursor has visited, in order. */
+  readonly visited: number;
   readonly settled: Settled | null;
   readonly records: readonly TaskRecord[];
   readonly mistakes: number;
@@ -113,8 +119,8 @@ export interface Session {
   readonly mistakeSerial: number;
   readonly blocked: BlockedNotice | null;
   /**
-   * Tasks started from another cursor than they were made for, waiting to
-   * be solved again from there. Their hints are stale meanwhile.
+   * Tasks started from another cursor or window than they were made for,
+   * waiting to be solved again from there. Their hints are stale meanwhile.
    */
   readonly resolving: readonly Resolving[];
 }
@@ -122,18 +128,20 @@ export interface Session {
 /** A task to solve again from where it really started. */
 export interface Resolving {
   readonly index: number;
-  readonly from: Position;
+  readonly from: TaskStart;
 }
 
 export function newSession(
   test: TestConfig,
   groups: readonly GroupId[],
   hints: boolean,
+  flavor: Flavor = "neovim",
 ): Session {
   return {
     test,
     groups,
     hints,
+    flavor,
     phase: "loading",
     tasks: [],
     index: 0,
@@ -143,6 +151,7 @@ export function newSession(
     endedAt: null,
     taskKeys: 0,
     taskMistakes: 0,
+    visited: 0,
     settled: null,
     records: [],
     mistakes: 0,
@@ -168,19 +177,27 @@ export function goalCount(test: TestConfig): number | null {
 
 /**
  * The editor at the start of `task`: nothing remembered from earlier tasks,
- * and the cursor where the last task left it on the same text, or on the
- * task's start on a new one.
+ * and the cursor and window where the last task left them on the same text,
+ * or as the task starts on a new one.
  */
-function editorFor(task: Task, previous: EditorState | null): EditorState {
-  if (task.kind === "select" && task.from) {
-    const placed = createState(task.lines, task.start, PRACTICE_OPTIONS);
-    return withSelection(placed, task.from);
-  }
-  const cursor =
-    previous && sameLines(previous.lines, task.lines)
-      ? previous.cursor
-      : task.start;
-  return createState(task.lines, cursor, PRACTICE_OPTIONS);
+function editorFor(
+  task: Task,
+  previous: EditorState | null,
+  flavor: Flavor,
+): EditorState {
+  const selected = task.kind === "select" && task.from !== null;
+  if (selected || !previous || !sameLines(previous.lines, task.lines))
+    return startEditor(task, flavor);
+  return createState(
+    task.lines,
+    previous.cursor,
+    practiceOptions(flavor, snippetLanguage(task.snippetId)),
+    previous.view.topline,
+  );
+}
+
+function sameStart(a: TaskStart, task: Task): boolean {
+  return samePosition(a, task.start) && a.topline === task.topline;
 }
 
 /** Whether `key` runs undo or redo in `editor`, rather than a change. */
@@ -196,8 +213,8 @@ function samePosition(a: Position, b: Position): boolean {
   return a.line === b.line && a.col === b.col;
 }
 
-/** Whether `editor` has done what `task` asks. */
-function isDone(task: Task, editor: EditorState): boolean {
+/** Whether `editor` has done what `task` asks, `visited` trip targets on. */
+function isDone(task: Task, editor: EditorState, visited = 0): boolean {
   if (editor.pending.length > 0) return false;
   if (task.kind === "select") {
     const selection = selectionOf(editor);
@@ -210,6 +227,7 @@ function isDone(task: Task, editor: EditorState): boolean {
   }
   if (editor.mode !== "normal") return false;
   if (task.kind === "edit") return sameLines(editor.lines, task.target);
+  if (task.kind === "trip") return visited >= task.targets.length;
   return (
     samePosition(editor.cursor, task.target) &&
     sameLines(editor.lines, task.lines)
@@ -219,19 +237,24 @@ function isDone(task: Task, editor: EditorState): boolean {
 /**
  * Makes the task at `session.index` current, from the editor the last one
  * left, which ends any selection. A move task whose target the cursor is
- * already on is skipped.
+ * already on is skipped, and so is such a first target of a trip.
  */
 function begin(session: Session, previous: EditorState | null): Session {
   let index = session.index;
   for (;;) {
     const task = session.tasks[index];
     if (!task) return { ...session, index };
-    const editor = editorFor(task, previous);
+    const editor = editorFor(task, previous, session.flavor);
     if (task.kind === "move" && isDone(task, editor)) {
       index++;
       continue;
     }
-    const from = editor.cursor;
+    const from: TaskStart = {
+      line: editor.cursor.line,
+      col: editor.cursor.col,
+      topline: editor.view.topline,
+    };
+    const first = task.kind === "trip" ? task.targets[0] : undefined;
     return {
       ...session,
       index,
@@ -239,12 +262,10 @@ function begin(session: Session, previous: EditorState | null): Session {
       settled: startSettled(task),
       taskKeys: 0,
       taskMistakes: 0,
-      resolving: samePosition(from, task.start)
+      visited: first && samePosition(editor.cursor, first) ? 1 : 0,
+      resolving: sameStart(from, task)
         ? session.resolving
-        : [
-            ...session.resolving,
-            { index, from: { line: from.line, col: from.col } },
-          ],
+        : [...session.resolving, { index, from }],
     };
   }
 }
@@ -272,11 +293,14 @@ export function addTasks(session: Session, tasks: readonly Task[]): Session {
 export function resolved(
   session: Session,
   index: number,
-  from: Position,
+  from: TaskStart,
   result: Resolved | null,
 ): Session {
   const waiting = session.resolving.find(
-    (r) => r.index === index && samePosition(r.from, from),
+    (r) =>
+      r.index === index &&
+      samePosition(r.from, from) &&
+      r.from.topline === from.topline,
   );
   if (!waiting) return session;
   const cleared = {
@@ -286,7 +310,8 @@ export function resolved(
   const task = session.tasks[index];
   if (!result || !task) return cleared;
   const tasks = [...session.tasks];
-  tasks[index] = { ...task, start: from, ...result };
+  const start = { line: from.line, col: from.col };
+  tasks[index] = { ...task, start, topline: from.topline, ...result };
   const records = session.records.map((r) =>
     r.task === index
       ? { ...r, optimal: result.optimal, groups: result.groups }
@@ -322,7 +347,7 @@ export function pressKey(session: Session, key: Key, now: number): Session {
   const running: Session = starting
     ? { ...ticked, phase: "running", startedAt: now, taskStartedAt: now }
     : ticked;
-  const allowed = allowedCommands(running.groups);
+  const allowed = allowedCommands(flavorGroups(running.groups, running.flavor));
   const result = step(running.editor ?? ticked.editor, key, (c) =>
     allowed.has(c),
   );
@@ -335,7 +360,7 @@ export function pressKey(session: Session, key: Key, now: number): Session {
       }
     : running.blocked;
   // A mistake is a complete change that leaves the text further from what
-  // the task wants; in a move or select task, that is any change. Undo and
+  // the task wants; in any but an edit task, that is any change. Undo and
   // redo only step back and forth through changes already counted, and text
   // taken out for a put to bring back elsewhere is on its way to the target.
   let settled = running.settled ?? startSettled(task);
@@ -360,17 +385,28 @@ export function pressKey(session: Session, key: Key, now: number): Session {
       );
     settled = { lines: editor.lines, distance };
   }
+  // A trip's next target counts once the cursor rests on it.
+  const next = task.kind === "trip" ? task.targets[running.visited] : null;
+  const visited =
+    next &&
+    editor.mode === "normal" &&
+    editor.pending.length === 0 &&
+    samePosition(editor.cursor, next) &&
+    sameLines(editor.lines, task.lines)
+      ? running.visited + 1
+      : running.visited;
   const after: Session = {
     ...running,
     editor,
     blocked,
     settled,
+    visited,
     taskKeys: running.taskKeys + 1,
     taskMistakes: running.taskMistakes + (mistake ? 1 : 0),
     mistakes: running.mistakes + (mistake ? 1 : 0),
     mistakeSerial: running.mistakeSerial + (mistake ? 1 : 0),
   };
-  if (!isDone(task, editor)) return after;
+  if (!isDone(task, editor, visited)) return after;
 
   const record: TaskRecord = {
     task: after.index,
@@ -389,6 +425,7 @@ export function pressKey(session: Session, key: Key, now: number): Session {
     index: after.index + 1,
     taskKeys: 0,
     taskMistakes: 0,
+    visited: 0,
     taskStartedAt: now,
   };
   if (goal !== null && records.length >= goal) return finish(completed, now);

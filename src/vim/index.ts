@@ -1,9 +1,18 @@
 /**
- * A vim engine that follows Neovim's default behavior, apart from the indent
- * options a state is created with. States are immutable: `feed` returns a
- * new state and never changes the one it was given.
+ * A vim engine that follows the default behavior of Neovim, or of Vim with
+ * the `vim` flavor (see `Flavor`), apart from the options a state is created
+ * with. States are immutable: `feed` returns a new state and never changes
+ * the one it was given.
  */
-import { Editor, NEOVIM_OPTIONS, createState, isVisualMode } from "./editor";
+import {
+  Editor,
+  NEOVIM_OPTIONS,
+  VIM_OPTIONS,
+  cleanJumplist,
+  createState,
+  flavorOptions,
+  isVisualMode,
+} from "./editor";
 import { insertKey } from "./insert";
 import { parseKeys, type Key } from "./keys";
 import {
@@ -12,7 +21,8 @@ import {
   type CommandFilter,
   type NormalCommand,
 } from "./commands";
-import { normalKey } from "./normal";
+import { anyKey, parseContext, runStuffed } from "./normal";
+import { insertCheck, updateTopline, validateCursor } from "./screen";
 import type { EditorState } from "./state";
 
 const INSERT_KEY_SET = new Set<string>(INSERT_KEYS);
@@ -28,7 +38,7 @@ export interface StepResult {
  * Visual mode commands, text objects, and the insert-mode keys in
  * `INSERT_KEYS`.
  * Counts, `<Esc>`, typing and `<BS>` in insert mode are never filtered, and
- * neither are the keys `.` replays.
+ * neither are the keys `.` or a macro replays.
  */
 export function step(
   state: EditorState,
@@ -36,18 +46,47 @@ export function step(
   allows?: CommandFilter,
 ): StepResult {
   const editor = new Editor(state);
+  editor.message = null;
   let blocked: NormalCommand | null = null;
+  // Neovim records the keys as typed, before mappings and commands.
+  if (editor.recording !== null)
+    editor.recording = {
+      ...editor.recording,
+      keys: [...editor.recording.keys, key],
+    };
   if (editor.inserting) {
     const insertCommand = `i_${key}`;
+    // A register name after `<C-r>` is no command of its own.
     if (
       allows &&
+      editor.insert?.ctrlR === null &&
       INSERT_KEY_SET.has(insertCommand) &&
       !allows(insertCommand as NormalCommand)
     )
       blocked = insertCommand as NormalCommand;
     else insertKey(editor, key);
   } else {
-    blocked = normalKey(editor, key, allows);
+    blocked = anyKey(editor, key, allows);
+  }
+  // A blocked command never ran, so a macro being recorded leaves it out:
+  // the keys typed for it so far and this one.
+  if (blocked && editor.recording !== null) {
+    const typed = editor.inserting ? 1 : state.pending.length + 1;
+    const keys = editor.recording.keys;
+    editor.recording = {
+      ...editor.recording,
+      keys: keys.slice(0, Math.max(0, keys.length - typed)),
+    };
+  }
+  runStuffed(editor);
+  editor.executing = false;
+  // Neovim's `normal_check` and `insert_check` show the cursor before the
+  // next key, except while typing the text of a counted insert. The command
+  // line keeps the window as it was (see `incsearch` for its view).
+  if (editor.insert) insertCheck(editor);
+  else if (editor.mode !== "cmdline") {
+    updateTopline(editor);
+    validateCursor(editor);
   }
   return { state: editor.toState(), blocked };
 }
@@ -55,7 +94,7 @@ export function step(
 /** True while an operator waits for its motion, as after `d` or `c2`. */
 export function operatorPending(state: EditorState): boolean {
   if (state.mode !== "normal" || state.pending.length === 0) return false;
-  const result = parseNormal(state.pending);
+  const result = parseNormal(state.pending, parseContext(state));
   return result.status === "incomplete" && result.operator;
 }
 
@@ -69,7 +108,14 @@ export function feedKeys(state: EditorState, notation: string): EditorState {
   return parseKeys(notation).reduce(feed, state);
 }
 
-export { NEOVIM_OPTIONS, createState, isVisualMode };
+export {
+  NEOVIM_OPTIONS,
+  VIM_OPTIONS,
+  cleanJumplist,
+  createState,
+  flavorOptions,
+  isVisualMode,
+};
 export { formatKeys, isPrintable, parseKeys, type Key } from "./keys";
 export {
   INSERT_KEYS,
@@ -95,6 +141,7 @@ export {
 export type {
   EditorOptions,
   EditorState,
+  Flavor,
   Mode,
   Position,
   Register,
@@ -112,3 +159,9 @@ export {
   type Selection,
 } from "./selection";
 export { MAXCOL } from "./text";
+export {
+  incsearch,
+  searchHighlights,
+  type IncsearchMatch,
+  type LineMatches,
+} from "./search";

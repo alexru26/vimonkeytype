@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { attach } from "neovim";
+import { flavorOptions, type EditorOptions } from "@/vim";
 import {
+  MARK_NAMES,
   REGISTER_NAMES,
   type EditorCase,
   type EditorDriver,
@@ -10,16 +12,30 @@ import {
 } from "./editor-driver";
 
 /**
- * Loads matchit's autoload script, as in a session where `%` was already
- * used (the first load resets the cursor's desired column), sets any given
- * indent options, fills the buffer with `undolevels=-1`, so the setup itself
+ * Sets the window size and options, removes Neovim's default mappings for
+ * Vim flavor, loads matchit's autoload script for Neovim flavor, as in a
+ * session where `%` was already used (the first load resets the cursor's
+ * desired column), fills the buffer with `undolevels=-1`, so the setup itself
  * cannot be undone by `u`, then places the cursor.
  */
 const SETUP_LUA = `
-local lines, row, byte_col, options = ...
-vim.cmd.runtime("autoload/matchit.vim")
+local lines, row, byte_col, options, vim_flavor = ...
+vim.o.lines = options.height + 2
 for name, value in pairs(options) do
-  vim.bo[name] = value
+  if name ~= "height" then
+    vim.o[name] = value
+  end
+end
+if vim_flavor then
+  for _, map in ipairs({
+    { "n", "Y" }, { "i", "<C-W>" }, { "n", "gc" }, { "x", "gc" },
+    { "o", "gc" }, { "n", "gcc" }, { "x", "*" }, { "x", "#" },
+    { "x", "@" }, { "x", "Q" }, { "n", "&" }, { "n", "<C-L>" },
+  }) do
+    pcall(vim.keymap.del, map[1], map[2])
+  end
+else
+  vim.cmd.runtime("autoload/matchit.vim")
 end
 vim.bo.undolevels = -1
 vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
@@ -28,8 +44,12 @@ vim.api.nvim_win_set_cursor(0, { row + 1, byte_col })
 `;
 
 const READ_STATE_LUA = `
-local names = ...
 local cursor = vim.api.nvim_win_get_cursor(0)
+local names, mark_names = ...
+local marks = {}
+for _, c in ipairs(mark_names) do
+  marks[c] = vim.fn.getpos("'" .. c)
+end
 local registers = {}
 for _, name in ipairs(names) do
   registers[name] = {
@@ -44,6 +64,20 @@ return {
   mode = vim.api.nvim_get_mode().mode,
   visual = vim.fn.getpos("v"),
   registers = registers,
+  marks = marks,
+  pcmark = vim.fn.getpos("''"),
+  jumplist = vim.fn.getjumplist(),
+  topline = vim.fn.winsaveview().topline,
+  scroll = vim.wo.scroll,
+  search = {
+    pattern = vim.fn.getreg("/"),
+    hlsearch = vim.v.hlsearch,
+    forward = vim.v.searchforward,
+  },
+  cmdtype = vim.fn.getcmdtype(),
+  cmdline = vim.fn.getcmdline(),
+  recording = vim.fn.reg_recording(),
+  recorded = vim.fn.reg_recorded(),
 }
 `;
 
@@ -55,6 +89,29 @@ interface RawResult {
   /** Buffer, 1-based line, 1-based byte column, offset. */
   visual: [number, number, number, number];
   registers: Record<string, RegisterSnapshot>;
+  /** `getpos()` of each mark: buffer, 1-based line, 1-based byte, offset. */
+  marks: Record<string, [number, number, number, number]>;
+  pcmark: [number, number, number, number];
+  jumplist: [{ lnum: number; col: number }[] | object, number];
+  topline: number;
+  scroll: number;
+  search: { pattern: string; hlsearch: number; forward: number };
+  cmdtype: string;
+  cmdline: string;
+  recording: string;
+  recorded: string;
+}
+
+/** A `getpos()` result as a mark, or null when the mark is not set. */
+function markFromPos([, lnum, col]: [number, number, number, number]) {
+  return lnum > 0 ? { line: lnum - 1, byte: col - 1 } : null;
+}
+
+/** The engine's options as Neovim option names and values. */
+function nvimOptions(options: EditorOptions): Record<string, unknown> {
+  const { flavor, ...rest } = options;
+  void flavor;
+  return rest;
 }
 
 function byteColToCol(line: string, byteCol: number): number {
@@ -88,9 +145,20 @@ async function runInFreshNvim({
   if (startLine === undefined) {
     throw new Error(`Cursor line ${cursor.line} is outside the buffer`);
   }
+  const resolved = flavorOptions(options);
+  const vimFlavor = resolved.flavor === "vim";
   const proc = spawn(
     "nvim",
-    ["--embed", "--headless", "--clean", "-n", "-i", "NONE"],
+    [
+      "--embed",
+      "--headless",
+      "--clean",
+      "-n",
+      "-i",
+      "NONE",
+      // Vim does not load matchit by default.
+      ...(vimFlavor ? ["--cmd", "let g:loaded_matchit = 1"] : []),
+    ],
     { stdio: ["pipe", "pipe", "inherit"] },
   );
   const exited = new Promise<void>((resolve) => {
@@ -107,7 +175,8 @@ async function runInFreshNvim({
       lines,
       cursor.line,
       colToByteCol(startLine, cursor.col),
-      options ?? {},
+      nvimOptions(resolved),
+      vimFlavor,
     ]);
     // Keys go through nvim_input, exactly as if typed, so Neovim's default
     // mappings (such as `Y` and matchit's `%`) apply and a case may end in
@@ -116,11 +185,13 @@ async function runInFreshNvim({
     // are processed.
     //
     // All keys arrive at once, as if typed faster than Neovim can process
-    // them. That differs from a person typing in one known case: after
-    // `f{char}` (also `F`, `t`, `T`) Neovim peeks at the next key with
-    // mappings enabled, and if the find fails, the beep flushes the
-    // expanded mapping. So `fx%` with no `x` on the line drops the `%`,
-    // while a person typing it sees `%` run. Cases avoid that sequence.
+    // them. That differs from a person typing in two known cases, both
+    // because after `f{char}` (also `F`, `t`, `T`) Neovim peeks at the next
+    // key with mappings enabled. If the find fails, the beep flushes the
+    // expanded mapping: `fx%` with no `x` on the line drops the `%`, while
+    // a person typing it sees `%` run. And while recording a macro, the peek
+    // records an extra internal key when another command follows. Cases
+    // avoid both.
     await nvim.input(keys);
     // Waiting for the rest of a command (`d2`, `di`, `dg`), Neovim reads keys
     // without serving requests, so only the fast nvim_get_mode answers.
@@ -130,6 +201,7 @@ async function runInFreshNvim({
     }
     const raw = (await nvim.lua(READ_STATE_LUA, [
       [...REGISTER_NAMES],
+      [...MARK_NAMES],
     ])) as RawResult;
     const endLine = raw.lines[raw.row] ?? "";
     const mode = toMode(raw.mode);
@@ -154,6 +226,30 @@ async function runInFreshNvim({
         : null,
       mode,
       registers,
+      marks: Object.fromEntries(
+        MARK_NAMES.map((name) => {
+          const pos = raw.marks[name];
+          return [name, pos ? markFromPos(pos) : null];
+        }),
+      ),
+      pcmark: markFromPos(raw.pcmark),
+      jumplist: {
+        // An empty Lua table comes back as an object, not an array.
+        list: (Array.isArray(raw.jumplist[0]) ? raw.jumplist[0] : []).map(
+          ({ lnum, col }) => ({ line: lnum - 1, byte: col }),
+        ),
+        index: raw.jumplist[1],
+      },
+      topline: raw.topline - 1,
+      scroll: raw.scroll,
+      search: {
+        pattern: raw.search.pattern,
+        hlsearch: raw.search.hlsearch === 1,
+        forward: raw.search.forward === 1,
+      },
+      cmdline:
+        mode === "cmdline" ? { type: raw.cmdtype, text: raw.cmdline } : null,
+      macro: { recording: raw.recording, recorded: raw.recorded },
     };
   } finally {
     // A blocked Neovim would not handle a quit request either.

@@ -12,7 +12,13 @@
  * a text object after a motion, and going both ways from the middle of the
  * region (`v`, a motion, `o`, a motion) after a movement.
  */
-import { COMMANDS, hintCountLimit, type GroupId } from "@/skills/catalog";
+import { MAX_LINES } from "@/content/corpus";
+import {
+  COMMANDS,
+  hintCountLimit,
+  type GroupId,
+  hintable,
+} from "@/skills/catalog";
 import {
   TEXT_OBJECTS,
   VISUAL_MODES,
@@ -126,16 +132,16 @@ export function meetsGoal(
     : selection.mode === "visual-block" && selection.toLineEnd;
 }
 
-/** Texts whose Visual mode movement is kept. */
-const MAX_TEXTS = 4;
+/** Lines of text whose Visual mode movement is kept: four short texts. */
+const MAX_TEXT_LINES = 4 * MAX_LINES;
 
 /** Solves selections with one set of allowed commands. */
 export class SelectionSolver {
-  private readonly options: EditorOptions;
+  readonly options: EditorOptions;
   private readonly modes: readonly NormalCommand[];
   private readonly objects: readonly string[];
   private readonly movers = new TextCache(
-    MAX_TEXTS,
+    MAX_TEXT_LINES,
     (lines) => new MovementSolver(lines, this.allowed, this.options, true),
   );
 
@@ -146,9 +152,7 @@ export class SelectionSolver {
   ) {
     this.options = options;
     this.modes = VISUAL_MODES.filter((m) => allowed.has(m));
-    this.objects = TEXT_OBJECTS.filter(
-      (o) => allowed.has(o) && COMMANDS[o].alias !== true,
-    );
+    this.objects = TEXT_OBJECTS.filter((o) => allowed.has(o) && hintable(o));
   }
 
   private movement(lines: readonly string[]): MovementSolver {

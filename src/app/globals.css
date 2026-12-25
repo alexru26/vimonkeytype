@@ -19,6 +19,9 @@
   --error: light-dark(#b3261e, #ff6b5e);
   /* Text an edit task still wants added. */
   --insert: light-dark(#2e7d32, #5fb950);
+  /* Search matches ('hlsearch'), and the one 'incsearch' shows. */
+  --search: light-dark(#d9c9f2, #3d2f63);
+  --incsearch: light-dark(#8e6bd6, #9f7fea);
   --font-mono:
     ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo,
     Consolas, monospace;
@@ -68,20 +71,29 @@ body {
   padding: 1.25rem 2rem;
 }
 
+/* On a narrow window the toggles go below the title. */
 .topbar {
   width: min(100%, 72rem);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.25rem 1rem;
 }
 
-.theme-toggle {
+.topbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.25rem;
+}
+
+.toggle {
   display: flex;
   font-size: 0.8125rem;
 }
 
-.theme-toggle button {
+.toggle button {
   font: inherit;
   padding: 0.1em 0.6em;
   color: var(--muted);
@@ -90,8 +102,12 @@ body {
   cursor: pointer;
 }
 
-.theme-toggle button:hover {
+.toggle button:hover {
   color: var(--fg);
+}
+
+.flavor-toggle [aria-checked="true"] {
+  color: var(--link);
 }
 
 /* Marked from `data-theme` rather than React state, so it is right on the
@@ -180,11 +196,6 @@ kbd {
   position: relative;
   display: flex;
   flex-direction: column;
-  /* The gutter, 72 columns of text (the corpus limit) and an end-of-line
-     cursor, so the editor keeps its place when the text changes. A definite
-     width, so it does not shrink to the text inside the centered stage. */
-  width: 77ch;
-  max-width: 100%;
   line-height: 1.5;
 }
 
@@ -194,11 +205,13 @@ kbd {
 }
 
 /* Long lines wrap at the cell that reaches the edge, as with Neovim's default
-   'wrap' and 'nolinebreak'. The number shows only on the first screen row. */
+   'wrap' and 'nolinebreak'. `word-break` alone keeps runs of punctuation
+   together. The number shows only on the first screen row. */
 .text {
   min-width: 0;
   white-space: break-spaces;
   word-break: break-all;
+  line-break: anywhere;
 }
 
 .number {
@@ -315,6 +328,50 @@ kbd {
   color: color-mix(in oklab, var(--target) 65%, var(--fg));
 }
 
+.search {
+  background: var(--search);
+}
+
+.incsearch {
+  color: var(--bg);
+  background: var(--incsearch);
+}
+
+/* A search being typed, in the statusline where Neovim's command line is. */
+.cmdline {
+  color: var(--fg);
+  white-space: pre;
+}
+
+.cmdline-cursor {
+  background: var(--fg);
+}
+
+.buffer[data-focused="false"] .cmdline-cursor {
+  background: transparent;
+  outline: 1px solid var(--fg);
+  outline-offset: -1px;
+}
+
+.recording {
+  color: var(--error);
+}
+
+.message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.message.error {
+  color: var(--error);
+}
+
+.offscreen {
+  color: var(--target);
+}
+
 /* A mistake: the editor's edge flashes red once. */
 .mistake-flash {
   position: absolute;
@@ -375,6 +432,12 @@ kbd {
    does, so it is clear why keys do nothing. */
 .editor {
   position: relative;
+  /* The gutter, 72 columns of text (the corpus limit) and an end-of-line
+     cursor, so the editor keeps its place when the text changes and while
+     tasks are being made. A definite width, so it does not shrink to the text
+     inside the centered stage. */
+  width: 77ch;
+  max-width: 100%;
 }
 
 .buffer .lines {
@@ -429,16 +492,14 @@ kbd {
   background: var(--link);
 }
 
-/* Test bar: the test types stay in the middle, the skill categories sit to
-   their left, and the chosen type's options open to their right with the
-   hints toggle sliding along after them. The two sides take equal columns,
-   so the middle never moves. */
-
+/* Test bar: two rows, each centered as a whole. The test types, the chosen
+   type's options and the hints toggle, then the skill categories. In a
+   narrow window they wrap. */
 .test-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  column-gap: 0.5rem;
+  gap: 0.4rem;
   width: 100%;
   font-size: 0.8125rem;
   transition: opacity 0.25s ease;
@@ -450,20 +511,18 @@ kbd {
   pointer-events: none;
 }
 
-.bar-left {
+.bar-settings {
   display: flex;
-  gap: 0.5rem;
-  justify-self: end;
-}
-
-.bar-right {
-  display: flex;
-  justify-self: start;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 0.5rem;
 }
 
 .bar-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   padding: 0.3rem 0.4rem;
   white-space: nowrap;
   background: var(--accent-bg);
@@ -473,7 +532,6 @@ kbd {
 /* The options' width animates, and the hints pill after them slides along.
    With no options the gap closes too, so hints sits beside the types. */
 .bar-options {
-  margin-inline-end: 0.5rem;
   transition:
     padding 0.25s ease,
     margin 0.25s ease,
@@ -482,7 +540,7 @@ kbd {
 
 .bar-options[data-empty="true"] {
   padding-inline: 0;
-  margin-inline-end: 0;
+  margin-inline-end: -0.5rem;
   opacity: 0;
 }
 
@@ -565,28 +623,6 @@ kbd {
   margin: 0;
 }
 
-/* Too narrow for three columns: the groups wrap, centered. */
-@media (max-width: 76rem) {
-  .test-bar,
-  .bar-left,
-  .bar-right {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.4rem 0.5rem;
-  }
-
-  /* The options' own margin spaces them from hints, so it can close. */
-  .bar-right {
-    column-gap: 0;
-  }
-
-  .bar-group {
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-}
-
 /* Test stage: live stat, editor and hint. One font size, scaled to the
    window height, sizes all of it. */
 
@@ -595,7 +631,7 @@ kbd {
   flex-direction: column;
   gap: 0.5em;
   max-width: 100%;
-  font-size: clamp(0.75rem, calc((100dvh - 13rem) / 31), 1.125rem);
+  font-size: clamp(0.75rem, calc((100dvh - 15.25rem) / 31), 1.125rem);
   /* The editor's height, so loading, results and notices keep the page
      still. */
   min-height: 30.5em;
@@ -620,8 +656,28 @@ kbd {
   border-radius: 0.15em;
 }
 
+/* Targets visited in order carry their number, above the cell. */
+.mark.numbered {
+  position: relative;
+}
+
+.mark.numbered::after {
+  content: attr(data-label);
+  position: absolute;
+  top: -0.6em;
+  right: -0.7ch;
+  font-size: 0.65em;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--target);
+  pointer-events: none;
+}
+
 .hint-row {
   display: flex;
+  /* The stage takes the editor's width; long hints and notices wrap within
+     it instead of widening the stage and pushing the editor off center. */
+  contain: inline-size;
   align-items: center;
   justify-content: space-between;
   gap: 1em;
@@ -652,6 +708,7 @@ kbd {
 
 /* Selected skills that make no tasks without another, and what they need. */
 .idle {
+  contain: inline-size;
   margin: 0;
   font-size: 0.8em;
   color: var(--muted);
@@ -792,8 +849,9 @@ kbd {
   width: 100%;
 }
 
+/* Spaced so the skills are as wide as a goal test's settings above them. */
 .bar-categories {
-  gap: 0.1rem;
+  gap: 0.15rem;
 }
 
 .bar-category[data-chosen="true"] {
@@ -820,7 +878,7 @@ kbd {
   left: 50%;
   z-index: 10;
   width: min(100%, 50rem);
-  max-height: calc(100dvh - 9rem);
+  max-height: calc(100dvh - 11.25rem);
   overflow-y: auto;
   color: var(--fg);
   background: var(--accent-bg);

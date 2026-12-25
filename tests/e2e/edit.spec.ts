@@ -1,5 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { open, presetSettings, press, seedRandom, solveTask } from "./practice";
+import {
+  open,
+  presetSettings,
+  press,
+  seedRandom,
+  solveTask,
+  waitForReady,
+} from "./practice";
 
 /** Struck-out text to delete and ghosted text to add, of an edit task. */
 const diff = (page: Page) =>
@@ -58,7 +65,7 @@ test("skills that need a partner say so", async ({ page }) => {
   await presetSettings(page, { groups: ["word-objects", "dot-repeat"] });
   await page.goto("/");
   await expect(page.getByTestId("notice")).toHaveText(
-    "dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill too. word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too",
+    "dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill other than marks and jumplist or screen and scrolling too. word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too",
   );
 
   await presetSettings(page, {
@@ -70,3 +77,53 @@ test("skills that need a partner say so", async ({ page }) => {
   );
   await solveTask(page);
 });
+
+test("a long idle notice wraps within the editor and keeps it centered", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await presetSettings(page, { groups: ["visual-line", "screen-scrolling"] });
+  await open(page);
+  const idle = page.getByTestId("idle");
+  await expect(idle).toBeVisible();
+  const buffer = await page.locator(".buffer").boundingBox();
+  const notice = await idle.boundingBox();
+  if (!buffer || !notice) throw new Error("no layout");
+  expect(notice.width).toBeLessThanOrEqual(buffer.width + 1);
+  expect(Math.abs(buffer.x + buffer.width / 2 - 640)).toBeLessThanOrEqual(1);
+});
+
+for (const width of [1280, 375]) {
+  test(`the idle notice is as wide as the editor while tasks are being made, at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await presetSettings(page, { groups: ["visual-line", "screen-scrolling"] });
+    // Requests to the task worker wait until the test lets them through.
+    await page.addInitScript(() => {
+      const post = Worker.prototype.postMessage;
+      const held: (() => void)[] = [];
+      Worker.prototype.postMessage = function (
+        this: Worker,
+        ...args: unknown[]
+      ) {
+        held.push(() => Reflect.apply(post, this, args));
+      };
+      addEventListener("release-tasks", () => {
+        Worker.prototype.postMessage = post;
+        for (const send of held) send();
+      });
+    });
+    await page.goto("/");
+    await expect(page.getByText("making tasks")).toBeVisible();
+    const idle = page.getByTestId("idle");
+    const loading = await idle.boundingBox();
+
+    await page.evaluate(() => dispatchEvent(new Event("release-tasks")));
+    await waitForReady(page);
+    const buffer = await page.locator(".buffer").boundingBox();
+    if (!loading || !buffer) throw new Error("no layout");
+    expect(Math.abs(loading.width - buffer.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(loading.x - buffer.x)).toBeLessThanOrEqual(1);
+  });
+}

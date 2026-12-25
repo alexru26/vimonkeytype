@@ -92,7 +92,8 @@ export function ResultsView({
         </table>
       )}
       <p className="results-config">
-        {testName(session)} · neovim · hints {session.hints ? "on" : "off"}
+        {testName(session)} · {session.flavor} · hints{" "}
+        {session.hints ? "on" : "off"}
       </p>
     </div>
   );

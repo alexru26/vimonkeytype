@@ -18,7 +18,13 @@
  * Ties between solutions of the same length go to the one with fewer
  * commands, then to the lower total preference rank, as for movement.
  */
-import { COMMANDS, hintCountLimit, type GroupId } from "@/skills/catalog";
+import { MAX_LINES } from "@/content/corpus";
+import {
+  COMMANDS,
+  hintCountLimit,
+  type GroupId,
+  hintable,
+} from "@/skills/catalog";
 import {
   MOTIONS,
   OPERATORS,
@@ -32,7 +38,7 @@ import {
 } from "@/vim";
 import { Editor, createState } from "@/vim/editor";
 import { insertKey } from "@/vim/insert";
-import { normalKey, runNormal } from "@/vim/normal";
+import { normalKey, runNormal, runStuffed } from "@/vim/normal";
 import type { Registers } from "@/vim/state";
 import { TextCache } from "./cache";
 import {
@@ -41,7 +47,7 @@ import {
   diffText,
   flatText,
   hunks,
-  linesDistance,
+  EditedDistance,
   occurrences,
   sameLines,
   type Hunk,
@@ -128,6 +134,21 @@ const MAX_ERASE_KEYS = 6;
 /** Characters of context that place typed text in the target. */
 const CONTEXT = 6;
 const FIND_MOTIONS = new Set<string>(["f", "F", "t", "T"]);
+/**
+ * Motions operators never take in plans: searches and marks need text the
+ * plans do not type, and `H`, `M` and `L` a window they do not keep.
+ */
+const UNPLANNED_MOTIONS = new Set<string>([
+  "/",
+  "?",
+  "n",
+  "N",
+  "'",
+  "`",
+  "H",
+  "M",
+  "L",
+]);
 const INSERTS = new Set<string>(["i", "a", "I", "A", "o", "O", "R"]);
 
 /** A move step as a plan step. */
@@ -493,18 +514,30 @@ interface Expansion {
 /** The most commands one solve may run, so no search can hang a task. */
 const MAX_RUNS = 400_000;
 
+/** A cache of movement solvers for texts, for `EditSolver`. */
+export function movementCache(
+  allowed: ReadonlySet<NormalCommand>,
+  options?: EditorOptions,
+): TextCache<MovementSolver> {
+  return new TextCache(
+    MAX_TEXT_LINES,
+    (lines) => new MovementSolver(lines, allowed, options),
+  );
+}
+
 /**
- * Texts whose movement is kept: enough for the tasks made ahead and the one
- * being typed, which may be solved again.
+ * Lines of text whose movement is kept: enough for the tasks made ahead and
+ * the one being typed, which may be solved again. A dozen short texts, or a
+ * couple of long ones.
  */
-const MAX_TEXTS = 12;
+const MAX_TEXT_LINES = 12 * MAX_LINES;
 
 /**
  * Solves edits with one set of allowed commands. Movement on each text is
  * solved once and shared by every search on it.
  */
 export class EditSolver {
-  private readonly options: EditorOptions | undefined;
+  readonly options: EditorOptions | undefined;
   private readonly allowed: ReadonlySet<NormalCommand>;
   private readonly operators: string[];
   private readonly motions: string[];
@@ -513,24 +546,34 @@ export class EditSolver {
   private readonly singles: string[];
   private readonly eraseKeys: Key[];
   private readonly puts: boolean;
-  private readonly movers = new TextCache(
-    MAX_TEXTS,
-    (lines) => new MovementSolver(lines, this.allowed, this.options),
-  );
+  private readonly movers: TextCache<MovementSolver>;
   private readonly emptyRegisters: Registers;
   private runs = 0;
   private maxRuns = MAX_RUNS;
   private readonly templateCache = new WeakMap<Spot, Template[]>();
 
-  constructor(allowed: ReadonlySet<NormalCommand>, options?: EditorOptions) {
+  /**
+   * `movers` can be shared by solvers with the same commands whose options
+   * differ only in what movement never reads, such as 'commentstring'.
+   */
+  constructor(
+    allowed: ReadonlySet<NormalCommand>,
+    options?: EditorOptions,
+    movers = movementCache(allowed, options),
+  ) {
     this.allowed = allowed;
     this.options = options;
+    this.movers = movers;
     const usable = (c: string) =>
-      allowed.has(c as NormalCommand) &&
-      COMMANDS[c as NormalCommand].alias !== true;
+      allowed.has(c as NormalCommand) && hintable(c as NormalCommand);
     this.operators = OPERATORS.filter(usable);
     this.motions = MOTIONS.filter(
-      (m) => usable(m) && !FIND_MOTIONS.has(m) && m !== ";" && m !== ",",
+      (m) =>
+        usable(m) &&
+        !FIND_MOTIONS.has(m) &&
+        !UNPLANNED_MOTIONS.has(m) &&
+        m !== ";" &&
+        m !== ",",
     );
     this.finds = MOTIONS.filter((m) => usable(m) && FIND_MOTIONS.has(m));
     this.objects = TEXT_OBJECTS.filter(usable);
@@ -696,7 +739,7 @@ export class EditSolver {
       base,
       target,
       targetText,
-      distance: linesDistance(state.lines, target),
+      distances: new EditedDistance(text, targetText),
       places: lastEdit ? [] : places(text, targetText),
       lastEdit,
       followUp,
@@ -1423,16 +1466,13 @@ export class EditSolver {
         // Many commands make the same text.
         let useful = context.approaches.get(after);
         if (useful === undefined) {
-          const distance = linesDistance(
-            editor.lines,
-            context.target,
-            context.distance,
-          );
-          useful =
-            distance <= context.distance &&
-            (usefulRegister ||
-              (distance < context.distance &&
-                finishesPlace(context.text, after, context.targetText)));
+          const { distances } = context;
+          if (usefulRegister)
+            useful = distances.of(after) <= distances.distance;
+          else
+            useful =
+              finishesPlace(context.text, after, context.targetText) &&
+              distances.of(after) < distances.distance;
           context.approaches.set(after, useful);
         }
         if (!useful) return;
@@ -1483,7 +1523,8 @@ interface SegmentContext {
   readonly base: EditorState;
   readonly target: readonly string[];
   readonly targetText: string;
-  readonly distance: number;
+  /** How far the text and edits of it are from the target. */
+  readonly distances: EditedDistance;
   /** The places that still differ from the target, for an edit to finish. */
   readonly places: readonly Place[];
 
@@ -1522,6 +1563,7 @@ interface SegmentContext {
 export function press(editor: Editor, key: Key): void {
   if (editor.inserting) insertKey(editor, key);
   else normalKey(editor, key);
+  runStuffed(editor);
 }
 
 function eraseKey(editor: Editor): string {

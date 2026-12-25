@@ -13,6 +13,7 @@ import {
   allowedCommands,
   group,
   type GroupId,
+  hintable,
 } from "@/skills/catalog";
 import { sameLines } from "@/solver/diff";
 import type { EditPlan } from "@/solver/edit";
@@ -49,7 +50,10 @@ import { pick, pickWeighted, type Random } from "./random";
 import type { SelectTask } from "./task";
 
 /** A select task, apart from the text it is on. */
-export type SelectCandidate = Omit<SelectTask, "snippetId" | "lines" | "start">;
+export type SelectCandidate = Omit<
+  SelectTask,
+  "snippetId" | "lines" | "start" | "topline"
+>;
 
 /** The group that starts each kind of selection. */
 export const MODE_GROUPS: Readonly<Record<VisualMode, GroupId>> = {
@@ -223,10 +227,7 @@ export class VisualMaker {
     focus: GroupId,
   ): SelectCandidate | null {
     const objects = TEXT_OBJECTS.filter(
-      (o) =>
-        COMMANDS[o].group === focus &&
-        COMMANDS[o].alias !== true &&
-        this.allowed.has(o),
+      (o) => COMMANDS[o].group === focus && hintable(o) && this.allowed.has(o),
     );
     if (objects.length === 0 || !this.modes.includes("visual")) return null;
     for (let n = 0; n < 3 * TRIES; n++) {
@@ -234,7 +235,7 @@ export class VisualMaker {
       if (!at) return null;
       const object = Array.from(pick(this.random, objects));
       const count = focus === "word-objects" ? pick(this.random, [2, 3, 4]) : 1;
-      const state = typeKeys(createState(lines, at, PRACTICE_OPTIONS), [
+      const state = typeKeys(createState(lines, at, this.solver.options), [
         "v",
         ...(count > 1 ? [String(count)] : []),
         ...object,
@@ -488,7 +489,7 @@ export class VisualMaker {
     const commands = this.commands(snippet, lines, region, operation);
     if (!commands) return null;
     const state = withSelection(
-      createState(lines, start, PRACTICE_OPTIONS),
+      createState(lines, start, this.solver.options),
       region,
     );
     const after = typeKeys(state, commands.flat());

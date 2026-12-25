@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createState, feed, feedKeys, parseNormal } from ".";
+import { createState, feed, feedKeys, parseNormal, step } from ".";
 
 describe("createState", () => {
   it("rejects an empty buffer and a cursor outside it", () => {
@@ -129,7 +129,7 @@ describe("parseNormal", () => {
     expect(parseNormal(["d", "r"])).toEqual({ status: "invalid" });
     expect(parseNormal(["g", "x"])).toEqual({ status: "invalid" });
     expect(parseNormal(["f", "<Esc>"])).toEqual({ status: "invalid" });
-    expect(parseNormal(["Q"])).toEqual({ status: "invalid" });
+    expect(parseNormal(["K"])).toEqual({ status: "invalid" });
   });
 
   it("caps the count like Neovim", () => {
@@ -138,5 +138,94 @@ describe("parseNormal", () => {
       status: "complete",
       parsed: { count0: 99_999_999, command: "w" },
     });
+  });
+});
+
+describe("recording a macro with commands filtered", () => {
+  it("leaves a blocked command out of the recording", () => {
+    const noDelete = (c: string) => c !== "dw" && c !== "d";
+    let state = createState(["one two three"], { line: 0, col: 0 });
+    for (const key of ["q", "a", "2", "d", "w", "w", "q"]) {
+      state = step(state, key, (c) => noDelete(c)).state;
+    }
+    expect(state.registers.values.a?.lines).toEqual(["w"]);
+  });
+
+  it("leaves a blocked insert-mode key out, but keeps the rest", () => {
+    let state = createState(["one"], { line: 0, col: 0 });
+    for (const key of ["q", "a", "A", "x", "<C-w>", "y", "<Esc>", "q"]) {
+      state = step(state, key, (c) => c !== "i_<C-w>").state;
+    }
+    expect(state.registers.values.a?.lines).toEqual(["Axy\u001b"]);
+  });
+});
+
+describe("macros that run on and on", () => {
+  const at = { line: 0, col: 0 };
+  const lines = ["one two", "three four", "five"];
+
+  it("stops a macro that runs itself and never fails", () => {
+    for (const body of ["A;<Esc>", "x", "~"]) {
+      const state = feedKeys(createState(lines, at), `qaqqa${body}@aq@a`);
+      expect(state.mode).toBe("normal");
+      expect(state.pending).toEqual([]);
+      expect(state.lines.slice(1)).toEqual(lines.slice(1));
+      expect(feedKeys(state, "j0x").lines[1]).toBe("hree four");
+    }
+  });
+
+  it("ends a macro that runs itself where a command fails", () => {
+    const moved = feedKeys(createState(lines, at), "qaqqaj@aq@a");
+    expect(moved.cursor).toEqual({ line: 2, col: 0 });
+    const changed = feedKeys(createState(lines, at), "qaqqaA;<Esc>j@aq@a");
+    expect(changed.lines).toEqual(["one two;", "three four;", "five;"]);
+  });
+
+  it("runs a macro with a huge count until a command fails", () => {
+    const state = feedKeys(createState(lines, at), "qaA;<Esc>jq99999999@a");
+    expect(state.lines).toEqual(["one two;", "three four;", "five;"]);
+    const nested = feedKeys(
+      createState(lines, at),
+      "qaqqaA;<Esc>99999999@aq@a",
+    );
+    expect(nested.mode).toBe("normal");
+    expect(feedKeys(createState(lines, at), "qaq99999999@a").lines).toEqual(
+      lines,
+    );
+  });
+
+  it("runs every copy of a counted macro inside one with a huge count", () => {
+    const long = ["a".repeat(30), "b".repeat(34), "c".repeat(32)];
+    for (const count of ["9", "9999", "99999999"]) {
+      const keys = `qbxqqa10@bjqgg${count}@a`;
+      const { lines: left } = feedKeys(createState(long, at), keys);
+      expect(left.map((line) => line.length)).toEqual([9, 24, 22]);
+    }
+  });
+
+  it("runs a macro on after `.` repeats `~`, a put or `<C-a>` in Vim", () => {
+    const run = (text: string[], keys: string) => ({
+      vim: feedKeys(createState(text, at, { flavor: "vim" }), keys).lines,
+      neovim: feedKeys(createState(text, at), keys).lines,
+    });
+    expect(run(["a", "b", "c", "d"], "~qaj.q2@a")).toEqual({
+      vim: ["A", "B", "C", "D"],
+      neovim: ["A", "B", "C", "d"],
+    });
+    expect(run(["a", "b", "c", "d"], "ylpqaj.q2@a")).toEqual({
+      vim: ["aa", "ba", "ca", "da"],
+      neovim: ["aa", "ba", "ca", "d"],
+    });
+    expect(run(["5", "5", "5", "5"], "<C-a>qaj.q2@a")).toEqual({
+      vim: ["6", "6", "6", "6"],
+      neovim: ["6", "6", "6", "5"],
+    });
+  });
+
+  it("stops a macro that runs itself on selected lines", () => {
+    const state = feedKeys(createState(lines, at), "qaqqaxV@aq@a");
+    expect(state.message).toBe("E169: Command too recursive");
+    expect(state.mode).toBe("normal");
+    expect(state.lines).toEqual(["", "three four", "five"]);
   });
 });

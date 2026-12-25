@@ -4,7 +4,7 @@ import type { LastFind } from "./motions";
 /** Visual mode by character, by line or by block (`v`, `V`, `<C-v>`). */
 export type VisualMode = "visual" | "visual-line" | "visual-block";
 
-export type Mode = "normal" | "insert" | "replace" | VisualMode;
+export type Mode = "normal" | "insert" | "replace" | VisualMode | "cmdline";
 
 /** A zero-based position. `col` is a JavaScript string index into the line. */
 export interface Position {
@@ -89,6 +89,8 @@ export interface UndoHeader {
   readonly emptyBuffer: boolean;
   /** The last Visual area before the change (Neovim's `uh_visual`). */
   readonly visual: VisualArea | null;
+  /** Marks `a` to `z` before the change (Neovim's `uh_namedm`). */
+  readonly marks: Marks;
 }
 
 export interface UndoHistory {
@@ -159,22 +161,69 @@ export interface InsertSession {
   /** The next change starts a new undo block (Neovim's `ins_need_undo`). */
   readonly needUndo: boolean;
   /**
-   * Neovim's replace stack, for `<BS>` in Replace mode: a `null` (Neovim's
-   * NUL) for every typed character, followed by the character it replaced,
-   * if any.
-   */
-  readonly replaceStack: readonly (string | null)[];
-  /**
    * The keys of the command that started the insert, so leaving it can
    * record the whole change for `.`.
    */
   readonly redoPrefix: readonly Key[];
   readonly block: BlockInsert | null;
+  /**
+   * After `<C-r>`, waiting for a register name: "" for `<C-r>{reg}`, or the
+   * second key of `<C-r><C-r>`, `<C-r><C-o>` and `<C-r><C-p>`. Null when
+   * not waiting.
+   */
+  readonly ctrlR: "" | "<C-r>" | "<C-o>" | "<C-p>" | null;
+  /**
+   * The topline after the last key (-1 before the first) and whether the
+   * key was a backspace, for Neovim's scroll after a line break on the
+   * last row (see `insertCheck`).
+   */
+  readonly oldTopline: number;
+  readonly didBackspace: boolean;
 }
 
-/** The registers the engine fills: numbered, small delete and unnamed. */
+/** A named register, `"a` to `"z` (`"A` to `"Z` append to them). */
+export type NamedRegister =
+  | "a"
+  | "b"
+  | "c"
+  | "d"
+  | "e"
+  | "f"
+  | "g"
+  | "h"
+  | "i"
+  | "j"
+  | "k"
+  | "l"
+  | "m"
+  | "n"
+  | "o"
+  | "p"
+  | "q"
+  | "r"
+  | "s"
+  | "t"
+  | "u"
+  | "v"
+  | "w"
+  | "x"
+  | "y"
+  | "z";
+
+/** The registers that hold text: numbered, small delete and named. */
 export type RegisterName =
-  "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "-";
+  | "0"
+  | "1"
+  | "2"
+  | "3"
+  | "4"
+  | "5"
+  | "6"
+  | "7"
+  | "8"
+  | "9"
+  | "-"
+  | NamedRegister;
 
 /**
  * Text in a register: characters, whole lines, or a block `width` columns
@@ -197,14 +246,51 @@ export interface Registers {
   readonly previous: RegisterName | null;
 }
 
-/** Indent options, named and behaving as in Neovim. */
+/**
+ * Whose defaults the engine follows: Neovim's, or Vim's with `defaults.vim`
+ * (what `vim` shows without a vimrc of its own). Besides the options below,
+ * the flavor decides the default mappings and plugins: Neovim maps `Y` to
+ * `y$`, `Q` replays the last recording, `gc` comments and matchit drives
+ * `%`, while in Vim `Y` is `yy` and `%` is the built-in one.
+ */
+export type Flavor = "neovim" | "vim";
+
+/** Options, named and behaving as in Neovim. */
 export interface EditorOptions {
+  readonly flavor: Flavor;
   /** Width of a tab character. */
   readonly tabstop: number;
   /** Width of one indent level, used by `<Tab>` and `<BS>` in the indent. */
   readonly shiftwidth: number;
   /** Indent with spaces only, so `<Tab>` inserts spaces. */
   readonly expandtab: boolean;
+  /** A new line takes the indent of the line it was opened from. */
+  readonly autoindent: boolean;
+  /** `<Tab>` and `<BS>` in the indent work in 'shiftwidth' steps. */
+  readonly smarttab: boolean;
+  /**
+   * Line jumps (`gg`, `G`, `<C-d>`, ...) and linewise deletes and shifts go
+   * to the first non-blank, rather than keeping the column.
+   */
+  readonly startofline: boolean;
+  /** `J` puts two spaces after a `.`, `!` or `?`. */
+  readonly joinspaces: boolean;
+  /** Flags of 'formatoptions'. Only `j` (remove comment leaders on join) is used. */
+  readonly formatoptions: string;
+  /** Lines kept visible above and below the cursor. */
+  readonly scrolloff: number;
+  /** Rows of the window the text is shown in. */
+  readonly height: number;
+  /** Cells of text in one row of the window; longer lines wrap. */
+  readonly columns: number;
+  /** The comment format `gc` uses, with `%s` for the text; "" for none. */
+  readonly commentstring: string;
+  /** Highlight every match of the last search pattern. */
+  readonly hlsearch: boolean;
+  /** Patterns match either case. */
+  readonly ignorecase: boolean;
+  /** With 'ignorecase', a pattern with an uppercase letter matches case. */
+  readonly smartcase: boolean;
 }
 
 /**
@@ -216,6 +302,117 @@ export interface EditorOptions {
 export interface TabCursor extends Position {
   readonly text: string;
   readonly vcol: number;
+}
+
+/**
+ * Marks set with `m`: `a` to `z` belong to the buffer (Neovim's
+ * `b_namedm`), `A` to `Z` and `0` to `9` are file marks (`namedfm`), here
+ * always in the one buffer. Columns are UTF-8 bytes, as Neovim keeps them
+ * when the text changes.
+ */
+export type Marks = Readonly<Partial<Record<string, Position>>>;
+
+/**
+ * Where jumps went from: the previous context mark (`''`) and the jumplist
+ * (`<C-o>`, `<C-i>`). Columns are UTF-8 bytes.
+ */
+export interface Jumps {
+  /** Neovim's `w_pcmark`, or null before the first jump. */
+  readonly pcmark: Position | null;
+  /** Neovim's `w_prev_pcmark`, kept until the command that set it ends. */
+  readonly prevPcmark: Position | null;
+  /** Oldest first, at most 100 entries (Neovim's `w_jumplist`). */
+  readonly list: readonly Position[];
+  /** Where `<C-o>` and `<C-i>` are in the list; its length after a jump. */
+  readonly index: number;
+}
+
+/** What follows a search pattern, as `/foo/e+1` (Neovim's `SearchOffset`). */
+export interface SearchOffset {
+  /** The direction of the last search: `/` forward, `?` backward. */
+  readonly dir: "/" | "?";
+  /** The offset is in lines (`/foo/+1`). */
+  readonly line: boolean;
+  /** The offset counts from the end of the match (`/foo/e`). */
+  readonly end: boolean;
+  readonly off: number;
+}
+
+/** The last search (Neovim's `spats[0]` and `no_hlsearch`). */
+export interface SearchState {
+  /** The last search pattern, the `"/` register; null before any search. */
+  readonly pattern: string | null;
+  /** The pattern came from `*` or `#`, which never use 'smartcase'. */
+  readonly noSmartcase: boolean;
+  readonly offset: SearchOffset;
+  /** Search highlighting is off until the next search (`:nohlsearch`). */
+  readonly noHlsearch: boolean;
+}
+
+/**
+ * The command line, open while a search pattern is typed after `/` or `?`.
+ * The command that typed it waits in `command` and runs with the text when
+ * the line is entered.
+ */
+export interface Cmdline {
+  readonly type: "/" | "?";
+  /** The text typed so far; the cursor is always at its end. */
+  readonly text: string;
+  /**
+   * A key that waits for the next one: `<C-r>` and `<C-r><C-r>` for a
+   * register name, `<C-v>` for a character to insert as it is.
+   */
+  readonly waiting: "<C-r>" | "<C-r><C-r>" | "<C-v>" | null;
+  /** The mode to go back to: normal or Visual. */
+  readonly mode: Mode;
+  /** The count the search will use, for 'incsearch'. */
+  readonly count: number;
+  /** The waiting command, as the engine parsed it (opaque here). */
+  readonly command: unknown;
+}
+
+/** A recording started with `q{reg}`. */
+export interface Recording {
+  /** The register named after `q`. */
+  readonly register: string;
+  /** The keys typed since, up to and including the `q` that stops. */
+  readonly keys: readonly string[];
+}
+
+/** The registers `@@` and `Q` run. */
+export interface MacroState {
+  /** The register run last with `@` (Neovim's `execreg_lastc`). */
+  readonly lastExecuted: string | null;
+  /** The register recorded last (Neovim's `reg_recorded`). */
+  readonly lastRecorded: string | null;
+}
+
+/** The window onto the buffer (Neovim's `w_topline` and its validity). */
+export interface View {
+  /** The first line in the window, zero-based. */
+  readonly topline: number;
+  /**
+   * Neovim's `VALID_TOPLINE`: the topline was checked against the cursor,
+   * and stays until the cursor goes to another line or the text above it
+   * changes. Scrolling sets it, so the window does not jump back.
+   */
+  readonly valid: boolean;
+  /** The cursor line `valid` was checked with (Neovim's `w_valid_cursor`). */
+  readonly validLine: number;
+  /** The 'scroll' option: how many lines `<C-d>` and `<C-u>` scroll. */
+  readonly scroll: number;
+  /**
+   * Neovim's `b_mod_set`: the text changed since the screen was last drawn.
+   * The reference Neovim has no screen to draw, so it stays set once the
+   * text changes.
+   */
+  readonly changed: boolean;
+  /**
+   * The cursor's screen column and row when they were last computed
+   * (Neovim's `w_wcol` and `w_wrow`, set by `validate_cursor`).
+   */
+  readonly wcol: number;
+  readonly wrow: number;
 }
 
 export interface EditorState {
@@ -242,4 +439,25 @@ export interface EditorState {
    * `ML_EMPTY`). Deleting from such a buffer does nothing.
    */
   readonly emptyBuffer: boolean;
+  /**
+   * Neovim's replace stack, for `<BS>` in Replace mode: a `null` (Neovim's
+   * NUL) for every typed character, followed by the character it replaced,
+   * if any. Leaving insert mode empties it, but `r` fills it too and leaves
+   * it, so a later Replace mode can find old entries.
+   */
+  readonly replaceStack: readonly (string | null)[];
+  readonly marks: Marks;
+  readonly jumps: Jumps;
+  readonly view: View;
+  readonly search: SearchState;
+  /** The open command line, in `cmdline` mode. */
+  readonly cmdline: Cmdline | null;
+  /** The keys being recorded with `q{reg}`, or null. */
+  readonly recording: Recording | null;
+  readonly macro: MacroState;
+  /**
+   * The message the last key showed below the text, such as an error. The
+   * next key clears it.
+   */
+  readonly message: string | null;
 }

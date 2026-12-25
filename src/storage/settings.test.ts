@@ -13,6 +13,7 @@ describe("migrateSettings", () => {
       groups: ["basic-movement", "word-motions"],
       test: { mode: "time", seconds: 30 },
       hints: true,
+      flavor: "neovim",
     });
   });
 

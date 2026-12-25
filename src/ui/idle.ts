@@ -1,17 +1,30 @@
-import { CATEGORIES, GROUPS, group, type GroupId } from "@/skills/catalog";
+import {
+  CATEGORIES,
+  GROUPS,
+  flavorGroups,
+  group,
+  type CategoryId,
+  type GroupId,
+} from "@/skills/catalog";
 import { idleGroups, unmetPartners } from "@/tasks/edit";
+import type { Flavor } from "@/vim";
 
 /**
  * Says which selected groups make no tasks and what they need, or null.
- * Groups needing the same partners are named together.
+ * Groups needing the same partners are named together. Groups the flavor
+ * does not have are left out, as tests leave them out.
  */
-export function idleNotice(groups: readonly GroupId[]): string | null {
+export function idleNotice(
+  selected: readonly GroupId[],
+  flavor: Flavor = "neovim",
+): string | null {
+  const groups = flavorGroups(selected, flavor);
   const idle = idleGroups(groups);
   if (idle.length === 0) return null;
   const byNeed = new Map<string, GroupId[]>();
   for (const g of idle) {
     for (const set of unmetPartners(g, groups)) {
-      const need = needOf(set);
+      const need = needOf(set, g);
       byNeed.set(need, [...(byNeed.get(need) ?? []), g]);
     }
   }
@@ -24,18 +37,31 @@ export function idleNotice(groups: readonly GroupId[]): string | null {
     .join(". ");
 }
 
-/** A set of partners: their categories when it is the whole of those. */
-function needOf(set: readonly GroupId[]): string {
-  const whole = CATEGORIES.filter((c) => {
-    const ids = GROUPS.filter((g) => g.category === c.id).map((g) => g.id);
-    return ids.every((id) => set.includes(id));
+/**
+ * A set of partners of `idle`: their categories when it is all, or nearly
+ * all, of those, apart from `idle` itself ("another movement skill", "a
+ * movement skill other than marks and jumplist"); otherwise the groups.
+ */
+function needOf(set: readonly GroupId[], idle: GroupId): string {
+  const left = (c: CategoryId) =>
+    GROUPS.filter(
+      (g) => g.category === c && !set.includes(g.id) && g.id !== idle,
+    );
+  const counted = CATEGORIES.filter((c) => {
+    const taken = set.filter((id) => group(id).category === c.id).length;
+    return 2 * left(c.id).length < taken;
   });
-  const covered = whole.map((c) => c.id);
+  const covered = counted.map((c) => c.id);
   if (set.every((id) => covered.includes(group(id).category))) {
-    return `a ${listOf(
-      whole.map((c) => c.name),
+    const other = covered.includes(group(idle).category);
+    const except = covered.flatMap(left).map((g) => g.name);
+    const skill = `${other ? "another" : "a"} ${listOf(
+      counted.map((c) => c.name),
       "or",
     )} skill`;
+    return except.length > 0
+      ? `${skill} other than ${listOf(except, "or")}`
+      : skill;
   }
   return listOf(
     set.map((g) => group(g).name),

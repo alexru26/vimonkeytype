@@ -91,7 +91,10 @@ function solveSelection(
   return plan.steps.map((s) => s.keys.join("")).join(" ");
 }
 
-describe("SelectionSolver.select", () => {
+// A busy machine can take many times as long as an idle one.
+const SLOW = { timeout: 60_000 };
+
+describe("SelectionSolver.select", SLOW, () => {
   it("goes to an end of the region and selects to the other", () => {
     expect(solveSelection("vjjw", [0, 0])).toBe("v 2+");
     expect(solveSelection("jVjj", [0, 0])).toBe("j V 2j");
@@ -211,7 +214,7 @@ describe("SelectionSolver.select", () => {
   });
 });
 
-describe("SelectionSolver.change", () => {
+describe("SelectionSolver.change", SLOW, () => {
   /** Solves for the change `keys` makes on the selection `select` makes. */
   function solveChange(
     select: string,

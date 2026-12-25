@@ -77,6 +77,20 @@ test("a goal test ends after its tasks, then shows and stores the results", asyn
   await expect(page.getByTestId("live")).toHaveText("0/10");
 });
 
+test("results name and store the flavor the test was in", async ({ page }) => {
+  await presetSettings(page, {
+    test: { mode: "goal", kind: "tasks", count: 10 },
+    flavor: "vim",
+  });
+  await open(page);
+  for (let n = 0; n < 10; n++) await solveTask(page);
+  await expect(page.getByTestId("results")).toContainText(
+    "goal 10 · vim · hints on",
+  );
+  await expect.poll(async () => (await storedResults(page)).length).toBe(1);
+  expect(await storedResults(page)).toMatchObject([{ flavor: "vim" }]);
+});
+
 test("a time test counts down from the first key and ends on time", async ({
   page,
 }) => {
@@ -320,16 +334,16 @@ test("test options pick the type and size, including a custom one", async ({
   await expect(page.getByTestId("live")).toHaveText("1/7");
 });
 
-test("the test types stay in place while hints slides along beside the options", async ({
-  page,
-}) => {
+test("the test bar stays balanced whatever is chosen", async ({ page }) => {
   await open(page);
+  const middle = page.viewportSize()!.width / 2;
   const box = async (selector: string) =>
-    (await page.locator(selector).boundingBox())!;
+    (await bar(page).locator(selector).boundingBox())!;
   const hints = bar(page)
     .getByRole("button", { name: "hints", exact: true })
     .locator("..");
-  const start = (await box(".bar-modes")).x;
+  const skills = await box(".bar-categories");
+  expect(skills.x + skills.width / 2).toBeCloseTo(middle, 0);
   const gaps: Record<string, number> = {};
   for (const name of ["goal", "document", "unlimited", "time"]) {
     await bar(page).getByRole("button", { name, exact: true }).click();
@@ -344,14 +358,25 @@ test("the test types stay in place while hints slides along beside the options",
       )
       .toBe(true);
     const modes = await box(".bar-modes");
-    expect(modes.x).toBeCloseTo(start, 0);
+    const last = (await hints.boundingBox())!;
+    // The settings are centered as a whole, in one row above the skills.
+    expect((modes.x + last.x + last.width) / 2, name).toBeCloseTo(middle, 0);
+    expect(last.y).toBeCloseTo(modes.y, 0);
+    expect(modes.y + modes.height).toBeLessThan(skills.y);
+    expect(await box(".bar-categories")).toEqual(skills);
     // Hints follows whatever options show, or the types when there are none.
-    const options = await box(".bar-options");
-    const after = name === "unlimited" ? modes : options;
-    gaps[name] = (await hints.boundingBox())!.x - (after.x + after.width);
+    const after = name === "unlimited" ? modes : await box(".bar-options");
+    gaps[name] = last.x - (after.x + after.width);
   }
   for (const gap of Object.values(gaps)) expect(gap).toBeCloseTo(gaps.time!, 0);
   expect(gaps.time).toBeGreaterThan(0);
+
+  // Vim has fewer skills, which stay centered too.
+  await page.getByRole("radio", { name: "vim", exact: true }).click();
+  await expect(bar(page).locator(".bar-category")).toHaveCount(6);
+  const fewer = await box(".bar-categories");
+  expect(fewer.width).toBeLessThan(skills.width);
+  expect(fewer.x + fewer.width / 2).toBeCloseTo(middle, 0);
 });
 
 test("hints slides straight to its new place when the options change", async ({

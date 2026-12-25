@@ -14,7 +14,8 @@ import {
   type Session,
   type TestConfig,
 } from "./session";
-import type { EditTask, MoveTask, SelectTask } from "./task";
+import { resolveTask } from "./stream";
+import type { EditTask, MoveTask, SelectTask, TripTask } from "./task";
 
 const LINES = ["one two three", "four five six"];
 const GROUPS: GroupId[] = ["basic-movement", "word-motions"];
@@ -29,6 +30,7 @@ function task(
   return {
     kind: "move",
     snippetId: lines === LINES ? "t" : "u",
+    topline: 0,
     // Every task gets its own copy, as tasks sent from a worker do.
     lines: [...lines],
     start: { line: start[0], col: start[1] },
@@ -50,6 +52,7 @@ function edit(
   return {
     kind: "edit",
     snippetId: "t",
+    topline: 0,
     lines: [...lines],
     start: { line: start[0], col: start[1] },
     target: [...target],
@@ -71,6 +74,7 @@ function select(
   return {
     kind: "select",
     snippetId: "t",
+    topline: 0,
     lines: [...LINES],
     start: { line: start[0], col: start[1] },
     target,
@@ -330,7 +334,9 @@ describe("session", () => {
     s = type(s, "wwhD", 0);
     expect(s.index).toBe(1);
     expect(s.editor?.cursor).toEqual({ line: 0, col: 6 });
-    expect(s.resolving).toEqual([{ index: 1, from: { line: 0, col: 6 } }]);
+    expect(s.resolving).toEqual([
+      { index: 1, from: { line: 0, col: 6, topline: 0 } },
+    ]);
     expect(staleHint(s)).toEqual(s.resolving[0]);
     const result = {
       hint: [{ keys: parseKeys("jh"), groups: ["basic-movement" as GroupId] }],
@@ -339,11 +345,11 @@ describe("session", () => {
       end: { line: 1, col: 5 },
     };
     // An answer for another cursor changes nothing.
-    expect(resolved(s, 1, { line: 0, col: 3 }, result)).toBe(s);
+    expect(resolved(s, 1, { line: 0, col: 3, topline: 0 }, result)).toBe(s);
     // The task finished before the answer came: its record is fixed.
     s = type(s, "kjh", 100);
     expect(s.records[1]).toMatchObject({ optimal: 1, keystrokes: 3 });
-    s = resolved(s, 1, { line: 0, col: 6 }, result);
+    s = resolved(s, 1, { line: 0, col: 6, topline: 0 }, result);
     expect(s.records[1]).toMatchObject({ optimal: 2, keystrokes: 3 });
     expect(s.resolving).toEqual([]);
   });
@@ -361,7 +367,7 @@ describe("session", () => {
       groups: ["basic-movement" as GroupId],
       end: { line: 1, col: 5 },
     };
-    s = resolved(s, 1, { line: 0, col: 6 }, result);
+    s = resolved(s, 1, { line: 0, col: 6, topline: 0 }, result);
     expect(staleHint(s)).toBeNull();
     expect(currentTask(s)).toMatchObject({
       start: { line: 0, col: 6 },
@@ -369,6 +375,39 @@ describe("session", () => {
     });
     s = type(s, "jh", 100);
     expect(s.records[1]).toMatchObject({ optimal: 2, keystrokes: 2 });
+  });
+
+  it("finishes a trip that starts on its first target by its hint", () => {
+    const groups: GroupId[] = ["basic-movement", "marks-jumplist"];
+    const home = { line: 0, col: 0 };
+    const far = { line: 2, col: 1 };
+    const lines = ["one", "two", "three"];
+    const trip: TripTask = {
+      kind: "trip",
+      snippetId: "u",
+      topline: 0,
+      lines,
+      start: home,
+      targets: [far, home],
+      end: home,
+      hint: [],
+      optimal: 7,
+      groups,
+    };
+    const before = task([0, 0], [2, 1], "2jl", groups, lines);
+    let s = addTasks(newSession({ mode: "unlimited" }, groups, true), [
+      before,
+      trip,
+    ]);
+    s = type(s, "2jl", 0);
+    expect(s).toMatchObject({ index: 1, visited: 1 });
+    const from = { ...far, topline: 0 };
+    s = resolved(s, 1, from, resolveTask(groups, trip, from));
+    const hint = currentTask(s)?.hint.flatMap((step) => step.keys) ?? [];
+    expect(hint.length).toBeGreaterThan(0);
+    for (const key of hint) s = pressKey(s, key, 100);
+    expect(s.index).toBe(2);
+    expect(s.records[1]).toMatchObject({ kind: "trip", optimal: hint.length });
   });
 
   it("names the group of a blocked command", () => {

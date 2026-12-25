@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { flavorGroups } from "@/skills/catalog";
 import { sameLines } from "@/solver/diff";
 import { saveResult } from "@/storage/results";
 import type { Settings } from "@/storage/settings";
@@ -29,9 +30,9 @@ import {
   type Session,
 } from "@/tasks/session";
 import type { Resolved } from "@/tasks/stream";
-import { regionOf, type Task } from "@/tasks/task";
-import type { Key, Position } from "@/vim";
-import { Buffer, type MarkKind } from "./Buffer";
+import { regionOf, type Task, type TaskStart } from "@/tasks/task";
+import type { Key } from "@/vim";
+import { Buffer, type Mark } from "./Buffer";
 import { lineDiffs } from "./diffView";
 import { idleNotice } from "./idle";
 import { HintStrip } from "./HintStrip";
@@ -57,7 +58,7 @@ type Action =
   | {
       type: "resolved";
       index: number;
-      from: Position;
+      from: TaskStart;
       result: Resolved | null;
     }
   | { type: "error"; noTask: boolean }
@@ -97,10 +98,20 @@ function reducer(state: RunState, action: Action): RunState {
 
 function init(settings: Settings): RunState {
   return {
-    session: newSession(settings.test, settings.groups, settings.hints),
+    session: newSession(
+      settings.test,
+      settings.groups,
+      settings.hints,
+      settings.flavor,
+    ),
     now: 0,
-    error: settings.groups.length === 0 ? { noTask: true } : null,
+    error: playable(settings) ? null : { noTask: true },
   };
+}
+
+/** Whether the flavor has any of the chosen skills. */
+function playable(settings: Settings): boolean {
+  return flavorGroups(settings.groups, settings.flavor).length > 0;
 }
 
 /** The tasks to have made by now: a few past the current one. */
@@ -148,7 +159,7 @@ export function TestRunner({
 
   // Start making tasks for this test.
   useEffect(() => {
-    if (settings.groups.length === 0) return;
+    if (!playable(settings)) return;
     const client = taskClient();
     const id = newSessionId();
     sessionRef.current = id;
@@ -169,6 +180,7 @@ export function TestRunner({
       type: "start",
       session: id,
       groups: settings.groups,
+      flavor: settings.flavor,
       seed: Math.floor(Math.random() * 2 ** 32),
       count,
       document: makeDocument,
@@ -198,7 +210,7 @@ export function TestRunner({
   useEffect(() => {
     if (sessionRef.current === 0) return;
     for (const { index, from } of resolving) {
-      const key = `${index}:${from.line}:${from.col}`;
+      const key = `${index}:${from.line}:${from.col}:${from.topline}`;
       const task = tasks[index];
       if (!task || sentRef.current.has(key)) continue;
       sentRef.current.add(key);
@@ -238,7 +250,7 @@ export function TestRunner({
       test: session.test,
       groups: session.groups,
       hints: session.hints,
-      flavor: "neovim",
+      flavor: session.flavor,
       results: scores,
       tasks: session.records,
     }).catch((error: unknown) => {
@@ -274,19 +286,29 @@ export function TestRunner({
   }, [focus, onRestart, captureRef]);
 
   const task = currentTask(session);
-  const marks = new Map<string, MarkKind>();
+  const marks = new Map<string, Mark>();
   if (isDocument && task) {
     // The cells still to come on this text, up to the next edit. Regions
-    // would overlap, so each one shows in its turn.
+    // would overlap, so each one shows in its turn, and so do trips.
     for (const upcoming of session.tasks.slice(session.index + 1)) {
       if (!sameLines(upcoming.lines, task.lines)) break;
       if (upcoming.kind === "edit") break;
-      if (upcoming.kind === "select") continue;
-      marks.set(`${upcoming.target.line}:${upcoming.target.col}`, "upcoming");
+      if (upcoming.kind !== "move") continue;
+      const { line, col } = upcoming.target;
+      marks.set(`${line}:${col}`, { kind: "upcoming" });
     }
   }
   if (task?.kind === "move") {
-    marks.set(`${task.target.line}:${task.target.col}`, "target");
+    marks.set(`${task.target.line}:${task.target.col}`, { kind: "target" });
+  }
+  if (task?.kind === "trip") {
+    // A cell visited twice shows the number of its next visit.
+    task.targets.forEach(({ line, col }, i) => {
+      const key = `${line}:${col}`;
+      if (i < session.visited || marks.has(key)) return;
+      const kind = i === session.visited ? "target" : "upcoming";
+      marks.set(key, { kind, label: String(i + 1) });
+    });
   }
   const editorLines = session.editor?.lines;
   const goal = task && editorLines ? regionOf(task, editorLines) : null;
@@ -298,7 +320,10 @@ export function TestRunner({
         : undefined,
     [editorLines, editTarget],
   );
-  const idle = useMemo(() => idleNotice(settings.groups), [settings.groups]);
+  const idle = useMemo(
+    () => idleNotice(settings.groups, settings.flavor),
+    [settings.groups, settings.flavor],
+  );
   const stale = staleHint(session) !== null;
 
   // The text the editor shows: a new one fades in.
@@ -312,10 +337,12 @@ export function TestRunner({
       <p className="notice" data-testid="notice">
         {settings.groups.length === 0
           ? "choose at least one skill to practice"
-          : state.error.noTask
-            ? (idle ??
-              "these skills cannot make tasks on their own. add another skill")
-            : "something went wrong making tasks. alt+r tries again"}
+          : !playable(settings)
+            ? "vim does not have these skills. choose another skill or switch to neovim"
+            : state.error.noTask
+              ? (idle ??
+                "these skills cannot make tasks on their own. add another skill")
+              : "something went wrong making tasks. alt+r tries again"}
       </p>
     );
   } else if (finished) {

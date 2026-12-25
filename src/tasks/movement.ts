@@ -7,7 +7,12 @@
  * so tasks can be made ahead of time and the hint is right whatever path
  * the user took.
  */
-import { CORPUS, features, type Snippet } from "@/content/corpus";
+import {
+  CORPUS,
+  commentstring,
+  features,
+  type Snippet,
+} from "@/content/corpus";
 import type { GroupId } from "@/skills/catalog";
 import { moveStep } from "@/solver/edit";
 import {
@@ -16,16 +21,33 @@ import {
   placedCursor,
   planTo,
 } from "@/solver/movement";
-import type { EditorOptions, Position } from "@/vim";
+import {
+  flavorOptions,
+  type EditorOptions,
+  type Flavor,
+  type Position,
+} from "@/vim";
 import { pick, pickWeighted, shuffle, type Random } from "./random";
-import type { MoveTask } from "./task";
+import type { MoveTask, TaskStart } from "./task";
 
-/** Indent settings of the practice editor: four spaces. */
-export const PRACTICE_OPTIONS: EditorOptions = {
-  tabstop: 4,
-  shiftwidth: 4,
-  expandtab: true,
-};
+/**
+ * The practice editor's options: the flavor's, indenting with four spaces,
+ * and commenting as the text's language does.
+ */
+export function practiceOptions(
+  flavor: Flavor = "neovim",
+  language = "",
+): EditorOptions {
+  return flavorOptions({
+    flavor,
+    tabstop: 4,
+    shiftwidth: 4,
+    expandtab: true,
+    commentstring: commentstring(language),
+  });
+}
+
+export const PRACTICE_OPTIONS: EditorOptions = practiceOptions();
 
 export const MIN_KEYS = 2;
 /** The longest move task. */
@@ -76,7 +98,10 @@ export function fittingSnippets(
 }
 
 /** A move task, apart from the text it is on. */
-export type MoveCandidate = Omit<MoveTask, "snippetId" | "lines" | "start">;
+export type MoveCandidate = Omit<
+  MoveTask,
+  "snippetId" | "lines" | "start" | "topline"
+>;
 
 /**
  * Picks a target from `start` on one text, or null when no cell is 2 to 8
@@ -85,12 +110,15 @@ export type MoveCandidate = Omit<MoveTask, "snippetId" | "lines" | "start">;
 export function pickTarget(
   solver: MovementSolver,
   lines: readonly string[],
-  start: Position,
+  start: TaskStart,
   focusOrder: readonly GroupId[],
   exclude: ReadonlySet<string>,
   random: Random,
 ): MoveCandidate | null {
-  const reached = solver.explore(placedCursor(start.line, start.col), MAX_KEYS);
+  const reached = solver.explore(
+    placedCursor(start.line, start.col, start.topline),
+    MAX_KEYS,
+  );
   const candidates: MoveCandidate[] = [];
   for (const [pos, id] of bestByPosition(reached)) {
     const node = reached.get(id);
