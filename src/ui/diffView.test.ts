@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { diffText } from "@/solver/diff";
+import { CORPUS } from "@/content/corpus";
+import { diffText, sameLines } from "@/solver/diff";
 import { pick, seededRandom } from "@/tasks/random";
 import { readable, textDiff, type LineDiff, type TextDiff } from "./diffView";
 
@@ -141,6 +142,66 @@ describe("textDiff", () => {
     ]);
   });
 
+  it("shows every line to select as going, also ones equal to others", () => {
+    const lines = [
+      "const TAX_RATE = 0.2;",
+      "",
+      "function subtotal(items) {",
+      "  return items.length;",
+      "}",
+      "",
+      "function total(items) {",
+      "}",
+    ];
+    const plain = (from: number, to: number) =>
+      lines.slice(from, to).map((line) => `  ${line}`);
+    const rows = (sign: string, from: number, to: number) =>
+      lines.slice(from, to).map((line) => `${sign} ${line}`);
+    const move = (from: number, to: number, at: number) => {
+      const rest = lines.toSpliced(from, to - from);
+      return draw(
+        lines,
+        rest.toSpliced(at, 0, ...lines.slice(from, to)),
+        [...lines.keys()].slice(from, to),
+      );
+    };
+    expect(move(0, 5, 1)).toEqual([
+      ...rows("-", 0, 5),
+      ...plain(5, 6),
+      ...rows("+", 0, 5),
+      ...plain(6, 8),
+    ]);
+    expect(move(2, 7, 1)).toEqual([
+      ...plain(0, 1),
+      ...rows("+", 2, 7),
+      ...plain(1, 2),
+      ...rows("-", 2, 7),
+      ...plain(7, 8),
+    ]);
+  });
+
+  it("marks exactly the lines to select, whatever moves where", () => {
+    for (const { lines } of CORPUS) {
+      for (let from = 0; from < lines.length; from++) {
+        for (let to = from + 2; to <= Math.min(from + 6, lines.length); to++) {
+          const block = lines.slice(from, to);
+          const rest = lines.toSpliced(from, to - from);
+          for (let at = Math.max(0, from - 6); at <= from + 6; at++) {
+            const target = rest.toSpliced(at, 0, ...block);
+            if (at > rest.length || sameLines(lines, target)) continue;
+            const region = [...lines.keys()].slice(from, to);
+            const diff = textDiff(lines, target, new Set(region));
+            expect([...diff.lines.keys()]).toEqual(region);
+            expect([...diff.lines.values()].every((d) => d.removed)).toBe(true);
+            const added = [...diff.added.values()];
+            expect(added).toHaveLength(1);
+            expect(added[0]).toHaveLength(block.length);
+          }
+        }
+      }
+    }
+  });
+
   it("shows an indent in each line, though it makes some lines equal", () => {
     const lines = ["      x();", "    }", "  }", "y"];
     const indented = ["        x();", "      }", "    }", "y"];
@@ -221,6 +282,49 @@ describe("textDiff", () => {
       "  {+one+}",
       "+ two",
       "  x",
+    ]);
+  });
+
+  it("shows lines whole where text is typed over several of them", () => {
+    const over = (lines: string[], typed: string) =>
+      expect(draw(["x", ...lines, "y"], ["x", typed, "y"])).toEqual([
+        "  x",
+        ...lines.map((line) => `- ${line}`),
+        `+ ${typed}`,
+        "  y",
+      ]);
+    over(
+      ["    pub fn push(&mut self) {", "        self.items.push(item);"],
+      "    po",
+    );
+    over(["    return foo;", "}"], "    res");
+    over(["  timer = setTimeout(() => {", "    timer = undefined;"], "  t");
+    over(["possession of a good fortune", "", "However little known"], "po");
+    // What stays of the lines is typed around, and shows whole all the same.
+    over(
+      ["const total = items", "  .map(price);"],
+      "const total = foo(price);",
+    );
+    over(["const total = items", "  .map(price);"], "const total = foo");
+    over(["fn main() {", "    one();", "    two();", "}"], "fn main() {foo}");
+  });
+
+  it("goes by character where nothing is typed over several lines", () => {
+    expect(draw(["a(b, c);", "d(e);"], ["a(b, e);"])).toEqual([
+      "  a(b, [-c);-]↵",
+      "  [-d(-]e);",
+    ]);
+    expect(
+      draw(["    pop()", "  }", "}", "x"], ["    pop() } }", "x"]),
+    ).toEqual(["      pop()↵", "  [- -] }↵", "  {+ +}}", "  x"]);
+    // An edit inside a line, next to a line that goes on its own.
+    expect(draw(["foo(abc);", "bar();"], ["foo(xyz);"])).toEqual([
+      "  foo([-abc-]{+xyz+});",
+      "- bar();",
+    ]);
+    expect(draw(["bar();", "foo(abc);"], ["foo(xyz);"])).toEqual([
+      "- bar();",
+      "  foo([-abc-]{+xyz+});",
     ]);
   });
 
