@@ -131,7 +131,6 @@ export function undo(editor: Editor, count: number): void {
 
 /** `<C-r>` with a count. Stops early when there is nothing left to redo. */
 export function redo(editor: Editor, count: number): void {
-  editor.uSync();
   for (let n = 0; n < count; n++) {
     const header = editor.undone.pop();
     if (!header) {

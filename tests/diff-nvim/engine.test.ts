@@ -1266,6 +1266,10 @@ const EDITS: Record<string, string[]> = {
     "qaA;<Esc>qVj@au<C-r>",
     "A;<Esc>qa.uqVj@au",
     "xxxqauqVjj@a",
+    // Nor does a `<C-r>` with nothing to redo close the change.
+    "qax<C-r>qVjj@au",
+    "qaofoo<Esc><C-r>qVjQu",
+    "qadw2<C-r>qVjQu",
   ],
   macros: [
     // Recording and running.
@@ -2124,6 +2128,54 @@ const VISUAL: Record<string, string[]> = {
   ],
 };
 
+/**
+ * Macros with a `.`. In Neovim one that repeats `~`, `p`, `P`, `<C-a>` or
+ * `<C-x>` ends the macro, and other changes do not. Vim always runs on, so
+ * these cases are for the Neovim flavor only.
+ */
+const DOT_IN_MACROS = [
+  "~qaj.q3@a",
+  "~qa.jq@a",
+  "~qa.jq2@aj@@",
+  "3~qaj.q2@a",
+  "~qaj2.q2@a",
+  "ylpqaj.q3@a",
+  "yyPqaj.jq2@a",
+  '"bylj"bpqaj.jq2@a',
+  'xxx"1pqa.jq2@a',
+  'xxx"1pqa.jq2@a..',
+  'ylpqa"b.jq2@a',
+  "<C-a>qaj.q3@a",
+  "<C-a>qa3.jq2@a",
+  "<C-x>qaj.q3@a",
+  // Typed by hand, and other changes.
+  "~j.j.",
+  "~qaj.jxq",
+  "ylpqaviwp.jq2@a",
+  "vl~qaj.q2@a",
+  "Vj<C-a>qaj.jq2@a",
+  "xqaj.q3@a",
+  "Jqaj.q2@a",
+  "gJqaj.q2@a",
+  "rzqaj.q3@a",
+  ">>qaj.q3@a",
+  "gUwqaj.q3@a",
+  "Dqaj.q3@a",
+  "gccqaj.q3@a",
+  "A;<Esc>qaj.q3@a",
+  // With `Q`, inside another macro, on selected lines, and undone.
+  "~qaj.q3Q",
+  "~qaj.qqb@ajxq2@b",
+  "~qaj.qqbj2@aA;<Esc>q@b",
+  "~qa.A;<Esc>qVjj@a",
+  "ylpqaj.qVjj@a",
+  "~qa.A;<Esc>qVjj@au<C-r>",
+  "<C-a>qa.xqVjjQu",
+  "~qa.jq2@au",
+  "~qa.jq2@auu<C-r>",
+  "ylpqa.u<C-r>jq2@au",
+];
+
 const UNDO = [
   // The cursor is saved on the line below the first one changed.
   "ckx<Esc>u",
@@ -2268,6 +2320,14 @@ describe("engine matches Neovim", () => {
     });
   });
 
+  describe("`.` inside a macro", () => {
+    it.concurrent.each(
+      casesFor(DOT_IN_MACROS).map((c) => [caseName(c), c] as const),
+    )("%s", async (_, c) => {
+      await expectSameAsNvim(c);
+    });
+  });
+
   describe("undo of macros that break undo themselves", () => {
     const keys = [
       "qaA x<C-u>y<Esc>q@au",
@@ -2317,7 +2377,12 @@ describe("engine matches Neovim", () => {
         ]),
       ),
       // Vim's `defaults.vim` maps `Q` to `gq`.
-      "editing: macros": (EDITS.macros ?? []).filter((k) => !k.includes("Q")),
+      ...Object.fromEntries(
+        ["macros", "undo of replayed keys"].map((group) => [
+          `editing: ${group}`,
+          (EDITS[group] ?? []).filter((k) => !k.includes("Q")),
+        ]),
+      ),
       "visual: selecting": VISUAL.selecting ?? [],
       "visual: join": VISUAL.join ?? [],
       "undo and redo": UNDO,
@@ -2439,6 +2504,9 @@ const EDIT_KEYS = [..."xXDCsSYJpP~.".split(""), "gJ", "<C-a>", "<C-x>", "gcc"];
 const MACRO_EDITS = EDIT_KEYS.filter(
   (k) => !["C", "s", "S", "gcc"].includes(k),
 );
+
+/** Neovim ends a macro after some uses of `.`, where Vim runs on. */
+const VIM_MACRO_EDITS = MACRO_EDITS.filter((k) => k !== ".");
 
 /**
  * Neovim counts bytes when it copies the text typed in a block to its other
@@ -2592,7 +2660,10 @@ function randomKeys(
         keys += "q" + pick(MACRO_REGISTERS);
         const recorded = 1 + Math.floor(next() * 3);
         for (let r = 0; r < recorded; r++)
-          keys += next() < 0.3 ? pick(MACRO_EDITS) : pick(MOTION_KEYS);
+          keys +=
+            next() < 0.3
+              ? pick(vim ? VIM_MACRO_EDITS : MACRO_EDITS)
+              : pick(MOTION_KEYS);
         keys += "q";
       } else {
         keys += pick([...MACRO_REGISTERS.map((r) => "@" + r), "@@", "Q"]);

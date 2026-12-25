@@ -288,6 +288,15 @@ function dot(
   editor.stuffQueue = [...kept, ...register, ...keys];
 }
 
+/**
+ * Neovim's `prep_redo_cmd`: it stores a `<Nul>` after a command that takes
+ * no second character. When `.` replays it, the `<Nul>` fails, which drops
+ * the rest of a macro. Vim stores none.
+ */
+function prepRedoCmd(editor: Editor, keys: readonly Key[]): void {
+  editor.redo = editor.options.flavor === "vim" ? keys : [...keys, "<Nul>"];
+}
+
 /** Runs a complete normal-mode command. */
 export function runNormal(editor: Editor, parsed: ParsedCommand): void {
   editor.updateCurswant();
@@ -368,7 +377,7 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
         editor.beepFlush();
         break;
       }
-      editor.redo = prefix;
+      prepRedoCmd(editor, prefix);
       swapChars(editor, count1);
       break;
     case "J":
@@ -396,12 +405,12 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       break;
     case "p":
     case "P":
-      editor.redo = [...registerKeys, ...prefix];
+      prepRedoCmd(editor, [...registerKeys, ...prefix]);
       doPut(editor, command === "p", count1, null, parsed.register ?? null);
       break;
     case "<C-a>":
     case "<C-x>":
-      editor.redo = prefix;
+      prepRedoCmd(editor, prefix);
       addSub(editor, command === "<C-x>", count1);
       break;
     case ".":
@@ -630,6 +639,10 @@ export function normalKey(
   // Every typed key closes the open undo block (Neovim's `may_sync_undo`);
   // keys replayed by `.` or a macro do not.
   if (editor.typed) editor.uSync();
+  // `:normal` updates the desired column before each command, even one that
+  // fails (Neovim's `exec_normal`).
+  if (editor.normalDepth > 0 && editor.pending.length === 0)
+    editor.updateCurswant();
   editor.pending = [...editor.pending, key];
   if (isVisualMode(editor.mode)) return visualKey(editor, allows);
   const result = parseNormal(editor.pending, parseContext(editor));

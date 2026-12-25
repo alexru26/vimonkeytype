@@ -203,6 +203,25 @@ describe("macros that run on and on", () => {
     }
   });
 
+  it("runs a macro on after `.` repeats `~`, a put or `<C-a>` in Vim", () => {
+    const run = (text: string[], keys: string) => ({
+      vim: feedKeys(createState(text, at, { flavor: "vim" }), keys).lines,
+      neovim: feedKeys(createState(text, at), keys).lines,
+    });
+    expect(run(["a", "b", "c", "d"], "~qaj.q2@a")).toEqual({
+      vim: ["A", "B", "C", "D"],
+      neovim: ["A", "B", "C", "d"],
+    });
+    expect(run(["a", "b", "c", "d"], "ylpqaj.q2@a")).toEqual({
+      vim: ["aa", "ba", "ca", "da"],
+      neovim: ["aa", "ba", "ca", "d"],
+    });
+    expect(run(["5", "5", "5", "5"], "<C-a>qaj.q2@a")).toEqual({
+      vim: ["6", "6", "6", "6"],
+      neovim: ["6", "6", "6", "5"],
+    });
+  });
+
   it("stops a macro that runs itself on selected lines", () => {
     const state = feedKeys(createState(lines, at), "qaqqaxV@aq@a");
     expect(state.message).toBe("E169: Command too recursive");
