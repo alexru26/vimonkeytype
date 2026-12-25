@@ -161,27 +161,33 @@ const SHORTHANDS: Readonly<
 };
 
 /**
- * Runs the keys commands put in the stuff buffer (`editor.stuffQueue`) as
- * Neovim reads them: before any other key, not filtered, and all dropped by
- * a failing command. Keys stuffed while they run go before those waiting.
+ * Runs the keys commands put in `editor.stuffQueue` and `editor.macroQueue`
+ * as Neovim reads them: before any other key, stuffed ones first, not
+ * filtered, and all dropped by a failing command. Keys added while they run
+ * go before those waiting.
  */
 export function runStuffed(editor: Editor): void {
-  if (editor.stuffQueue.length === 0) return;
-  const wasStuffed = editor.stuffed;
+  if (editor.stuffQueue.length === 0 && editor.macroQueue.length === 0) return;
+  const { typed: wasTyped, stuffed: wasStuffed } = editor;
   // The keys still to be run, the next one last.
+  const stuffed: Key[] = [];
   const waiting: Key[] = [];
-  editor.stuffed = true;
+  editor.typed = false;
   for (;;) {
-    for (const key of editor.stuffQueue.reverse()) waiting.push(key);
+    for (const key of editor.stuffQueue.reverse()) stuffed.push(key);
+    for (const key of editor.macroQueue.reverse()) waiting.push(key);
     // Keys further back than the limit can never run.
     if (waiting.length > 2 * MAX_STUFFED_KEYS)
       waiting.splice(0, waiting.length - MAX_STUFFED_KEYS - 1);
     editor.stuffQueue = [];
+    editor.macroQueue = [];
     editor.flushed = false;
-    const key = waiting.pop();
+    editor.stuffed = stuffed.length > 0;
+    const key = stuffed.pop() ?? waiting.pop();
     if (key === undefined) break;
     // A macro that runs itself never ends in Neovim, until `<C-c>`.
     if (++editor.stuffedKeys > MAX_STUFFED_KEYS) {
+      editor.typed = true;
       editor.stuffed = false;
       anyKey(editor, "<Esc>");
       break;
@@ -189,11 +195,12 @@ export function runStuffed(editor: Editor): void {
     // Neovim's `insert_check` runs before every key, even replayed ones.
     if (editor.insert) insertCheck(editor);
     anyKey(editor, key);
-    if (editor.flushed) waiting.length = 0;
+    if (editor.flushed) stuffed.length = waiting.length = 0;
   }
   // A command a macro leaves unfinished waits for the keys typed next.
   if (!editor.executing) editor.pending = [];
   editor.flushed = false;
+  editor.typed = wasTyped;
   editor.stuffed = wasStuffed;
 }
 
@@ -560,11 +567,11 @@ function macroOnLines(editor: Editor, regname: string | null): void {
 /** What the parser needs to know about `editor`. */
 export function parseContext(editor: {
   readonly recording: unknown;
-  readonly stuffed?: boolean;
+  readonly typed?: boolean;
   readonly options: { readonly flavor: Flavor };
 }): ParseContext {
   return {
-    bareQ: editor.recording !== null || editor.stuffed === true,
+    bareQ: editor.recording !== null || editor.typed === false,
     flavor: editor.options.flavor,
   };
 }
@@ -621,8 +628,8 @@ export function normalKey(
   allows: CommandFilter = () => true,
 ): NormalCommand | null {
   // Every typed key closes the open undo block (Neovim's `may_sync_undo`);
-  // keys replayed by `.` do not.
-  if (!editor.stuffed) editor.uSync();
+  // keys replayed by `.` or a macro do not.
+  if (editor.typed) editor.uSync();
   editor.pending = [...editor.pending, key];
   if (isVisualMode(editor.mode)) return visualKey(editor, allows);
   const result = parseNormal(editor.pending, parseContext(editor));

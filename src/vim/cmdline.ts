@@ -123,7 +123,7 @@ export function cmdlineKey(editor: Editor, key: Key): CmdlineResult {
     case "<Esc>":
       close(editor, cmdline);
       // An `<Esc>` that was not typed, as from a macro, runs the line.
-      return editor.stuffed ? { done: "execute", text } : { done: "cancel" };
+      return editor.typed ? { done: "cancel" } : { done: "execute", text };
     case "<C-c>":
       close(editor, cmdline);
       return { done: "cancel" };

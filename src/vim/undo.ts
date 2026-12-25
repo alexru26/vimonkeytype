@@ -111,12 +111,19 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
   };
 }
 
-/** `u` with a count. Stops early when there is nothing left to undo. */
+/**
+ * `u` with a count. Stops early when there is nothing left to undo. A
+ * replayed `u` undoes only the block still open, whatever its count.
+ */
 export function undo(editor: Editor, count: number): void {
+  const times = editor.open ? 1 : count;
   editor.uSync();
-  for (let n = 0; n < count; n++) {
+  for (let n = 0; n < times; n++) {
     const header = editor.done.pop();
-    if (!header) break;
+    if (!header) {
+      editor.beepFlush();
+      break;
+    }
     editor.undone.push(undoRedo(editor, header));
   }
   editor.setCurswant = true;
@@ -127,7 +134,10 @@ export function redo(editor: Editor, count: number): void {
   editor.uSync();
   for (let n = 0; n < count; n++) {
     const header = editor.undone.pop();
-    if (!header) break;
+    if (!header) {
+      editor.beepFlush();
+      break;
+    }
     editor.done.push(undoRedo(editor, header));
   }
   editor.setCurswant = true;

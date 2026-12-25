@@ -1233,6 +1233,40 @@ const EDITS: Record<string, string[]> = {
     "d2ix",
     "diw.",
   ],
+  "undo of replayed keys": [
+    // A macro is one change, whatever it types.
+    "qaA;<Esc>jq2@au",
+    "qaA;<Esc>jq2@auu<C-r><C-r>",
+    "qaA;<Esc>jq@a@auu<C-r>",
+    "qaA;<Esc>xq@au",
+    "qaofoo<Esc>jddq2@au<C-r>",
+    "qaA;<Esc>qqb@ajq2@bu<C-r>",
+    // Nothing left to undo or redo stops the macro.
+    "qaujq@a",
+    "qa<C-r>jq2@a",
+    "xxqa2ujq@a",
+    // `u` undoes only the change still open, whatever its count.
+    "qax3uqxx@a",
+    "xxqaA;<Esc>3uq@a",
+    "xxqax2u<C-r>jq@a",
+    // `.` replays an insert as one change too.
+    "A;<Esc>j.uu<C-r><C-r>",
+    "A;<Esc>j.j.2u2<C-r>",
+    "A;<Esc>3.u<C-r>",
+    "2A;<Esc>j3.u<C-r>",
+    "onew<Esc>..uu<C-r>",
+    "cwX<Esc>w2.uu<C-r>",
+    "A x<C-w>y<Esc>j.uu<C-r>",
+    // `.`, `u` and `<C-r>` inside a macro.
+    "A;<Esc>jqa.jq2@auu<C-r>",
+    "A;<Esc>qa.u<C-r>jq2@au",
+    "A;<Esc>qa..u.jq@au<C-r>",
+    "A x<C-w>y<Esc>qa.jq@au",
+    // A macro on each selected line.
+    "qaA;<Esc>qVj@au<C-r>",
+    "A;<Esc>qa.uqVj@au",
+    "xxxqauqVjj@a",
+  ],
   macros: [
     // Recording and running.
     "qa",
@@ -1279,6 +1313,9 @@ const EDITS: Record<string, string[]> = {
     "qaqqaj@aq@a",
     "qaqqaA;<Esc>j@aq@a",
     "qaA;<Esc>jq9999@a",
+    // `;` repeats the last search a macro ran, but not one `.` replayed.
+    "qafeqfo0@a;",
+    "dfeqa.qfn0@a0;",
     // Appending, and registers that hold text.
     "qadwqqAjq@a",
     '"ayiwqAxq@a',
@@ -2229,6 +2266,29 @@ describe("engine matches Neovim", () => {
     ])("%s", async (keys) => {
       await expectSameAsNvim({ lines, cursor: { line: 0, col: 0 }, keys });
     });
+  });
+
+  describe("undo of macros that break undo themselves", () => {
+    const keys = [
+      "qaA x<C-u>y<Esc>q@au",
+      "qaA x<C-u>y<Esc>q@auu",
+      "qaA x<C-w>y<Esc>jq2@au<C-r>",
+      "qa3A x<C-w>y<Esc>jq@au",
+      "qaA x<C-u>y<Esc>qVj@au",
+    ];
+    it.concurrent.each(casesFor(keys).map((c) => [caseName(c), c] as const))(
+      "%s",
+      async (_, c) => {
+        const [actual, expected] = await Promise.all([
+          engine.run(c),
+          nvim.run(c),
+        ]);
+        // Neovim records a mapped `<C-u>` in a code of its own.
+        delete actual.registers.a;
+        delete expected.registers.a;
+        expect(actual, JSON.stringify(c)).toEqual(expected);
+      },
+    );
   });
 
   describe("commenting with a 'commentstring'", () => {

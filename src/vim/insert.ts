@@ -550,7 +550,7 @@ function escape(editor: Editor): void {
     ...s.typed,
     ...(s.command === "r" ? [] : ["<Esc>"]),
   ];
-  editor.uSync();
+  if (editor.typed) editor.uSync();
 }
 
 /**

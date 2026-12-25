@@ -123,7 +123,7 @@ export function stopRecording(editor: Editor): void {
 
 /**
  * `{count}@{reg}`: Neovim's `do_execreg`, `count` times. The register's
- * lines go to the stuff buffer as keys, with a line break between them and
+ * lines go to the typeahead buffer as keys, with a line break between them and
  * after the last of whole lines. `@@` runs the register run last. Returns
  * false, after any error, when there is nothing to run.
  */
@@ -159,7 +159,7 @@ export function executeRegister(
   if (keys.length > 0)
     for (let n = 1; n < count1 && all.length <= room; n++)
       for (const key of keys) all.push(key);
-  editor.stuffQueue = all;
+  editor.macroQueue = all;
   editor.executing = true;
   return true;
 }

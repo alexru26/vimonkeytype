@@ -172,10 +172,7 @@ export class Editor {
   recording: Recording | null;
   macro: MacroState;
   message: string | null;
-  /**
-   * Keys from a register run with `@` are being handled: mappings apply to
-   * them, unlike to the keys `.` replays.
-   */
+  /** A register was run with `@` for the key being handled. */
   executing = false;
   /** Keys replayed so far for the key being handled (see `runStuffed`). */
   stuffedKeys = 0;
@@ -184,8 +181,14 @@ export class Editor {
   /** Neovim's `no_smartcase`, set while `*` and `#` search. */
   searchNoSmartcase = false;
   /**
-   * Keys are being replayed by `.` (Neovim's `KeyStuffed`): they are not
-   * mapped, do not sync undo and do not change the last `f` search.
+   * The key comes from the user (Neovim's `KeyTyped`), not from `.` or a
+   * macro. Only typed keys sync undo.
+   */
+  typed = true;
+  /**
+   * The key comes from the stuff buffer (Neovim's `KeyStuffed`), as those
+   * `.` replays do: it is not mapped and does not change the last `f`
+   * search. The keys of a macro are not stuffed.
    */
   stuffed = false;
   /**
@@ -193,6 +196,11 @@ export class Editor {
    * register for `<C-r>`, run as soon as the command returns.
    */
   stuffQueue: Key[] = [];
+  /**
+   * Keys of a register run with `@` (Neovim's typeahead buffer), run once
+   * no stuffed keys are left.
+   */
+  macroQueue: Key[] = [];
   /**
    * `.` is repeating a change made in Visual mode, on as much text as that
    * one changed (Neovim's `redo_VIsual_busy`).
