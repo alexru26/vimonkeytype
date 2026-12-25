@@ -677,7 +677,7 @@ function insertRegister(
   }
   const keys: Key[] = [];
   register.lines.forEach((line, i) => {
-    keys.push(...textKeys(line, literally === "<C-r>"));
+    for (const typed of textKeys(line, literally === "<C-r>")) keys.push(typed);
     if (register.type === "line" || i < register.lines.length - 1)
       keys.push("<NL>");
   });

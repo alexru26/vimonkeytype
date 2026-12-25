@@ -159,3 +159,45 @@ describe("recording a macro with commands filtered", () => {
     expect(state.registers.values.a?.lines).toEqual(["Axy\u001b"]);
   });
 });
+
+describe("macros that run on and on", () => {
+  const at = { line: 0, col: 0 };
+  const lines = ["one two", "three four", "five"];
+
+  it("stops a macro that runs itself and never fails", () => {
+    for (const body of ["A;<Esc>", "x", "~"]) {
+      const state = feedKeys(createState(lines, at), `qaqqa${body}@aq@a`);
+      expect(state.mode).toBe("normal");
+      expect(state.pending).toEqual([]);
+      expect(state.lines.slice(1)).toEqual(lines.slice(1));
+      expect(feedKeys(state, "j0x").lines[1]).toBe("hree four");
+    }
+  });
+
+  it("ends a macro that runs itself where a command fails", () => {
+    const moved = feedKeys(createState(lines, at), "qaqqaj@aq@a");
+    expect(moved.cursor).toEqual({ line: 2, col: 0 });
+    const changed = feedKeys(createState(lines, at), "qaqqaA;<Esc>j@aq@a");
+    expect(changed.lines).toEqual(["one two;", "three four;", "five;"]);
+  });
+
+  it("runs a macro with a huge count until a command fails", () => {
+    const state = feedKeys(createState(lines, at), "qaA;<Esc>jq99999999@a");
+    expect(state.lines).toEqual(["one two;", "three four;", "five;"]);
+    const nested = feedKeys(
+      createState(lines, at),
+      "qaqqaA;<Esc>99999999@aq@a",
+    );
+    expect(nested.mode).toBe("normal");
+    expect(feedKeys(createState(lines, at), "qaq99999999@a").lines).toEqual(
+      lines,
+    );
+  });
+
+  it("stops a macro that runs itself on selected lines", () => {
+    const state = feedKeys(createState(lines, at), "qaqqaxV@aq@a");
+    expect(state.message).toBe("E169: Command too recursive");
+    expect(state.mode).toBe("normal");
+    expect(state.lines).toEqual(["", "three four", "five"]);
+  });
+});

@@ -177,8 +177,10 @@ export class Editor {
    * them, unlike to the keys `.` replays.
    */
   executing = false;
-  /** Keys replayed so far for the key being handled (see `stuffKeys`). */
+  /** Keys replayed so far for the key being handled (see `runStuffed`). */
   stuffedKeys = 0;
+  /** How many `:normal` commands are running, one inside the other. */
+  normalDepth = 0;
   /** Neovim's `no_smartcase`, set while `*` and `#` search. */
   searchNoSmartcase = false;
   /**
@@ -191,6 +193,8 @@ export class Editor {
    * register for `<C-r>`, run as soon as the command returns.
    */
   stuffQueue: Key[] = [];
+  /** The stuffed keys still to be run, the next one last. */
+  waiting: readonly Key[] = [];
   /**
    * `.` is repeating a change made in Visual mode, on as much text as that
    * one changed (Neovim's `redo_VIsual_busy`).

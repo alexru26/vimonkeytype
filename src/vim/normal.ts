@@ -32,6 +32,7 @@ import type { Flavor } from "./state";
 import { isVisualMode, type Editor } from "./editor";
 import { insertKey, startInsert } from "./insert";
 import {
+  MAX_STUFFED_KEYS,
   executeRegister,
   replayRecorded,
   startRecording,
@@ -159,46 +160,40 @@ const SHORTHANDS: Readonly<
   Y: { op: "y", motion: "$" },
 };
 
-/** How many replayed keys one typed key may run, as if `<C-c>` stopped them. */
-const MAX_STUFFED_KEYS = 100_000;
-
 /**
- * Feeds `keys` as if Neovim read them from its stuff buffer: not mapped,
- * not filtered, and stopped by a failing command.
+ * Runs the keys commands put in the stuff buffer (`editor.stuffQueue`) as
+ * Neovim reads them: before any other key, not filtered, and all dropped by
+ * a failing command. Keys stuffed while they run go before those waiting.
  */
-function stuffKeys(editor: Editor, keys: readonly Key[]): void {
+export function runStuffed(editor: Editor): void {
+  if (editor.stuffQueue.length === 0) return;
   const wasStuffed = editor.stuffed;
+  const outer = editor.waiting;
+  const waiting: Key[] = [];
+  editor.waiting = waiting;
   editor.stuffed = true;
-  editor.flushed = false;
-  for (const key of keys) {
-    if (editor.flushed) break;
+  for (;;) {
+    for (const key of editor.stuffQueue.reverse()) waiting.push(key);
+    editor.stuffQueue = [];
+    editor.flushed = false;
+    const key = waiting.pop();
+    if (key === undefined) break;
     // A macro that runs itself never ends in Neovim, until `<C-c>`.
     if (++editor.stuffedKeys > MAX_STUFFED_KEYS) {
-      editor.stuffQueue = [];
-      editor.beepFlush();
+      editor.stuffed = false;
+      anyKey(editor, "<Esc>");
       break;
     }
     // Neovim's `insert_check` runs before every key, even replayed ones.
     if (editor.insert) insertCheck(editor);
     anyKey(editor, key);
-    runStuffed(editor);
+    if (editor.flushed) waiting.length = 0;
   }
   // A command a macro leaves unfinished waits for the keys typed next.
   if (!editor.executing) editor.pending = [];
   editor.flushed = false;
   editor.stuffed = wasStuffed;
-}
-
-/**
- * Runs the keys a command put in the stuff buffer (`editor.stuffQueue`),
- * which Neovim reads before any other key.
- */
-export function runStuffed(editor: Editor): void {
-  while (editor.stuffQueue.length > 0) {
-    const keys = editor.stuffQueue;
-    editor.stuffQueue = [];
-    stuffKeys(editor, keys);
-  }
+  editor.waiting = outer;
 }
 
 /** `r{char}`: Neovim's `nv_replace`. */
@@ -220,7 +215,7 @@ function replaceCommand(
   if (char === "\t" && (editor.options.expandtab || editor.options.smarttab)) {
     // With 'expandtab' or 'smarttab' a tab goes through Replace mode, to get
     // the indent right.
-    stuffKeys(editor, [...countKeys(count1), "R", "<Tab>", "<Esc>"]);
+    editor.stuffQueue = [...countKeys(count1), "R", "<Tab>", "<Esc>"];
     return;
   }
   if (char === "\r" || char === "\n") {
@@ -282,7 +277,7 @@ function dot(
   }
   const kept =
     regname === undefined ? [] : [...countKeys(count0), '"', regname];
-  stuffKeys(editor, [...kept, ...register, ...keys]);
+  editor.stuffQueue = [...kept, ...register, ...keys];
 }
 
 /** Runs a complete normal-mode command. */
@@ -520,6 +515,9 @@ function cmdlineInput(editor: Editor, key: Key): void {
   );
 }
 
+/** How deep commands that run `:normal` may nest (Neovim's `do_cmdline`). */
+const MAX_NORMAL_DEPTH = 200;
+
 /**
  * Neovim's linewise Visual mode `@{reg}` and `Q` mappings, which run
  * `:normal! @{reg}` on each selected line: from the start of the line, with
@@ -534,16 +532,27 @@ function macroOnLines(editor: Editor, regname: string | null): void {
   const oap = newOpArg(null, anchor);
   oap.visual = newVisualRegion("visual-line");
   doPendingOperator(editor, oap, editor.curswant, []);
+  if (editor.normalDepth >= MAX_NORMAL_DEPTH) {
+    editor.emsg("E169: Command too recursive");
+    return;
+  }
+  editor.normalDepth++;
   for (let line = top; line <= bottom; line++) {
     editor.cursor = { line: Math.min(line, editor.lineCount - 1), col: 0 };
-    if (regname !== null) stuffKeys(editor, ["@", regname]);
+    if (regname !== null) {
+      editor.stuffQueue = ["@", regname];
+      runStuffed(editor);
+    }
     if (
       editor.pending.length > 0 ||
       editor.inserting ||
       editor.mode === "cmdline"
-    )
-      stuffKeys(editor, ["<Esc>"]);
+    ) {
+      editor.stuffQueue = ["<Esc>"];
+      runStuffed(editor);
+    }
   }
+  editor.normalDepth--;
   editor.setCurswant = true;
 }
 

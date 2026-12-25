@@ -38,7 +38,7 @@ import {
 } from "@/vim";
 import { Editor, createState } from "@/vim/editor";
 import { insertKey } from "@/vim/insert";
-import { normalKey, runNormal } from "@/vim/normal";
+import { normalKey, runNormal, runStuffed } from "@/vim/normal";
 import type { Registers } from "@/vim/state";
 import { TextCache } from "./cache";
 import {
@@ -1563,6 +1563,7 @@ interface SegmentContext {
 export function press(editor: Editor, key: Key): void {
   if (editor.inserting) insertKey(editor, key);
   else normalKey(editor, key);
+  runStuffed(editor);
 }
 
 function eraseKey(editor: Editor): string {

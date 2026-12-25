@@ -1271,6 +1271,14 @@ const EDITS: Record<string, string[]> = {
     "qaxjq99@a",
     "qajxq99@a",
     "qahxq@a",
+    // Also from inside another macro or `.`.
+    'Ofz<Esc>0"ay$uO@ax<Esc>0"by$u@b',
+    'Ofz<Esc>0"ay$uO.@ax<Esc>0"by$u@b',
+    "qa.xq@a",
+    // A macro that runs itself, until a command fails.
+    "qaqqaj@aq@a",
+    "qaqqaA;<Esc>j@aq@a",
+    "qaA;<Esc>jq9999@a",
     // Appending, and registers that hold text.
     "qadwqqAjq@a",
     '"ayiwqAxq@a',

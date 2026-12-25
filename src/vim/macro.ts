@@ -13,6 +13,9 @@ import type { Key } from "./keys";
 import { putRegister } from "./registers";
 import type { Register, RegisterName } from "./state";
 
+/** How many replayed keys one typed key may run, as if `<C-c>` stopped them. */
+export const MAX_STUFFED_KEYS = 20_000;
+
 /** Neovim's `K_SPECIAL`, which starts the code of a special key. */
 const K_SPECIAL = "\x80";
 
@@ -146,13 +149,17 @@ export function executeRegister(
   if (!register) return false;
   const keys: Key[] = [];
   register.lines.forEach((line, i) => {
-    keys.push(...textToKeys(line));
+    for (const key of textToKeys(line)) keys.push(key);
     if (register.type === "line" || i < register.lines.length - 1)
       keys.push("<NL>");
   });
-  const all: Key[] = [];
-  for (let n = 0; n < count1; n++) all.push(...keys);
-  editor.stuffQueue = [...all, ...editor.stuffQueue];
+  // Copies that the key limit would not let run are not made.
+  const room = MAX_STUFFED_KEYS - editor.waiting.length;
+  const all = [...keys];
+  if (keys.length > 0)
+    for (let n = 1; n < count1 && all.length <= room; n++)
+      for (const key of keys) all.push(key);
+  editor.stuffQueue = all;
   editor.executing = true;
   return true;
 }

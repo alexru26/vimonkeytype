@@ -4,7 +4,8 @@
  * is two or three edits, so `.` alone cannot repeat it.
  *
  * The hint is built, not searched: the edit solver plans a few edits, not a
- * change made over and over. A task is only made when the macro beats both
+ * change made over and over. It is the shortest way to type the macro, from
+ * either end of the lines. A task is only made when the macro beats both
  * making the change line by line, with `.` repeating one edit of each, and
  * making each edit on every line before the next, with a count, `.` or a
  * blockwise selection. So the macro is the way to practice.
@@ -58,6 +59,14 @@ interface LineEdit {
    * have extended it.
    */
   readonly block?: readonly Key[];
+  /** The end of the text it works at, if it does at one. */
+  readonly at?: "start" | "end";
+  /** It types text there. */
+  readonly types?: true;
+  /** The command that makes it and goes on to type text, in one key less. */
+  readonly change?: NormalCommand;
+  /** The command that does the same to a word of one character. */
+  readonly single?: "s" | "x" | "~";
 }
 
 /**
@@ -70,50 +79,75 @@ const LINE_EDITS: readonly LineEdit[] = [
     group: "insert-append",
     keys: (typed) => ["I", ...typed(), "<Esc>"],
     block: [],
+    at: "start",
+    types: true,
   },
   {
     needs: ["A"],
     group: "insert-append",
     keys: (typed) => ["A", ...typed(), "<Esc>"],
     block: ["$"],
+    at: "end",
+    types: true,
   },
   {
     needs: ["^", "x"],
     group: "single-chars",
     keys: () => ["^", "x"],
     block: [],
+    at: "start",
+    change: "s",
   },
-  { needs: ["$", "x"], group: "single-chars", keys: () => ["$", "x"] },
+  {
+    needs: ["$", "x"],
+    group: "single-chars",
+    keys: () => ["$", "x"],
+    at: "end",
+    change: "s",
+  },
   {
     needs: ["^", "~"],
     group: "single-chars",
     keys: () => ["^", "~"],
     block: [],
+    at: "start",
   },
   {
     needs: ["^", "d", "w"],
     group: "delete-operator",
     keys: () => ["^", "d", "w"],
+    at: "start",
+    single: "x",
+    change: "c",
   },
   {
     needs: ["$", "D", "b"],
     group: "delete-operator",
     keys: () => ["$", "b", "D"],
+    at: "end",
+    change: "C",
   },
   {
     needs: ["^", "c", "w"],
     group: "change-operator",
     keys: (typed) => ["^", "c", "w", ...typed(), "<Esc>"],
+    at: "start",
+    single: "s",
+    types: true,
   },
   {
     needs: ["^", "gU", "w"],
     group: "case-operators",
     keys: () => ["^", "g", "U", "w"],
+    at: "start",
+    single: "~",
   },
   {
     needs: ["^", "g~", "w"],
     group: "case-operators",
     keys: () => ["^", "g", "~", "w"],
+    at: "start",
+    single: "~",
   },
   { needs: [">"], group: "indent", keys: () => [">", ">"], counted: true },
   {
@@ -139,10 +173,38 @@ function counted(count: number, keys: readonly Key[]): Key[] {
 /** Moves that a line edit starts with, which `.` does not repeat. */
 const LEADS = new Set<Key>(["^", "$", "b"]);
 
+/** `keys` with none, some or all of the moves they start with left out. */
+function shortened(keys: readonly Key[]): (readonly Key[])[] {
+  const lead = keys.findIndex((k) => !LEADS.has(k));
+  return Array.from({ length: lead + 1 }, (_, n) => keys.slice(n));
+}
+
+/** `>$` indents the line and stays at its end, which saves a key of `>>$`. */
+function indentToEnd(edit: PlanStep, rest: readonly PlanStep[]): PlanStep[][] {
+  const [after, ...others] = rest;
+  if (edit.keys.join("") !== ">>" || after?.keys[0] !== "$") return [];
+  return [
+    [
+      { keys: [">", "$"], groups: edit.groups },
+      { ...after, keys: after.keys.slice(1) },
+      ...others,
+    ],
+  ];
+}
+
+function orders<T>(items: readonly T[]): (readonly T[])[] {
+  if (items.length < 2) return [items];
+  return items.flatMap((item) =>
+    orders(items.filter((o) => o !== item)).map((rest) => [item, ...rest]),
+  );
+}
+
 /** An edit of the change with the keys it was given. */
 interface MadeEdit extends PlanStep {
   readonly counted: boolean;
   readonly block: readonly Key[] | null;
+  /** The same edit for lines whose first word is one character. */
+  readonly single: PlanStep | null;
 }
 
 /** Keys that make an edit on all the lines, from one end of them. */
@@ -152,9 +214,9 @@ interface Pass {
   readonly top: boolean;
 }
 
-/** A cell to start the change from, and the keys that go there. */
+/** A cell to start the change from, and the steps that go there. */
 interface Way {
-  readonly keys: readonly Key[];
+  readonly steps: readonly PlanStep[];
   /** It is on the first of the lines, rather than the last. */
   readonly top: boolean;
 }
@@ -207,37 +269,34 @@ export class MacroMaker {
       const best = known === undefined ? undefined : reached.get(known);
       if (!best || node.cost < best.cost) toLine.set(node.state.line, id);
     }
-    const keysTo = (id: number | undefined) =>
-      id === undefined
-        ? []
-        : [planTo(reached, id).steps.flatMap((s) => moveStep(s).keys)];
+    const stepsTo = (id: number | undefined) =>
+      id === undefined ? [] : [planTo(reached, id).steps.map(moveStep)];
     // The edits can start at either end of the lines, `I` at their indent.
     const endWays = (first: number, count: number): Way[] =>
       [first, first + count - 1].flatMap((line) => {
         const indent = (lines[line] ?? "").search(/\S/);
         return [toLine.get(line), cells.get(`${line}:${indent}`)]
-          .flatMap(keysTo)
-          .map((keys) => ({ keys, top: line === first }));
+          .flatMap(stepsTo)
+          .map((steps) => ({ steps, top: line === first }));
       });
     const base = createState(lines, start, options);
     for (let attempt = 0; attempt < TRIES; attempt++) {
       const count = pickWeighted(this.random, LINE_WEIGHTS);
-      // Lines in a row with text on each, starting where reach can go.
+      // Lines in a row with text on each, starting where reach can go. On
+      // one character, edits at the start and the end merge.
       const blocks = [...toLine.keys()].filter(
         (line) =>
           line + count <= lines.length &&
-          lines.slice(line, line + count).every((text) => text.trim() !== ""),
+          lines
+            .slice(line, line + count)
+            .every((text) => text.trim().length > 1),
       );
       if (blocks.length === 0) continue;
       const first = pick(this.random, blocks);
-      const id = toLine.get(first);
-      if (id === undefined) continue;
-      const reach = planTo(reached, id).steps.map(moveStep);
       const typed = () => typedText(this.random, snippet, 3);
       const body = this.body(typed);
       if (!body) continue;
-      const others = endWays(first, count);
-      const task = this.task(base, reach, body, count, others);
+      const task = this.task(base, endWays(first, count), body, first, count);
       if (task) return task;
     }
     return null;
@@ -252,15 +311,32 @@ export class MacroMaker {
       // Edits with the same first key could merge into one `.`.
       const first = edit.keys(() => ["x"])[0];
       if (chosen.some((c) => c.keys(() => ["x"])[0] === first)) continue;
+      // Text typed at an end of the line merges with an edit made there.
+      const merges = (c: LineEdit) =>
+        c.at !== undefined &&
+        c.at === edit.at &&
+        (c.types || (edit.types && c.change && this.allowed.has(c.change)));
+      if (chosen.some(merges)) continue;
       chosen.push(edit);
     }
     if (chosen.length < 2) return null;
-    return chosen.map((e) => ({
-      keys: e.keys(typed),
-      groups: [e.group],
-      counted: e.counted ?? false,
-      block: (this.allowed.has("<C-v>") && e.block) || null,
-    }));
+    return chosen.map((e) => {
+      const keys = e.keys(typed);
+      const { single } = e;
+      return {
+        keys,
+        groups: [e.group],
+        counted: e.counted ?? false,
+        block: (this.allowed.has("<C-v>") && e.block) || null,
+        single:
+          single && this.allowed.has(single)
+            ? {
+                keys: ["^", single, ...keys.slice(keys.indexOf("w") + 1)],
+                groups: [single === "s" ? "change-operator" : "single-chars"],
+              }
+            : null,
+      };
+    });
   }
 
   /**
@@ -297,7 +373,8 @@ export class MacroMaker {
           : [leading]) {
           const next = [key, ...lead, ...again];
           const rest = Array.from({ length: count - 1 }, () => next).flat();
-          found.push({ keys: [...keys, ...rest], top: !top });
+          for (const start of shortened(keys))
+            found.push({ keys: [...start, ...rest], top: !top });
         }
     return found.filter(
       ({ keys }, i) =>
@@ -332,7 +409,12 @@ export class MacroMaker {
     const known = new Map<string, readonly Pass[]>();
     const passesOf = (edit: MadeEdit, top: boolean) => {
       const key = `${top} ${edit.keys.join(" ")}`;
-      const found = known.get(key) ?? this.passes(edit, count, top);
+      const typings = edit.single
+        ? [edit, { ...edit, ...edit.single }]
+        : [edit];
+      const found =
+        known.get(key) ??
+        typings.flatMap((typing) => this.passes(typing, count, top));
       known.set(key, found);
       return found;
     };
@@ -361,83 +443,163 @@ export class MacroMaker {
         }),
       );
     };
-    return ways.some(({ keys, top }) => {
+    return ways.some(({ steps, top }) => {
+      const keys = steps.flatMap((s) => s.keys);
       const at = type(base, keys);
       return at !== null && tryFrom(at, keys.length, top, edits);
     });
   }
 
   /**
-   * The task that records `edits` after `reach` and runs them on the next
-   * `count - 1` lines, or null when that fails or is not worth a macro.
-   * `others` are more ways to start making the edits without one.
+   * How many keys one `I` and one `A` on each line take to make `after` from
+   * `before`, or null when they cannot.
+   */
+  private insertsFor(
+    before: readonly string[],
+    after: readonly string[],
+  ): number | null {
+    const parts = before.map((line) => /^(\s*)(.*)$/.exec(line) ?? []);
+    const [, indent = "", text = ""] = parts[0] ?? [];
+    const made = (after[0] ?? "").slice(indent.length);
+    const typing = (typed: string, command: NormalCommand) => {
+      if (typed === "") return 0;
+      return this.allowed.has(command) ? typed.length + 2 : Infinity;
+    };
+    for (
+      let at = made.indexOf(text);
+      at >= 0;
+      at = made.indexOf(text, at + 1)
+    ) {
+      const [head, tail] = [made.slice(0, at), made.slice(at + text.length)];
+      if (parts.every(([, i, t], n) => after[n] === `${i}${head}${t}${tail}`))
+        return typing(head, "I") + typing(tail, "A");
+    }
+    return null;
+  }
+
+  /** The ways to type `edits` and go on to the next line, in any order. */
+  private bodies(edits: readonly MadeEdit[], top: boolean): PlanStep[][] {
+    const next: NormalCommand[] = top ? ["j", "+"] : ["k", "-"];
+    const on = next.filter((key) => this.allowed.has(key));
+    return on.flatMap((key) =>
+      orders(edits).flatMap((order) =>
+        order.reduceRight<PlanStep[][]>(
+          (rests, edit) =>
+            rests.flatMap((rest) => [
+              ...[edit, ...(edit.single ? [edit.single] : [])].flatMap(
+                ({ keys, groups }) =>
+                  shortened(keys).map((typed) => [
+                    { keys: typed, groups },
+                    ...rest,
+                  ]),
+              ),
+              ...indentToEnd(edit, rest),
+            ]),
+          [[{ keys: [key], groups: ["basic-movement"] }]],
+        ),
+      ),
+    );
+  }
+
+  /**
+   * The task that records `edits` on one of `count` lines from `first` and
+   * runs them on the others, or null when that fails or is not worth a
+   * macro. `ways` go to either end of the lines, first the first one.
    */
   private task(
     base: EditorState,
-    reach: readonly PlanStep[],
+    ways: readonly Way[],
     edits: readonly MadeEdit[],
+    first: number,
     count: number,
-    others: readonly Way[],
   ): EditCandidate | null {
-    if (!this.next) return null;
-    const body: PlanStep[] = [
-      ...edits.map(({ keys, groups }) => ({ keys, groups })),
-      { keys: [this.next], groups: ["basic-movement"] },
-    ];
-    const reachKeys = reach.flatMap((s) => s.keys);
-    const bodyKeys = body.flatMap((s) => s.keys);
-    const at = typeKeys(base, reachKeys);
+    const reach = ways[0]?.steps.flatMap((s) => s.keys);
+    if (!this.next || !reach) return null;
+    const next = this.next;
     // The change made line by line, which the macro has to match.
-    let expected = at;
-    for (let n = 0; n < count; n++) {
-      const before = expected.lines;
-      expected = typeKeys(expected, bodyKeys);
-      if (expected.mode !== "normal" || expected.pending.length > 0)
-        return null;
-      if (sameLines(before, expected.lines)) return null;
+    const change = (made: readonly MadeEdit[]): readonly string[] | null => {
+      let state = typeKeys(base, reach);
+      for (let n = 0; n < count; n++) {
+        const before = state.lines;
+        state = typeKeys(state, [...made.flatMap((e) => e.keys), next]);
+        if (state.mode !== "normal" || state.pending.length > 0) return null;
+        if (sameLines(before, state.lines)) return null;
+      }
+      return state.lines;
+    };
+    const target = change(edits);
+    if (!target) return null;
+    // An edit that another one undoes or covers.
+    for (const edit of edits) {
+      const made = change(edits.filter((e) => e !== edit));
+      if (made && sameLines(made, target)) return null;
     }
     const runs = count - 1;
     const replay: PlanStep =
       this.allowed.has("Q") && base.options.flavor === "neovim"
         ? { keys: counted(runs, ["Q"]), groups: ["neovim-mappings"] }
         : { keys: counted(runs, ["@", REGISTER]), groups: ["macros"] };
-    const steps: PlanStep[] = [
-      { keys: ["q", REGISTER], groups: ["macros"] },
-      ...body,
-      { keys: ["q"], groups: ["macros"] },
-      replay,
-    ];
-    const keys = keyCount(reach) + keyCount(steps);
-    if (keys > MAX_MACRO_KEYS) return null;
-    // Line by line, `.` can repeat the longest edit of each line but the
-    // first; the macro has to be shorter than that.
-    const sizes = edits.map((s) => s.keys.length);
-    const each = sizes.reduce((n, k) => n + k, 0);
-    const saved = Math.max(...sizes) - 1;
-    const byLine = each + (count - 1) * (1 + each - saved);
-    if (keyCount(steps) >= byLine) return null;
-    const ways = [{ keys: reachKeys, top: true }, ...others];
-    if (this.byEdit(base, ways, edits, count, expected.lines, keys))
-      return null;
-    const done = typeKeys(
-      at,
-      steps.flatMap((s) => s.keys),
-    );
-    if (!sameLines(done.lines, expected.lines)) return null;
-    if (done.mode !== "normal" || done.pending.length > 0) return null;
-    if (done.recording !== null) return null;
-    const hint = [...reach, ...steps];
-    return {
-      kind: "edit",
-      target: done.lines,
-      hint,
-      optimal: keys,
-      groups: [...new Set(hint.flatMap((s) => s.groups))],
-      end: { line: done.cursor.line, col: done.cursor.col },
-      shape: "fixed",
-      fixed: { anchor: { line: at.cursor.line, col: at.cursor.col }, steps },
-      edits: count,
-      visual: null,
-    };
+    const macros = ways
+      .flatMap((way) => {
+        const at = typeKeys(
+          base,
+          way.steps.flatMap((s) => s.keys),
+        );
+        return this.bodies(edits, way.top).map((body) => {
+          const steps: PlanStep[] = [
+            { keys: ["q", REGISTER], groups: ["macros"] },
+            ...body,
+            { keys: ["q"], groups: ["macros"] },
+            replay,
+          ];
+          const keys = keyCount(way.steps) + keyCount(steps);
+          return { way, at, body, steps, keys };
+        });
+      })
+      .filter(({ keys }) => keys <= MAX_MACRO_KEYS)
+      .sort((a, b) => a.keys - b.keys);
+    for (const { way, at, body, steps, keys } of macros) {
+      const row = at.cursor.line;
+      const once = typeKeys(
+        at,
+        body.flatMap((s) => s.keys),
+      );
+      if (once.lines[row] !== target[row]) continue;
+      const done = typeKeys(
+        at,
+        steps.flatMap((s) => s.keys),
+      );
+      if (!sameLines(done.lines, target)) continue;
+      if (done.mode !== "normal" || done.pending.length > 0) continue;
+      if (done.recording !== null) continue;
+      // Line by line, `.` can repeat the longest edit of each line but the
+      // first; the macro has to be shorter than that.
+      const sizes = body.slice(0, -1).map((s) => s.keys.length);
+      const each = sizes.reduce((n, k) => n + k, 0);
+      const saved = Math.max(...sizes) - 1;
+      const byLine = each + (count - 1) * (1 + each - saved);
+      if (keyCount(steps) >= byLine) return null;
+      const block = [first, first + count] as const;
+      const inserts = this.insertsFor(
+        base.lines.slice(...block),
+        target.slice(...block),
+      );
+      if (inserts !== null && inserts < each) return null;
+      if (this.byEdit(base, ways, edits, count, target, keys)) return null;
+      const hint = [...way.steps, ...steps];
+      return {
+        kind: "edit",
+        target: done.lines,
+        hint,
+        optimal: keys,
+        groups: [...new Set(hint.flatMap((s) => s.groups))],
+        end: { line: done.cursor.line, col: done.cursor.col },
+        shape: "fixed",
+        fixed: { anchor: { line: at.cursor.line, col: at.cursor.col }, steps },
+        edits: count,
+        visual: null,
+      };
+    }
+    return null;
   }
 }
