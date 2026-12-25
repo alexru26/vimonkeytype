@@ -344,7 +344,8 @@ kbd {
   box-decoration-break: clone;
 }
 
-/* A change to make through a selection has colors of its own. */
+/* A change to make through a selection has colors of its own, so its region
+   is only underlined. */
 :where(.lines[data-region="edit"]) .region {
   background: transparent;
 }

@@ -448,7 +448,9 @@ function Message({ text }: { text: string }) {
  * The editor: hybrid line numbers, text, cursor and a statusline. Like a
  * Neovim window it shows `height` rows from the first line in the window,
  * and rows past the end of the text show `~`, so the editor keeps its size
- * from text to text. While a search is typed, the statusline shows it.
+ * from text to text. Lines to add take the place of `~` rows, and once those
+ * run out the editor grows rather than hide text. While a search is typed,
+ * the statusline shows it.
  */
 export function Buffer({
   state,
