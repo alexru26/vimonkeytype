@@ -97,8 +97,9 @@ export async function hintKeys(page: Page): Promise<string[]> {
 }
 
 /**
- * Solves the current task by typing its hint, then waits for the next task
- * (or the results). Returns the number of keys typed.
+ * Solves the current task by typing its hint, then waits until the next task
+ * (or the results) shows, which may still be being made when this one ends.
+ * Returns the number of keys typed.
  */
 export async function solveTask(page: Page): Promise<number> {
   await expect(page.getByTestId("hint-step").first()).toBeVisible({
@@ -111,7 +112,8 @@ export async function solveTask(page: Page): Promise<number> {
   await page.waitForFunction(
     (was) =>
       document.querySelector('[data-testid="results"]') !== null ||
-      document.querySelector<HTMLElement>(".practice")?.dataset.task !== was,
+      (document.querySelector<HTMLElement>(".practice")?.dataset.task !== was &&
+        document.querySelector('[data-testid="hint-step"]') !== null),
     before,
     { timeout: 20_000 },
   );

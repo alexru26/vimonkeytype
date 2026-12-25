@@ -1,6 +1,6 @@
 /**
  * Differences between two texts: the edit distance edit tasks are scored by,
- * and the character diff the live overlay draws.
+ * and the character diff the live overlay draws where lines change.
  *
  * Texts are lines joined with "\n", so joining and splitting lines are
  * single-character edits like any other.

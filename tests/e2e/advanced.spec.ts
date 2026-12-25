@@ -92,9 +92,6 @@ test("round trips number their targets, and typing the hints is perfect", async 
   await open(page);
   let trips = 0;
   for (let n = 0; n < 4; n++) {
-    await expect(page.getByTestId("hint-step").first()).toBeVisible({
-      timeout: 20_000,
-    });
     if ((await page.locator(".numbered").count()) > 0) trips++;
     await solveTask(page);
   }
