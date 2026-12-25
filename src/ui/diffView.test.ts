@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { CORPUS } from "@/content/corpus";
 import { diffText, sameLines } from "@/solver/diff";
 import { pick, seededRandom } from "@/tasks/random";
+import { typesOverLines } from "@/tasks/task";
+import { editTask } from "@/tasks/testing";
+import type { Position } from "@/vim";
 import { readable, textDiff, type LineDiff, type TextDiff } from "./diffView";
 
 const lineDiffs = (a: string[], b: string[]) => textDiff(a, b).lines;
@@ -27,7 +30,7 @@ function drawn(lines: string[], { lines: diffs, added }: TextDiff): string[] {
 }
 
 const draw = (a: string[], b: string[], region?: number[]) =>
-  drawn(a, textDiff(a, b, new Set(region)));
+  drawn(a, textDiff(a, b, { region: new Set(region) }));
 
 describe("textDiff", () => {
   it("marks deleted cells and places inserted text by column", () => {
@@ -190,7 +193,9 @@ describe("textDiff", () => {
             const target = rest.toSpliced(at, 0, ...block);
             if (at > rest.length || sameLines(lines, target)) continue;
             const region = [...lines.keys()].slice(from, to);
-            const diff = textDiff(lines, target, new Set(region));
+            const diff = textDiff(lines, target, {
+              region: new Set(region),
+            });
             expect([...diff.lines.keys()]).toEqual(region);
             expect([...diff.lines.values()].every((d) => d.removed)).toBe(true);
             const added = [...diff.added.values()];
@@ -286,27 +291,80 @@ describe("textDiff", () => {
   });
 
   it("shows lines whole where text is typed over several of them", () => {
-    const over = (lines: string[], typed: string) =>
-      expect(draw(["x", ...lines, "y"], ["x", typed, "y"])).toEqual([
+    const over = (lines: string[], typed: string) => {
+      const [from, to] = [
+        ["x", "", ...lines, "", "y"],
+        ["x", "", typed, "", "y"],
+      ];
+      expect(drawn(from, textDiff(from, to, { typedOver: true }))).toEqual([
         "  x",
+        "  ",
         ...lines.map((line) => `- ${line}`),
         `+ ${typed}`,
+        "  ",
         "  y",
       ]);
+    };
     over(
       ["    pub fn push(&mut self) {", "        self.items.push(item);"],
       "    po",
     );
     over(["    return foo;", "}"], "    res");
-    over(["  timer = setTimeout(() => {", "    timer = undefined;"], "  t");
     over(["possession of a good fortune", "", "However little known"], "po");
     // What stays of the lines is typed around, and shows whole all the same.
-    over(
-      ["const total = items", "  .map(price);"],
-      "const total = foo(price);",
-    );
+    over(["    timer = undefined;", "  }, wait);"], "    timer");
     over(["const total = items", "  .map(price);"], "const total = foo");
     over(["fn main() {", "    one();", "    two();", "}"], "fn main() {foo}");
+    over(["foo(abc);", "bar();"], "foo(xyz);");
+  });
+
+  it("shows other changes inside their lines when text is typed over some", () => {
+    const [from, to] = [
+      ["a b", "x", "c d", "e"],
+      ["a z", "x", "c"],
+    ];
+    expect(drawn(from, textDiff(from, to, { typedOver: true }))).toEqual([
+      "  a [-b-]{+z+}",
+      "  x",
+      "- c d",
+      "- e",
+      "+ c",
+    ]);
+  });
+
+  it("shows what a hint does the way it does it", () => {
+    const hinted = (lines: string[], start: Position, keys: string) => {
+      const task = editTask("ts-debounce", lines, start, keys);
+      const typedOver = typesOverLines(task, "neovim");
+      return drawn(lines, textDiff(lines, task.target, { typedOver }));
+    };
+    const at = (line: number, col = 0) => ({ line, col });
+    const timer = ["  timer = undefined;", "}, wait);", "x"];
+    expect(hinted(timer, at(0, 2), "2Stimer<Esc>")).toEqual([
+      "-   timer = undefined;",
+      "- }, wait);",
+      "+   timer",
+      "  x",
+    ]);
+    // The same text, by a delete.
+    expect(hinted(timer, at(0, 7), "vjf;d")).toEqual([
+      "    timer[- = undefined;-]↵",
+      "  [-}, wait);-]",
+      "  x",
+    ]);
+    expect(hinted(["// one", "// two", "// three"], at(0), "3J")).toEqual([
+      "  // one↵",
+      "  [-//-] two↵",
+      "  [-//-] three",
+    ]);
+    const doc = ["/**", " * Calls fn once.", " */", "x"];
+    expect(
+      hinted(doc, at(0), "V2jJ").filter((row) => /^[-+] /.test(row)),
+    ).toEqual([]);
+    expect(hinted(["foo(abc);", "bar();"], at(0, 4), "cwxyz<Esc>jdd")).toEqual([
+      "  foo([-abc-]{+xyz+});",
+      "- bar();",
+    ]);
   });
 
   it("goes by character where nothing is typed over several lines", () => {
@@ -389,7 +447,8 @@ describe("textDiff", () => {
     for (let round = 0; round < 3000; round++) {
       const [a, b] = [text(), text()];
       const region = new Set(a.keys().filter(() => random() < 0.3));
-      const { lines, added } = textDiff(a, b, region);
+      const typedOver = round % 2 === 0;
+      const { lines, added } = textDiff(a, b, { region, typedOver });
       let made = "";
       a.forEach((line, i) => {
         for (const row of added.get(i) ?? []) made += `${row}\n`;

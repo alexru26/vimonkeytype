@@ -30,7 +30,12 @@ import {
   type Session,
 } from "@/tasks/session";
 import type { Resolved } from "@/tasks/stream";
-import { regionOf, type Task, type TaskStart } from "@/tasks/task";
+import {
+  regionOf,
+  typesOverLines,
+  type Task,
+  type TaskStart,
+} from "@/tasks/task";
 import { selectionRows, type Key } from "@/vim";
 import { Buffer, type Mark } from "./Buffer";
 import { textDiff } from "./diffView";
@@ -315,12 +320,17 @@ export function TestRunner({
   const editTarget = task?.kind === "edit" ? task.target : null;
   const editRegion = task?.kind === "edit" ? goal?.selection : undefined;
   const tabstop = session.editor?.options.tabstop ?? 8;
+  const typedOver = useMemo(
+    () => task?.kind === "edit" && typesOverLines(task, session.flavor),
+    [task, session.flavor],
+  );
   const diff = useMemo(() => {
     if (!editorLines || !editTarget) return undefined;
     // Of two lines that swap, those to select are the ones that move.
     const rows = editRegion && selectionRows(editorLines, editRegion, tabstop);
-    return textDiff(editorLines, editTarget, new Set(rows?.keys()));
-  }, [editorLines, editTarget, editRegion, tabstop]);
+    const region = new Set(rows?.keys());
+    return textDiff(editorLines, editTarget, { region, typedOver });
+  }, [editorLines, editTarget, editRegion, tabstop, typedOver]);
   const idle = useMemo(
     () => idleNotice(settings.groups, settings.flavor),
     [settings.groups, settings.flavor],

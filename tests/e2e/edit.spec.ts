@@ -186,6 +186,32 @@ test("a line that goes is marked whole, and one that moves shows in both places"
   expect(await texts(selected)).toEqual(await texts(removed));
 });
 
+test("lines to type over show whole, above the text to type", async ({
+  page,
+}) => {
+  await seedRandom(page, 2);
+  await presetSettings(page, {
+    groups: ["basic-movement", "visual-line", "change-operator"],
+  });
+  await open(page);
+  const removed = page.locator(".row.removed");
+  const added = page.getByTestId("added");
+  const typesOver = async () =>
+    (await removed.count()) > 1 && (await added.count()) === 1;
+  for (let n = 0; n < 30 && !(await typesOver()); n++) await solveTask(page);
+  expect(await typesOver()).toBe(true);
+  await expect(page.locator(".lines")).not.toContainText("\u21b5");
+  // Nothing of the lines is kept, and nothing is typed inside them.
+  await expect(page.locator(".row:not(.added) .ghost")).toHaveCount(0);
+  await expect(
+    page.locator('.row:not(.removed) [data-testid="deleted"]'),
+  ).toHaveCount(0);
+  const text = (await added.getByTestId("ghost").innerText()).trim();
+  expect((await hintKeys(page)).join("")).toContain(`${text}Escape`);
+  const next = removed.last().locator("xpath=following-sibling::*[1]");
+  await expect(next).toHaveAttribute("data-testid", "added");
+});
+
 test("a search typed over a region to change stays readable", async ({
   page,
 }) => {

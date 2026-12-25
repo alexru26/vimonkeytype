@@ -15,9 +15,11 @@ import type { SelectionGoal, VisualChange } from "@/solver/selection";
 import { sameLines } from "@/solver/diff";
 import {
   createState,
+  step,
   withSelection,
   type EditorState,
   type Flavor,
+  type Key,
   type Position,
   type Selection,
 } from "@/vim";
@@ -116,6 +118,40 @@ export function startEditor(task: Task, flavor: Flavor): EditorState {
   return task.kind === "select" && task.from
     ? withSelection(placed, task.from)
     : placed;
+}
+
+/** The keys `.` stands for in `state`: the last change, with a new count. */
+function repeatedKeys({ mode, pending, redo }: EditorState): readonly Key[] {
+  const isDigit = (key: Key) => /^\d$/.test(key);
+  if (mode !== "normal" || !redo || !pending.every(isDigit)) return ["."];
+  return pending.length > 0
+    ? redo.slice(redo.findIndex((key) => !isDigit(key)))
+    : redo;
+}
+
+/**
+ * Whether the hint of `task` types text in place of text that spans lines, as
+ * `2S` and `ci{` do: a key takes lines out and stays in Insert mode, where
+ * text follows. The text alone does not tell: what is typed may be what a
+ * delete would have left.
+ */
+export function typesOverLines(task: EditTask, flavor: Flavor): boolean {
+  const written = (lines: readonly string[]) =>
+    lines.join("").replace(/\s/g, "").length;
+  let state = startEditor(task, flavor);
+  /** How much text the last change over lines left, while still inserting. */
+  let left: number | null = null;
+  for (const key of task.hint.flatMap((s) => s.keys)) {
+    for (const typed of key === "." ? repeatedKeys(state) : [key]) {
+      const next = step(state, typed).state;
+      if (next.mode !== "insert") left = null;
+      else if (next.lines.length < state.lines.length)
+        left = written(next.lines);
+      else if (left !== null && written(next.lines) > left) return true;
+      state = next;
+    }
+  }
+  return false;
 }
 
 export class NoTaskError extends Error {

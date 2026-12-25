@@ -57,11 +57,6 @@ interface Step {
   readonly target: number | null;
 }
 
-/** A step, with how the line turns into the other. */
-interface LineStep extends Step {
-  readonly parts: readonly DiffPart[];
-}
-
 /** A whole line that goes. */
 const WHOLE: LineDiff = {
   removed: true,
@@ -125,15 +120,24 @@ class DiffBuilder {
   }
 }
 
-/**
- * The differences from `lines` to `target`. When lines trade places, those in
- * `region` go, however many lines they move past.
- */
+/** What is known of the change to make, apart from the texts. */
+export interface DiffOptions {
+  /** The lines to select: when lines trade places, these are the ones to go. */
+  readonly region?: ReadonlySet<number>;
+  /**
+   * Whether text is typed in place of several lines, which then show whole,
+   * whatever the new text shares with them.
+   */
+  readonly typedOver?: boolean;
+}
+
+/** The differences from `lines` to `target`. */
 export function textDiff(
   lines: readonly string[],
   target: readonly string[],
-  region: ReadonlySet<number> = new Set(),
+  { region = new Set(), typedOver = false }: DiffOptions = {},
 ): TextDiff {
+  if (typedOver) return compare(lines, target, outerLines(lines, target), true);
   const moved = movedLines(lines, target, region);
   if (moved) return compare(lines, target, moved);
   const first = compare(lines, target, sharedLines(lines, target, region));
@@ -144,6 +148,35 @@ export function textDiff(
   // An indent can make a line equal to its neighbor, though neither moves.
   const placed = compareInPlace(lines, target, region);
   return placed && placed.size < shared.size ? placed : shared;
+}
+
+/**
+ * The lines both texts have: all those they start and end with, so the lines
+ * typed over stay in one piece, and the most of the others.
+ */
+function outerLines(
+  lines: readonly string[],
+  target: readonly string[],
+): SharedLine[] {
+  const [n, m] = [lines.length, target.length];
+  const most = Math.min(n, m);
+  let start = 0;
+  while (start < most && lines[start] === target[start]) start++;
+  let end = 0;
+  while (end < most - start && lines[n - 1 - end] === target[m - 1 - end])
+    end++;
+  const inner = sharedLines(
+    lines.slice(start, n - end),
+    target.slice(start, m - end),
+    new Set(),
+  );
+  return [
+    ...lines.slice(0, start).map((_, i) => ({ line: i, target: i })),
+    ...inner.map((s) => ({ line: s.line + start, target: s.target + start })),
+    ...lines
+      .slice(n - end)
+      .map((_, i) => ({ line: n - end + i, target: m - end + i })),
+  ];
 }
 
 /**
@@ -212,6 +245,7 @@ function compare(
   lines: readonly string[],
   target: readonly string[],
   shared: readonly SharedLine[],
+  typedOver = false,
 ): DiffBuilder {
   const out = new DiffBuilder(lines);
   let line = 0;
@@ -223,6 +257,7 @@ function compare(
       target,
       { from: line, to: next.line },
       { from: to, to: next.target },
+      typedOver,
       out,
     );
     line = next.line + 1;
@@ -280,26 +315,35 @@ function sharedLines(
   return shared;
 }
 
-/** Marks how the lines `from` turn into the target's lines `to`. */
+/**
+ * Marks how the lines `from` turn into the target's lines `to`: whole when
+ * they are fewer because text is typed over them.
+ */
 function changeLines(
   lines: readonly string[],
   target: readonly string[],
   from: Range,
   to: Range,
+  typedOver: boolean,
   out: DiffBuilder,
 ): void {
   const old = lines.slice(from.from, from.to);
   const now = target.slice(to.from, to.to);
-  const steps: LineStep[] = pairLines(old, now).map((step) => ({
+  if (typedOver && old.length > now.length) {
+    for (let line = from.from; line < from.to; line++) out.remove(line);
+    for (const text of now) out.add(from.to, text);
+    return;
+  }
+  const steps = pairLines(old, now).map((step) => ({
     ...step,
     parts:
       step.line === null || step.target === null
         ? []
         : lineParts(old[step.line] ?? "", now[step.target] ?? ""),
   }));
-  const [before, after] = [flatText(old), flatText(now)];
-  if (old.length > now.length && after.trim() !== "") {
-    const parts = readable(diffText(before, after));
+  if (old.length > now.length && now.length > 0) {
+    const parts = readable(diffText(flatText(old), flatText(now)));
+    const kept = parts.some((p) => p.kind === "same" && /\S/.test(p.text));
     const breaks = parts.some(
       (p) => p.kind === "insert" && p.text.includes("\n"),
     );
@@ -311,23 +355,9 @@ function changeLines(
           : changed(own)),
       0,
     );
-    const size = changed(parts);
-    // Text typed over several lines leaves none of them, whatever it shares
-    // with them.
-    const typed =
-      !keepsWord(before, after) ||
-      (typedAcross(before, after, parts) &&
-        (size < whole || (size === whole && changesAtEdge(steps))));
-    if (typed) {
-      const total = out.size + size;
-      for (let line = from.from; line < from.to; line++) out.remove(line);
-      for (const text of now) out.add(from.to, text);
-      out.size = total;
-      return;
-    }
     // Lines that join, or that lose text across their ends, are not whole
     // lines that go.
-    if (!breaks && size < whole) {
+    if (kept && !breaks && changed(parts) < whole) {
       out.change(from.from, parts);
       return;
     }
@@ -338,51 +368,6 @@ function changeLines(
     else if (t === null) out.remove(next++);
     else out.change(next++, parts);
   }
-}
-
-/**
- * Whether a diff types text in place of text that spans several lines, rather
- * than only joining them or taking text out.
- */
-function typedAcross(
-  old: string,
-  now: string,
-  parts: readonly DiffPart[],
-): boolean {
-  const start = commonPrefix(old, now);
-  const most = Math.min(old.length, now.length) - start;
-  const end = commonSuffix(old, now, most);
-  if (now.slice(start, now.length - end).trim() === "") return false;
-  return parts.some((part, i) => {
-    if (part.kind !== "delete" || !part.text.includes("\n")) return false;
-    const next = parts[i + 1];
-    return solid(part.text) !== solid(next?.kind === "insert" ? next.text : "");
-  });
-}
-
-/** Whether a line changes right where a line that goes meets it. */
-function changesAtEdge(steps: readonly LineStep[]): boolean {
-  return steps.some(({ line, target, parts }, i) => {
-    if (line === null || target === null) return false;
-    const solids = parts.filter((p) => p.text.trim() !== "");
-    const changes = (part: DiffPart | undefined) =>
-      part !== undefined && part.kind !== "same";
-    return (
-      (steps[i - 1]?.target === null && changes(solids[0])) ||
-      (steps[i + 1]?.target === null && changes(solids.at(-1)))
-    );
-  });
-}
-
-/** A text without its blanks. */
-function solid(text: string): string {
-  return text.replace(/\s/g, "");
-}
-
-/** Whether a text can come from another one: not if it is a new word alone. */
-function keepsWord(old: string, now: string): boolean {
-  const kept = now.trim();
-  return /\W/.test(kept) || old.split(/\W+/).includes(kept);
 }
 
 /** How one line turns into another. */
