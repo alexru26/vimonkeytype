@@ -13,7 +13,7 @@ import {
   type Selection,
   type VisualMode,
 } from "@/vim";
-import { BREAK, type LineDiff } from "./diffView";
+import { BREAK, type LineDiff, type TextDiff } from "./diffView";
 import { layoutLine, lineNumber, ruler, type Cell } from "./layout";
 
 const MODE_NAMES: Record<Mode, string> = {
@@ -141,10 +141,19 @@ function Ghost({ text }: { text: string }) {
   );
 }
 
-/** A character an edit task wants gone. */
-function Deleted({ children }: { children: ReactNode }) {
+/** A character an edit task wants gone. An indent is not struck out. */
+function Deleted({
+  indent,
+  children,
+}: {
+  indent: boolean;
+  children: ReactNode;
+}) {
   return (
-    <span className="deleted" data-testid="deleted">
+    <span
+      className={indent ? "deleted indent" : "deleted"}
+      data-testid="deleted"
+    >
       {children}
     </span>
   );
@@ -196,6 +205,7 @@ function LineText({
   diff: LineDiff | undefined;
 }): ReactNode {
   const cells = layoutLine(text, tabstop);
+  const indent = text.search(/\S|$/);
   const parts: ReactNode[] = [];
   const { bar, tabEnd } = cursorStyle;
   const highlightAt = (col: number): Highlight => ({
@@ -262,9 +272,9 @@ function LineText({
   for (const cell of cells) {
     const { col } = cell;
     moveTo(col);
-    const deleted = diff?.deleted.has(col) ?? false;
+    const deleted = diff?.removed || (diff?.deleted.has(col) ?? false);
     const view = deleted ? (
-      <Deleted>
+      <Deleted indent={col < indent}>
         <CellView cell={cell} />
       </Deleted>
     ) : (
@@ -319,6 +329,31 @@ function LineText({
   }
   flush();
   return parts;
+}
+
+/** Lines an edit task still wants added, each on a row of its own. */
+function AddedRows({
+  texts,
+  gutter,
+  tabstop,
+}: {
+  texts: readonly string[];
+  gutter: string;
+  tabstop: number;
+}) {
+  return texts.map((text, i) => (
+    // Rows are positional, like those of the text.
+    <div key={i} className="row added" data-testid="added">
+      <span className="number" style={{ width: gutter }}>
+        +
+      </span>
+      <span className="text" data-testid="ghost">
+        {layoutLine(text, tabstop).map((cell) => (
+          <CellView key={cell.col} cell={cell} />
+        ))}
+      </span>
+    </div>
+  ));
 }
 
 /** How the cursor is drawn in the current mode. */
@@ -420,7 +455,7 @@ export function Buffer({
   focused,
   marks,
   region,
-  diffs,
+  diff,
   textId,
   flash = 0,
 }: {
@@ -429,8 +464,8 @@ export function Buffer({
   marks?: Marks;
   /** The region the task asks to select. */
   region?: RegionToSelect | null;
-  /** How the text differs from an edit task's target, by line. */
-  diffs?: ReadonlyMap<number, LineDiff>;
+  /** How the text differs from an edit task's target. */
+  diff?: TextDiff;
   /** Names the text; a new one fades in. */
   textId?: string;
   /** Changes on each mistake, which flashes the editor. */
@@ -450,7 +485,7 @@ export function Buffer({
   const selectedRows = rowsOf(selectionOf(state));
   const regionRows = rowsOf(region?.selection);
   const style = cursorStyle(state);
-  const gutter = Math.max(3, String(lines.length).length);
+  const gutter = `${Math.max(3, String(lines.length).length) + 1}ch`;
   const current = lines[cursor.line] ?? "";
   const { height } = state.options;
   // While a search is typed the window shows its match, as in Neovim.
@@ -458,12 +493,21 @@ export function Buffer({
   const top = typed?.topline ?? state.view.topline;
   const shown = lines.slice(top, top + height);
   const search = searchHighlights(state, top, top + height - 1);
+  // New lines show next to either of the lines they go between.
+  const addedAt = (line: number) => diff?.added.get(line) ?? [];
+  const bottom = top + shown.length;
+  let addedRows = 0;
+  for (let line = top; line <= bottom; line++)
+    addedRows += addedAt(line).length;
   const wanted = [
     ...[...byLine]
       .filter(([, row]) => [...row.values()].some((m) => m.kind === "target"))
       .map(([line]) => line),
     ...(regionRows ? [...regionRows.keys()] : []),
-    ...(diffs ? [...diffs.keys()] : []),
+    ...(diff ? diff.lines.keys() : []),
+    ...[...(diff?.added.keys() ?? [])].map((line) =>
+      line === bottom ? line - 1 : line,
+    ),
   ];
   const away = offscreenTarget(wanted, top, height);
   return (
@@ -476,49 +520,68 @@ export function Buffer({
       {flash > 0 && (
         <span key={flash} className="mistake-flash" aria-hidden="true" />
       )}
-      <div className="lines" key={textId} data-topline={top}>
+      <div
+        className="lines"
+        key={textId}
+        data-topline={top}
+        data-region={region?.purpose}
+      >
         {shown.map((text, offset) => {
           const index = top + offset;
           return (
-            <div
-              // Rows are positional: a line's identity is its index.
-              key={index}
-              className={index === cursor.line ? "row current" : "row"}
-              data-testid="row"
-              data-line={index}
-            >
-              <span
-                className="number"
-                style={{ width: `${gutter + 1}ch` }}
-                data-testid="line-number"
+            <Fragment key={index}>
+              <AddedRows
+                texts={addedAt(index)}
+                gutter={gutter}
+                tabstop={tabstop}
+              />
+              <div
+                // Rows are positional: a line's identity is its index.
+                className={[
+                  "row",
+                  ...(index === cursor.line ? ["current"] : []),
+                  ...(diff?.lines.get(index)?.removed ? ["removed"] : []),
+                ].join(" ")}
+                data-testid="row"
+                data-line={index}
               >
-                {lineNumber(index, cursor.line)}
-              </span>
-              <span className="text">
-                <LineText
-                  text={text}
-                  line={index}
-                  cursorCol={
-                    index === cursor.line && !cmdline ? cursor.col : null
-                  }
-                  cursorStyle={style}
-                  tabstop={tabstop}
-                  marks={byLine.get(index)}
-                  region={regionRows?.get(index)}
-                  selected={selectedRows?.get(index)}
-                  search={search.get(index)}
-                  incsearched={typed?.rows.get(index)}
-                  diff={diffs?.get(index)}
-                />
-              </span>
-            </div>
+                <span
+                  className="number"
+                  style={{ width: gutter }}
+                  data-testid="line-number"
+                >
+                  {lineNumber(index, cursor.line)}
+                </span>
+                <span className="text">
+                  <LineText
+                    text={text}
+                    line={index}
+                    cursorCol={
+                      index === cursor.line && !cmdline ? cursor.col : null
+                    }
+                    cursorStyle={style}
+                    tabstop={tabstop}
+                    marks={byLine.get(index)}
+                    region={regionRows?.get(index)}
+                    selected={selectedRows?.get(index)}
+                    search={search.get(index)}
+                    incsearched={typed?.rows.get(index)}
+                    diff={diff?.lines.get(index)}
+                  />
+                </span>
+              </div>
+            </Fragment>
           );
         })}
-        {Array.from({ length: Math.max(0, height - shown.length) }, (_, i) => (
-          <div key={`end-${i}`} className="row end" aria-hidden="true">
-            ~
-          </div>
-        ))}
+        <AddedRows texts={addedAt(bottom)} gutter={gutter} tabstop={tabstop} />
+        {Array.from(
+          { length: Math.max(0, height - shown.length - addedRows) },
+          (_, i) => (
+            <div key={`end-${i}`} className="row end" aria-hidden="true">
+              ~
+            </div>
+          ),
+        )}
       </div>
       <div className="status">
         <span className="mode" data-testid="mode">

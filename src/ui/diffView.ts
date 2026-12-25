@@ -1,67 +1,341 @@
 /**
- * How the text on screen differs from an edit task's target, line by line:
- * which cells go, and what text comes where. The editor draws it over the
- * text, so the change to make is visible as it happens.
+ * How the text on screen differs from an edit task's target: which lines and
+ * cells go, and what comes where. The editor draws it over the text, so the
+ * change to make is visible as it happens.
+ *
+ * Lines are compared first, so a line that comes, goes or moves is shown
+ * whole. Only a line that turns into another is compared by character.
  */
-import { diffText, flatText, type DiffPart } from "@/solver/diff";
+import { diffText, editDistance, flatText, type DiffPart } from "@/solver/diff";
 
 /** The differences on one line of the current text. */
 export interface LineDiff {
+  /** The whole line goes, with its line break. */
+  readonly removed: boolean;
   /** Columns of characters the target does not have. */
   readonly deleted: ReadonlySet<number>;
   /**
    * Text the target has that the line lacks, by the column it goes before;
-   * the line's length for its end. A line break shows as `↵`.
+   * the line's length for its end.
    */
   readonly inserts: ReadonlyMap<number, string>;
   /** Whether the line break after the line goes, joining the next line. */
   readonly joinsNext: boolean;
 }
 
-/** Shown for a line break to add or remove. */
-export const BREAK = "↵";
-
-interface MutableLineDiff {
-  deleted: Set<number>;
-  inserts: Map<number, string>;
-  joinsNext: boolean;
+/** The differences between two texts. */
+export interface TextDiff {
+  /** The lines that go or change. */
+  readonly lines: ReadonlyMap<number, LineDiff>;
+  /**
+   * New lines, by the line of the current text they come before; the number
+   * of lines for its end.
+   */
+  readonly added: ReadonlyMap<number, readonly string[]>;
 }
 
-/** The differences from `lines` to `target`, keyed by line. */
-export function lineDiffs(
-  lines: readonly string[],
-  target: readonly string[],
-): Map<number, LineDiff> {
-  const out = new Map<number, MutableLineDiff>();
-  const at = (line: number): MutableLineDiff => {
-    let diff = out.get(line);
-    if (!diff) {
-      diff = { deleted: new Set(), inserts: new Map(), joinsNext: false };
-      out.set(line, diff);
-    }
-    return diff;
-  };
-  let line = 0;
-  let col = 0;
-  for (const part of readable(diffText(flatText(lines), flatText(target)))) {
-    if (part.kind === "insert") {
-      const diff = at(line);
-      const text = part.text.replaceAll("\n", BREAK);
-      diff.inserts.set(col, (diff.inserts.get(col) ?? "") + text);
-      continue;
-    }
-    for (const ch of part.text) {
-      if (ch === "\n") {
-        if (part.kind === "delete") at(line).joinsNext = true;
-        line++;
-        col = 0;
+/** Shown for a line break to remove, where two lines join. */
+export const BREAK = "↵";
+
+/** Lines `from` to `to` of a text, the last one left out. */
+interface Range {
+  readonly from: number;
+  readonly to: number;
+}
+
+/** What becomes of a line: a line of each text, or of one of them. */
+interface Step {
+  readonly line: number | null;
+  readonly target: number | null;
+}
+
+/** A whole line that goes. */
+const WHOLE: LineDiff = {
+  removed: true,
+  deleted: new Set(),
+  inserts: new Map(),
+  joinsNext: false,
+};
+
+class DiffBuilder {
+  readonly lines = new Map<number, LineDiff>();
+  readonly added = new Map<number, string[]>();
+  /** How much text goes and comes. */
+  size = 0;
+
+  constructor(private readonly text: readonly string[]) {}
+
+  remove(line: number): void {
+    this.size += (this.text[line] ?? "").length + 1;
+    this.lines.set(line, WHOLE);
+  }
+
+  add(before: number, text: string): void {
+    this.size += text.length + 1;
+    this.added.set(before, [...(this.added.get(before) ?? []), text]);
+  }
+
+  /** Marks changes by character, in text that starts at `line`. */
+  change(line: number, parts: readonly DiffPart[]): void {
+    let deleted = new Set<number>();
+    let inserts = new Map<number, string>();
+    let col = 0;
+    let size = 0;
+    const close = (joinsNext: boolean) => {
+      if (joinsNext && size === deleted.size && inserts.size === 0)
+        this.lines.set(line, WHOLE);
+      else if (deleted.size > 0 || inserts.size > 0 || joinsNext)
+        this.lines.set(line, { removed: false, deleted, inserts, joinsNext });
+      deleted = new Set();
+      inserts = new Map();
+      col = 0;
+      size = 0;
+      line++;
+    };
+    for (const part of parts) {
+      if (part.kind !== "same") this.size += part.text.length;
+      if (part.kind === "insert") {
+        inserts.set(col, (inserts.get(col) ?? "") + part.text);
         continue;
       }
-      if (part.kind === "delete") at(line).deleted.add(col);
-      col += ch.length;
+      for (const ch of part.text) {
+        if (ch === "\n") {
+          close(part.kind === "delete");
+          continue;
+        }
+        if (part.kind === "delete") deleted.add(col);
+        size++;
+        col += ch.length;
+      }
     }
+    close(false);
+  }
+}
+
+/**
+ * The differences from `lines` to `target`. Where lines could go in several
+ * places, as when two swap, those in `region` go.
+ */
+export function textDiff(
+  lines: readonly string[],
+  target: readonly string[],
+  region: ReadonlySet<number> = new Set(),
+): TextDiff {
+  const first = compare(lines, target, sharedLines(lines, target, region));
+  // Copied lines match in several places. The later ones are only better when
+  // they leave less to change.
+  const last = compare(lines, target, sharedLines(lines, target, region, true));
+  return last.size < first.size ? last : first;
+}
+
+/** The differences between two texts around the lines they share. */
+function compare(
+  lines: readonly string[],
+  target: readonly string[],
+  shared: readonly SharedLine[],
+): DiffBuilder {
+  const out = new DiffBuilder(lines);
+  let line = 0;
+  let to = 0;
+  const end = { line: lines.length, target: target.length };
+  for (const next of [...shared, end]) {
+    changeLines(
+      lines,
+      target,
+      { from: line, to: next.line },
+      { from: to, to: next.target },
+      out,
+    );
+    line = next.line + 1;
+    to = next.target + 1;
   }
   return out;
+}
+
+/** A line both texts have, by its number in each. */
+interface SharedLine {
+  readonly line: number;
+  readonly target: number;
+}
+
+/**
+ * The most lines both texts have in the same order, those in `region` last.
+ * Between equal choices the current text's lines go before others come, and
+ * the first lines that match are shared, or the last ones when `late`.
+ */
+function sharedLines(
+  lines: readonly string[],
+  target: readonly string[],
+  region: ReadonlySet<number>,
+  late = false,
+): SharedLine[] {
+  const n = lines.length;
+  const m = target.length;
+  const width = m + 1;
+  // Sharing one more line outweighs leaving the whole region.
+  const worth = (i: number) => (region.has(i) ? n : n + 1);
+  // best[i * width + j]: the worth of sharing between lines[i..], target[j..].
+  const best = new Float64Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      const at = i * width + j;
+      const both =
+        lines[i] === target[j] ? worth(i) + (best[at + width + 1] ?? 0) : 0;
+      best[at] = Math.max(both, best[at + width] ?? 0, best[at + 1] ?? 0);
+    }
+  }
+  const shared: SharedLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    const at = i * width + j;
+    const here = best[at] ?? 0;
+    const skips = here === best[at + width] || here === (best[at + 1] ?? 0);
+    const matches =
+      lines[i] === target[j] && here === worth(i) + (best[at + width + 1] ?? 0);
+    if (matches && !(late && skips)) shared.push({ line: i++, target: j++ });
+    else if (here === best[at + width]) i++;
+    else j++;
+  }
+  return shared;
+}
+
+/** Marks how the lines `from` turn into the target's lines `to`. */
+function changeLines(
+  lines: readonly string[],
+  target: readonly string[],
+  from: Range,
+  to: Range,
+  out: DiffBuilder,
+): void {
+  const old = lines.slice(from.from, from.to);
+  const now = target.slice(to.from, to.to);
+  const steps = pairLines(old, now).map((step) => ({
+    ...step,
+    parts:
+      step.line === null || step.target === null
+        ? []
+        : lineParts(old[step.line] ?? "", now[step.target] ?? ""),
+  }));
+  // Lines that join, or that lose text across their ends, are not whole lines
+  // that go.
+  if (old.length > now.length && now.length > 0) {
+    const parts = readable(diffText(flatText(old), flatText(now)));
+    const kept = parts.some((p) => p.kind === "same" && /\S/.test(p.text));
+    const breaks = parts.some(
+      (p) => p.kind === "insert" && p.text.includes("\n"),
+    );
+    const whole = steps.reduce(
+      (size, { line, target: t, parts: own }) =>
+        size +
+        (line === null || t === null
+          ? (old[line ?? -1] ?? now[t ?? -1] ?? "").length + 1
+          : changed(own)),
+      0,
+    );
+    if (kept && !breaks && changed(parts) < whole) {
+      out.change(from.from, parts);
+      return;
+    }
+  }
+  let next = from.from;
+  for (const { line, target: t, parts } of steps) {
+    if (line === null) out.add(next, now[t ?? 0] ?? "");
+    else if (t === null) out.remove(next++);
+    else out.change(next++, parts);
+  }
+}
+
+/** How one line turns into another. */
+function lineParts(a: string, b: string): DiffPart[] {
+  const parts = readable(diffText(a, b));
+  const at = b.indexOf(a);
+  if (a.trim() === "" || at < 0 || parts.every((p) => p.kind !== "delete"))
+    return parts;
+  // All of the line stays, however short, with text around it.
+  return [
+    { kind: "insert", text: b.slice(0, at) },
+    { kind: "same", text: a },
+    { kind: "insert", text: b.slice(at + a.length) },
+  ];
+}
+
+/** How much text a diff takes out and puts in. */
+function changed(parts: readonly DiffPart[]): number {
+  return parts.reduce(
+    (size, p) => (p.kind === "same" ? size : size + p.text.length),
+    0,
+  );
+}
+
+/**
+ * Which of the lines `now` each of `old` turns into, if any. Lines pair up
+ * when they are alike, or when one of them has no text of its own yet.
+ */
+function pairLines(old: readonly string[], now: readonly string[]): Step[] {
+  // The same change on each of some lines, or a line that is replaced.
+  const alike = old.filter(
+    (text, i) => pairCost(text, now[i] ?? "") < Infinity,
+  ).length;
+  if (
+    old.length === now.length &&
+    (old.length === 1 || 2 * alike >= old.length)
+  )
+    return old.map((_, i) => ({ line: i, target: i }));
+  const n = old.length;
+  const m = now.length;
+  const width = m + 1;
+  const pairs = new Float64Array(n * m);
+  // cost[i * width + j]: of turning old[i..] into now[j..].
+  const cost = new Float64Array((n + 1) * width);
+  const alone = (text: string | undefined) => (text ?? "").length + 1;
+  for (let i = n; i >= 0; i--) {
+    for (let j = m; j >= 0; j--) {
+      const at = i * width + j;
+      if (i === n && j === m) continue;
+      let least = Infinity;
+      if (i < n && j < m) {
+        const pair = pairCost(old[i] ?? "", now[j] ?? "");
+        pairs[i * m + j] = pair;
+        least = pair + (cost[at + width + 1] ?? 0);
+      }
+      if (i < n)
+        least = Math.min(least, alone(old[i]) + (cost[at + width] ?? 0));
+      if (j < m) least = Math.min(least, alone(now[j]) + (cost[at + 1] ?? 0));
+      cost[at] = least;
+    }
+  }
+  const steps: Step[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    const at = i * width + j;
+    const here = cost[at] ?? 0;
+    if (
+      i < n &&
+      j < m &&
+      here === (pairs[i * m + j] ?? 0) + (cost[at + width + 1] ?? 0)
+    )
+      steps.push({ line: i++, target: j++ });
+    else if (i < n && here === alone(old[i]) + (cost[at + width] ?? 0))
+      steps.push({ line: i++, target: null });
+    else steps.push({ line: null, target: j++ });
+  }
+  return steps;
+}
+
+/** Fewer characters than this are found in most lines. */
+const MIN_KEPT = 4;
+
+/** How far two lines are from each other, or Infinity when not alike. */
+function pairCost(a: string, b: string): number {
+  const [x, y] = [a.trim(), b.trim()];
+  if (x === "" || y === "") return Math.max(a.length, b.length);
+  const most = Math.max(x.length, y.length) / 2;
+  // Text put around a line leaves it as it was, unless it is a mere letter.
+  const around = x.length >= MIN_KEPT && y.includes(x);
+  if (!around && editDistance(x, y, most) > most) return Infinity;
+  return editDistance(a, b);
 }
 
 interface Change {
@@ -110,12 +384,14 @@ export function readable(parts: readonly DiffPart[]): DiffPart[] {
     const text = run.same;
     if (text.includes("\n")) continue;
     if (text.length > size(before) || text.length > size(after)) continue;
+    // Text between blanks or breaks that go stays put, as when lines join.
+    if (blank(before) && blank(after)) continue;
     runs.splice(i - 1, 3, {
       deleted: before.deleted + text + after.deleted,
       inserted: before.inserted + text + after.inserted,
     });
     // The merged change may now swallow the run before it.
-    i = Math.max(0, i - 2);
+    i = Math.max(0, i - 3);
   }
   return settle(runs).flatMap((run): DiffPart[] =>
     "same" in run
@@ -129,6 +405,10 @@ export function readable(parts: readonly DiffPart[]): DiffPart[] {
             : []),
         ],
   );
+}
+
+function blank({ deleted, inserted }: Change): boolean {
+  return !/\S/.test(deleted + inserted);
 }
 
 /** The text of a change that only inserts or only deletes, or null. */

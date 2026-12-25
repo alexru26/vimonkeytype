@@ -293,8 +293,28 @@ kbd {
   background: color-mix(in oklab, var(--error) 15%, transparent);
 }
 
-.deleted.break {
+.deleted.break,
+.deleted.indent {
   text-decoration: none;
+}
+
+/* A whole line that goes or comes is tinted to the editor's edge, so it is
+   told apart from its text alone, and a blank one shows. */
+.row.removed .text,
+.row.added .text {
+  flex: 1;
+}
+
+.row.removed .text {
+  background: color-mix(in oklab, var(--error) 15%, transparent);
+}
+
+.row.removed .deleted {
+  background: transparent;
+}
+
+.row.added .number {
+  color: var(--insert);
 }
 
 .cursor .deleted {
@@ -307,7 +327,8 @@ kbd {
   color: var(--error);
 }
 
-.ghost {
+.ghost,
+.row.added .text {
   color: var(--insert);
   background: color-mix(in oklab, var(--insert) 15%, transparent);
 }
@@ -318,9 +339,18 @@ kbd {
 .region {
   background: color-mix(in oklab, var(--target) 26%, transparent);
   box-shadow: inset 0 -0.12em 0 var(--target);
+  /* On a line that wraps, each row is underlined to its own ends. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
-.selected {
+/* A change to make through a selection has colors of its own. */
+.lines[data-region="edit"] .region {
+  background: transparent;
+}
+
+.selected,
+.lines[data-region="edit"] .region.selected {
   background: var(--selection);
 }
 

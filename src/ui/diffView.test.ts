@@ -1,11 +1,38 @@
 import { describe, expect, it } from "vitest";
 import { diffText } from "@/solver/diff";
-import { BREAK, lineDiffs, readable } from "./diffView";
+import { pick, seededRandom } from "@/tasks/random";
+import { readable, textDiff, type LineDiff, type TextDiff } from "./diffView";
 
-describe("lineDiffs", () => {
+const lineDiffs = (a: string[], b: string[]) => textDiff(a, b).lines;
+
+/** The diff drawn as text: `-` and `+` rows, `[-x-]` and `{+x+}` in a line. */
+function drawn(lines: string[], { lines: diffs, added }: TextDiff): string[] {
+  const text = (line: string, diff: LineDiff | undefined) => {
+    if (!diff) return `  ${line}`;
+    if (diff.removed) return `- ${line}`;
+    let out = "  ";
+    for (let col = 0; col <= line.length; col++) {
+      if (diff.inserts.has(col)) out += `{+${diff.inserts.get(col)}+}`;
+      if (col < line.length)
+        out += diff.deleted.has(col) ? `[-${line[col]}-]` : line[col];
+    }
+    return `${out}${diff.joinsNext ? "↵" : ""}`.replaceAll("-][-", "");
+  };
+  const news = (at: number) => (added.get(at) ?? []).map((t) => `+ ${t}`);
+  return [
+    ...lines.flatMap((line, i) => [...news(i), text(line, diffs.get(i))]),
+    ...news(lines.length),
+  ];
+}
+
+const draw = (a: string[], b: string[], region?: number[]) =>
+  drawn(a, textDiff(a, b, new Set(region)));
+
+describe("textDiff", () => {
   it("marks deleted cells and places inserted text by column", () => {
     const diffs = lineDiffs(["  wait: number,"], ["  foo: number,"]);
     expect(diffs.get(0)).toEqual({
+      removed: false,
       deleted: new Set([2, 3, 4, 5]),
       inserts: new Map([[6, "foo"]]),
       joinsNext: false,
@@ -18,13 +45,157 @@ describe("lineDiffs", () => {
     expect(diffs.has(1)).toBe(false);
   });
 
-  it("shows joined and opened lines as line breaks", () => {
-    const joined = lineDiffs(["one", "two"], ["one two"]);
-    expect(joined.get(0)).toMatchObject({ joinsNext: true });
-    // What replaces the break shows where the next line starts.
-    expect(joined.get(1)?.inserts).toEqual(new Map([[0, " "]]));
-    const opened = lineDiffs(["one"], ["one", "new"]);
-    expect(opened.get(0)?.inserts).toEqual(new Map([[3, `${BREAK}new`]]));
+  it("shows new lines on rows of their own", () => {
+    expect(draw(["one", "two"], ["one", "new", "two"])).toEqual([
+      "  one",
+      "+ new",
+      "  two",
+    ]);
+    expect(draw(["one"], ["zero", "one", "", "two"])).toEqual([
+      "+ zero",
+      "  one",
+      "+ ",
+      "+ two",
+    ]);
+  });
+
+  it("tells a line that goes from a line that loses its text", () => {
+    expect(draw(["one", "two", "x"], ["one", "x"])).toEqual([
+      "  one",
+      "- two",
+      "  x",
+    ]);
+    expect(draw(["one", "two", "x"], ["one", "", "x"])).toEqual([
+      "  one",
+      "  [-two-]",
+      "  x",
+    ]);
+  });
+
+  it("shows lines that move whole, the ones to select if it can", () => {
+    const lines = ["    @wraps(fn)", "    def wrapper(*args):"];
+    const rest = [
+      "        for attempt in range(1, times):",
+      "            try:",
+    ];
+    expect(draw([...lines, ...rest], [...rest, ...lines])).toEqual([
+      ...lines.map((l) => `- ${l}`),
+      ...rest.map((l) => `  ${l}`),
+      ...lines.map((l) => `+ ${l}`),
+    ]);
+    expect(draw(["a", "b"], ["b", "a"])).toEqual(["- a", "  b", "+ a"]);
+    expect(draw(["a", "b"], ["b", "a"], [1])).toEqual(["+ b", "  a", "- b"]);
+    expect(draw(["}", "}", "}"], ["}", "}"], [1])).toEqual([
+      "  }",
+      "- }",
+      "  }",
+    ]);
+  });
+
+  it("shows joined lines, and text that goes across lines, by character", () => {
+    expect(draw(["one", "  two", "x"], ["one two", "x"])).toEqual([
+      "  one↵",
+      "  [- -] two",
+      "  x",
+    ]);
+    expect(draw(["<li>", "  <b></b>", "</li>"], ["<li></li>"])).toEqual([
+      "  <li>↵",
+      "-   <b></b>",
+      "  </li>",
+    ]);
+  });
+
+  it("shows lines replaced by a new one as such", () => {
+    const lines = ["    return fn(*args)", "except OSError:", "x"];
+    expect(draw(lines, ["    f", "x"])).toEqual([
+      "-     return fn(*args)",
+      "- except OSError:",
+      "+     f",
+      "  x",
+    ]);
+    expect(draw(["", "x"], ["one", "two", "x"])).toEqual([
+      "  {+one+}",
+      "+ two",
+      "  x",
+    ]);
+  });
+
+  it("splits a line that text of several lines goes into", () => {
+    expect(draw(["let a = b;"], ["let a = one", "two", "three b;"])).toEqual([
+      "  let a = [-b;-]{+one+}",
+      "+ two",
+      "+ three b;",
+    ]);
+  });
+
+  it("shows the same change on short lines in each of them", () => {
+    const lines = ["#include <a>", "}", "  x();"];
+    expect(
+      draw(
+        lines,
+        lines.map((l) => `va${l}!`),
+      ),
+    ).toEqual([
+      "  {+va+}#include <a>{+!+}",
+      "  {+va+}}{+!+}",
+      "  {+va+}  x();{+!+}",
+    ]);
+  });
+
+  it("keeps no letters of lines that something else replaces", () => {
+    const lines = ["then, I account it high time to", "sea as I can.", "", "x"];
+    expect(draw(lines, ["with", "", "x"])).toEqual([
+      "- then, I account it high time to",
+      "- sea as I can.",
+      "+ with",
+      "  ",
+      "  x",
+    ]);
+    expect(draw(["struct A {", "    items: Vec<T>,", "}"], ["item"])).toEqual([
+      "- struct A {",
+      "-     items: Vec<T>,",
+      "- }",
+      "+ item",
+    ]);
+  });
+
+  it("shows a copy put on a blank line there, and joined lines unmoved", () => {
+    expect(
+      draw(["", "one", "two", "x"], ["one", "two", "th", "one", "two", "x"]),
+    ).toEqual(["  {+one+}", "+ two", "+ th", "  one", "  two", "  x"]);
+    expect(draw(["a();", "}", "", "b();"], ["a();}b();"])).toEqual([
+      "  a();↵",
+      "  }↵",
+      "- ",
+      "  b();",
+    ]);
+  });
+
+  it("always adds up to the target", () => {
+    const random = seededRandom(4);
+    const pieces = ["", "  a b", "  a c", "}", "a b c d", "    foo(bar);"];
+    const text = () =>
+      Array.from({ length: 1 + Math.floor(random() * 6) }, () =>
+        pick(random, pieces),
+      );
+    for (let round = 0; round < 3000; round++) {
+      const [a, b] = [text(), text()];
+      const region = new Set(a.keys().filter(() => random() < 0.3));
+      const { lines, added } = textDiff(a, b, region);
+      let made = "";
+      a.forEach((line, i) => {
+        for (const row of added.get(i) ?? []) made += `${row}\n`;
+        const diff = lines.get(i);
+        if (diff?.removed) return;
+        for (let col = 0; col <= line.length; col++) {
+          made += diff?.inserts.get(col) ?? "";
+          if (col < line.length && !diff?.deleted.has(col)) made += line[col];
+        }
+        if (!diff?.joinsNext) made += "\n";
+      });
+      for (const row of added.get(a.length) ?? []) made += `${row}\n`;
+      expect(made).toBe(`${b.join("\n")}\n`);
+    }
   });
 
   it("is empty when the text matches", () => {
