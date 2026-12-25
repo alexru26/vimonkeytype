@@ -6,7 +6,14 @@
  * Lines are compared first, so a line that comes, goes or moves is shown
  * whole. Only a line that turns into another is compared by character.
  */
-import { diffText, editDistance, flatText, type DiffPart } from "@/solver/diff";
+import {
+  commonPrefix,
+  commonSuffix,
+  diffText,
+  editDistance,
+  flatText,
+  type DiffPart,
+} from "@/solver/diff";
 
 /** The differences on one line of the current text. */
 export interface LineDiff {
@@ -113,8 +120,8 @@ class DiffBuilder {
 }
 
 /**
- * The differences from `lines` to `target`. Where lines could go in several
- * places, as when two swap, those in `region` go.
+ * The differences from `lines` to `target`. When lines trade places, those in
+ * `region` go, however many lines they move past.
  */
 export function textDiff(
   lines: readonly string[],
@@ -125,7 +132,45 @@ export function textDiff(
   // Copied lines match in several places. The later ones are only better when
   // they leave less to change.
   const last = compare(lines, target, sharedLines(lines, target, region, true));
-  return last.size < first.size ? last : first;
+  const shared = last.size < first.size ? last : first;
+  // An indent can make a line equal to its neighbor, though neither moves.
+  const placed = compareInPlace(lines, target, region);
+  return placed && placed.size < shared.size ? placed : shared;
+}
+
+/**
+ * The differences when each line turns into the one with its number, as those
+ * in `region` do unless lines trade places, or null when some line does not.
+ */
+function compareInPlace(
+  lines: readonly string[],
+  target: readonly string[],
+  region: ReadonlySet<number>,
+): DiffBuilder | null {
+  if (lines.length !== target.length) return null;
+  const changes = lines
+    .map((from, line) => ({ line, from, to: target[line] ?? "" }))
+    .filter(({ from, to }) => from !== to);
+  const stays = changes.every(
+    ({ line, from, to }) => region.has(line) || sameLine(from, to),
+  );
+  if (!stays) return null;
+  if (tradePlaces(changes)) return null;
+  const out = new DiffBuilder(lines);
+  for (const { line, from, to } of changes)
+    out.change(line, lineParts(from, to));
+  return out;
+}
+
+/** Whether some of the changed lines only swap their texts. */
+function tradePlaces(
+  changes: readonly { readonly from: string; readonly to: string }[],
+): boolean {
+  const from = new Set(changes.map((change) => change.from));
+  const to = new Set(changes.map((change) => change.to));
+  const rest = changes.filter((c) => to.has(c.from) && from.has(c.to));
+  if (rest.length === changes.length) return rest.length > 0;
+  return tradePlaces(rest);
 }
 
 /** The differences between two texts around the lines they share. */
@@ -159,7 +204,8 @@ interface SharedLine {
 }
 
 /**
- * The most lines both texts have in the same order, those in `region` last.
+ * The lines both texts have in the same order: the most outside `region`, and
+ * then the most in it.
  * Between equal choices the current text's lines go before others come, and
  * the first lines that match are shared, or the last ones when `late`.
  */
@@ -172,8 +218,8 @@ function sharedLines(
   const n = lines.length;
   const m = target.length;
   const width = m + 1;
-  // Sharing one more line outweighs leaving the whole region.
-  const worth = (i: number) => (region.has(i) ? n : n + 1);
+  // Sharing one more line outside the region outweighs sharing all of it.
+  const worth = (i: number) => (region.has(i) ? 1 : n + 1);
   // best[i * width + j]: the worth of sharing between lines[i..], target[j..].
   const best = new Float64Array((n + 1) * width);
   for (let i = n - 1; i >= 0; i--) {
@@ -274,9 +320,7 @@ function changed(parts: readonly DiffPart[]): number {
  */
 function pairLines(old: readonly string[], now: readonly string[]): Step[] {
   // The same change on each of some lines, or a line that is replaced.
-  const alike = old.filter(
-    (text, i) => pairCost(text, now[i] ?? "") < Infinity,
-  ).length;
+  const alike = old.filter((text, i) => sameLine(text, now[i] ?? "")).length;
   if (
     old.length === now.length &&
     (old.length === 1 || 2 * alike >= old.length)
@@ -336,6 +380,25 @@ function pairCost(a: string, b: string): number {
   const around = x.length >= MIN_KEPT && y.includes(x);
   if (!around && editDistance(x, y, most) > most) return Infinity;
   return editDistance(a, b);
+}
+
+/**
+ * Whether a line can be the one with its number in the other text, however
+ * much of it changes: only its case does, it only gains or loses text in one
+ * place, or it keeps a word at one of its ends.
+ */
+function sameLine(a: string, b: string): boolean {
+  if (pairCost(a, b) < Infinity) return true;
+  const [x, y] = [a.trim(), b.trim()];
+  if (x.toLowerCase() === y.toLowerCase()) return true;
+  const shorter = Math.min(x.length, y.length);
+  const start = commonPrefix(x, y);
+  const end = commonSuffix(x, y, shorter - start);
+  const keeps = (kept: number, word: RegExp) =>
+    [x, y].some((text) => kept >= (word.exec(text)?.[0].length ?? Infinity));
+  return (
+    start + end === shorter || keeps(start, /^\W*\w+/) || keeps(end, /\w+\W*$/)
+  );
 }
 
 interface Change {

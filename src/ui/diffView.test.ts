@@ -92,6 +92,110 @@ describe("textDiff", () => {
     ]);
   });
 
+  it("shows the lines to select as going, however few they move past", () => {
+    const lines = ["aaa one", "bbb two", "ccc three", "end"];
+    const moved = ["ccc three", "aaa one", "bbb two", "end"];
+    expect(draw(lines, moved, [0, 1])).toEqual([
+      "- aaa one",
+      "- bbb two",
+      "  ccc three",
+      "+ aaa one",
+      "+ bbb two",
+      "  end",
+    ]);
+    expect(draw(moved, lines, [1, 2])).toEqual([
+      "+ aaa one",
+      "+ bbb two",
+      "  ccc three",
+      "- aaa one",
+      "- bbb two",
+      "  end",
+    ]);
+    // Alike as they are, lines that swap still show whole.
+    expect(draw(["f(1);", "f(2);"], ["f(2);", "f(1);"], [0])).toEqual([
+      "- f(1);",
+      "  f(2);",
+      "+ f(1);",
+    ]);
+  });
+
+  it("shows no line to select as going when it stays", () => {
+    const lines = ["aaa one", "bbb two", "ccc three"];
+    expect(draw(lines, [...lines, "aaa one", "bbb two"], [0, 1])).toEqual([
+      "  aaa one",
+      "  bbb two",
+      "  ccc three",
+      "+ aaa one",
+      "+ bbb two",
+    ]);
+    expect(draw(lines, ["aaa 1", "bbb 2", "ccc three"], [0, 1])).toEqual([
+      "  aaa [-one-]{+1+}",
+      "  bbb [-two-]{+2+}",
+      "  ccc three",
+    ]);
+    const row = "<li key={item.id}>";
+    expect(draw([row, row, "x"], ["---->", "---->", "x"], [0, 1])).toEqual([
+      "  [-<li key={item.id}-]{+----+}>",
+      "  [-<li key={item.id}-]{+----+}>",
+      "  x",
+    ]);
+  });
+
+  it("shows an indent in each line, though it makes some lines equal", () => {
+    const lines = ["      x();", "    }", "  }", "y"];
+    const indented = ["        x();", "      }", "    }", "y"];
+    expect(draw(lines, indented, [0, 1, 2])).toEqual([
+      "        {+  +}x();",
+      "      {+  +}}",
+      "    {+  +}}",
+      "  y",
+    ]);
+    expect(draw(indented, lines, [0, 1, 2])).toEqual([
+      "        [-  -]x();",
+      "      [-  -]}",
+      "    [-  -]}",
+      "  y",
+    ]);
+  });
+
+  it("strikes only the text that goes from each of several lines", () => {
+    expect(
+      draw(
+        ["const alpha = 1;", "const gamma = 2;", "const delta = 3;"],
+        ["1;", "2;", "3;"],
+      ),
+    ).toEqual([
+      "  [-const alpha = -]1;",
+      "  [-const gamma = -]2;",
+      "  [-const delta = -]3;",
+    ]);
+    expect(draw(["return foo;", "return bar;"], ["foo;", "bar;"])).toEqual([
+      "  [-return -]foo;",
+      "  [-return -]bar;",
+    ]);
+  });
+
+  it("shows old and new text in each of several lines that change", () => {
+    expect(
+      draw(["abc def ghi", "jkl mno"], ["ABC DEF GHI", "JKL MNO"]),
+    ).toEqual(["  [-abc def ghi-]{+ABC DEF GHI+}", "  [-jkl mno-]{+JKL MNO+}"]);
+    expect(
+      draw(
+        ["const alpha = 1;", "const gamma = 2;"],
+        ["--------------1;", "--------------2;"],
+      ),
+    ).toEqual([
+      "  [-const alpha = -]{+--------------+}1;",
+      "  [-const gamma = -]{+--------------+}2;",
+    ]);
+  });
+
+  it("shows lines replaced by as many unrelated ones whole", () => {
+    expect(
+      draw(["return a + b;", "}", "x"], ["with open", "for k, v", "x"]),
+    ).toEqual(["- return a + b;", "- }", "+ with open", "+ for k, v", "  x"]);
+  });
+
   it("shows joined lines, and text that goes across lines, by character", () => {
     expect(draw(["one", "  two", "x"], ["one two", "x"])).toEqual([
       "  one↵",

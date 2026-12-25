@@ -171,18 +171,49 @@ test("a line that goes is marked whole, and one that moves shows in both places"
   await open(page);
   const removed = page.locator(".row.removed");
   const added = page.getByTestId("added");
-  await expect(async () => {
-    if ((await removed.count()) === 0 || (await added.count()) === 0)
-      await solveTask(page);
-    expect(await removed.count()).toBeGreaterThan(0);
-    expect(await added.count()).toBeGreaterThan(0);
-  }).toPass({ timeout: 60_000 });
+  const selected = page.locator(".row:has(.region)");
+  const moves = async () => {
+    for (const shown of [removed, added, selected])
+      if ((await shown.count()) === 0) return false;
+    return true;
+  };
+  for (let n = 0; n < 30 && !(await moves()); n++) await solveTask(page);
+  expect(await moves()).toBe(true);
   const texts = async (row: typeof removed) =>
     (await row.locator(".text").allInnerTexts()).map((t) => t.trim());
   expect(await texts(added)).toEqual(await texts(removed));
   // The rows to select are the ones that go.
-  const selected = await page
-    .locator(".row:has(.region)")
-    .evaluateAll((all) => all.every((row) => row.matches(".removed")));
-  expect(selected).toBe(true);
+  expect(await texts(selected)).toEqual(await texts(removed));
+});
+
+test("a search typed over a region to change stays readable", async ({
+  page,
+}) => {
+  await seedRandom(page, 2);
+  await presetSettings(page, {
+    groups: ["basic-movement", "visual-line", "indent", "search"],
+  });
+  await open(page);
+  const tag = page.getByTestId("region-tag");
+  const isEdit = async () =>
+    (await tag.allTextContents()).join() === "edit with V-LINE";
+  for (let n = 0; n < 30 && !(await isEdit()); n++) await solveTask(page);
+  await expect(tag).toHaveText("edit with V-LINE");
+  const region = page.locator(".region");
+  const text = (await region.allTextContents())
+    .map((t) => t.trim())
+    .sort((a, b) => b.length - a.length)[0]!;
+  const keys = text.replace(/[\\/.*[\]^$~]/g, "\\$&");
+  await page.keyboard.type(`/${keys}`);
+  const match = page.locator(".region.incsearch").first();
+  await expect(match).toBeVisible();
+  const [background, wanted] = await match.evaluate((cell) => {
+    const plain = document.createElement("span");
+    plain.className = "incsearch";
+    cell.after(plain);
+    const color = getComputedStyle(plain).backgroundColor;
+    plain.remove();
+    return [getComputedStyle(cell).backgroundColor, color];
+  });
+  expect(background).toBe(wanted);
 });

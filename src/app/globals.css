@@ -345,12 +345,11 @@ kbd {
 }
 
 /* A change to make through a selection has colors of its own. */
-.lines[data-region="edit"] .region {
+:where(.lines[data-region="edit"]) .region {
   background: transparent;
 }
 
-.selected,
-.lines[data-region="edit"] .region.selected {
+.selected {
   background: var(--selection);
 }
 
