@@ -193,8 +193,6 @@ export class Editor {
    * register for `<C-r>`, run as soon as the command returns.
    */
   stuffQueue: Key[] = [];
-  /** The stuffed keys still to be run, the next one last. */
-  waiting: readonly Key[] = [];
   /**
    * `.` is repeating a change made in Visual mode, on as much text as that
    * one changed (Neovim's `redo_VIsual_busy`).

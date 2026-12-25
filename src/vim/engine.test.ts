@@ -194,6 +194,15 @@ describe("macros that run on and on", () => {
     );
   });
 
+  it("runs every copy of a counted macro inside one with a huge count", () => {
+    const long = ["a".repeat(30), "b".repeat(34), "c".repeat(32)];
+    for (const count of ["9", "9999", "99999999"]) {
+      const keys = `qbxqqa10@bjqgg${count}@a`;
+      const { lines: left } = feedKeys(createState(long, at), keys);
+      expect(left.map((line) => line.length)).toEqual([9, 24, 22]);
+    }
+  });
+
   it("stops a macro that runs itself on selected lines", () => {
     const state = feedKeys(createState(lines, at), "qaqqaxV@aq@a");
     expect(state.message).toBe("E169: Command too recursive");

@@ -2217,6 +2217,20 @@ describe("engine matches Neovim", () => {
     });
   }
 
+  describe("counted macros inside a macro with a huge count", () => {
+    const lines = ["a".repeat(30), "b".repeat(34), "c".repeat(32)];
+    it.concurrent.each([
+      "qbxqqa10@bjqgg9999@a",
+      "qbxqqa10@bjqgg9999Q",
+      "qbxqqa10@bjqgg999@aj@@",
+      "qcxqqb3@cqqa3@bjqgg9999@a",
+      "qcxqqb3@cqqa3@bA;<Esc>0jqgg9999@a",
+      "qbA;<Esc>qqa5@bjqgg9999@a",
+    ])("%s", async (keys) => {
+      await expectSameAsNvim({ lines, cursor: { line: 0, col: 0 }, keys });
+    });
+  });
+
   describe("commenting with a 'commentstring'", () => {
     it.concurrent.each(
       commentCases(EDITS.commenting ?? []).map(

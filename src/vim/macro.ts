@@ -154,7 +154,7 @@ export function executeRegister(
       keys.push("<NL>");
   });
   // Copies that the key limit would not let run are not made.
-  const room = MAX_STUFFED_KEYS - editor.waiting.length;
+  const room = MAX_STUFFED_KEYS - editor.stuffedKeys;
   const all = [...keys];
   if (keys.length > 0)
     for (let n = 1; n < count1 && all.length <= room; n++)

@@ -168,12 +168,14 @@ const SHORTHANDS: Readonly<
 export function runStuffed(editor: Editor): void {
   if (editor.stuffQueue.length === 0) return;
   const wasStuffed = editor.stuffed;
-  const outer = editor.waiting;
+  // The keys still to be run, the next one last.
   const waiting: Key[] = [];
-  editor.waiting = waiting;
   editor.stuffed = true;
   for (;;) {
     for (const key of editor.stuffQueue.reverse()) waiting.push(key);
+    // Keys further back than the limit can never run.
+    if (waiting.length > 2 * MAX_STUFFED_KEYS)
+      waiting.splice(0, waiting.length - MAX_STUFFED_KEYS - 1);
     editor.stuffQueue = [];
     editor.flushed = false;
     const key = waiting.pop();
@@ -193,7 +195,6 @@ export function runStuffed(editor: Editor): void {
   if (!editor.executing) editor.pending = [];
   editor.flushed = false;
   editor.stuffed = wasStuffed;
-  editor.waiting = outer;
 }
 
 /** `r{char}`: Neovim's `nv_replace`. */
