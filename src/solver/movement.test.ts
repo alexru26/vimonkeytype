@@ -235,6 +235,38 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
     }
   });
 
+  it("lands Visual mode % where the engine does, whatever ran before", () => {
+    const allowed = allowedCommands([
+      "basic-movement",
+      "word-motions",
+      "line-positions",
+      "line-jumps",
+      "matching-pair",
+    ]);
+    for (const id of ["ts-debounce", "js-cart"]) {
+      const { lines } = CORPUS.find((s) => s.id === id) ?? { lines: [] };
+      const solver = new MovementSolver(lines, allowed, undefined, true);
+      const missed: string[] = [];
+      let tried = 0;
+      for (let line = 0; line < lines.length; line++) {
+        const reached = solver.explore(placedCursor(line, 0), 4);
+        for (const [pos, reachedId] of bestByPosition(reached)) {
+          const plan = planTo(reached, reachedId);
+          const keys = plan.steps.flatMap((s) => s.keys);
+          if (!keys.includes("%")) continue;
+          tried++;
+          let state = createState(lines, { line, col: 0 });
+          for (const key of ["v", ...keys]) state = step(state, key).state;
+          const landed = `${state.cursor.line}:${state.cursor.col}`;
+          if (landed !== pos)
+            missed.push(`${line}:0 ${keys.join("")} ${pos} not ${landed}`);
+        }
+      }
+      expect(tried).toBeGreaterThan(0);
+      expect(missed).toEqual([]);
+    }
+  });
+
   it("keeps the window for hints that scroll on a long text", () => {
     const lines = LONG_CORPUS[0]?.lines ?? [];
     const groups: GroupId[] = [

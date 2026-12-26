@@ -723,6 +723,9 @@ export class MovementSolver {
     if (this.visual) {
       editor.mode = "visual";
       editor.visual.anchor = { ...editor.cursor };
+      // Neovim's `%` goes by the previous context mark, which an earlier run
+      // must not leave behind.
+      editor.jumps = { ...editor.jumps, pcmark: null };
       const { count0, command, char } = parsed;
       runVisual(editor, {
         count0,
@@ -1235,7 +1238,8 @@ export class MovementSolver {
       }
       /**
        * Whether edges of `length` keys taken after `before` keys lead
-       * nowhere new. They do if they dropped the window then but do not now.
+       * nowhere new. They can lead somewhere new when the window was kept
+       * then but is dropped now.
        */
       const skips = (before: number, length: number): boolean =>
         before !== UNREACHED &&
