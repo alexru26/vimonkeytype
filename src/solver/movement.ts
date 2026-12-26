@@ -10,7 +10,9 @@
  * the keys do.
  *
  * Ties between solutions of the same length go to the one with fewer
- * commands, then to the lower total preference rank (see `COMMANDS`).
+ * commands, then to the lower total preference rank (see `COMMANDS`). Any
+ * of those still equal may win, and which one can change with the most keys
+ * a search may take.
  *
  * Searches (`/pat<CR>`, `?pat<CR>`) are a second layer. Once the motions
  * have found their best cost to every cursor, each target's cheapest search
@@ -26,7 +28,7 @@
  * single steps.
  *
  * Most states differ only in the search they remember, so those are dropped
- * once they cannot matter:
+ * once they cannot lead to a better solution, only to one as good:
  *
  * - The first `;` or `,` after one can be retyped as the search itself for
  *   one key more (two for `t` and `T`, whose `;` skips an adjacent match like
@@ -1138,7 +1140,8 @@ export class MovementSolver {
   /**
    * Dijkstra from the `from` states, the ones of the current layer of
    * `paths`, along motion edges. With `bounds`, states only a repeated
-   * search could make worthwhile are dropped once none can. Without
+   * search could make better than others are dropped once none can, which
+   * can change which of several equally good paths is found. Without
    * `remember`, no state remembers a search.
    */
   private walk(
@@ -1306,8 +1309,8 @@ export class MovementSolver {
       let p = 0;
       let s = 0;
       for (let length = 1; length <= most; length++) {
-        // A cheaper state left from here, so only a repeated search could
-        // still make this one worthwhile.
+        // A state at least as cheap left from here, so only a repeated
+        // search could still make this one better.
         const idle = skips(foundBefore, length);
         if (!(idle && spent(length)))
           p = take(plain, p, length, skips(wantedBefore, length));
@@ -1597,7 +1600,8 @@ export function solveMove(
   target: { line: number; col: number },
   maxKeys: number,
 ): MovePlan | null {
-  // A plan found with few keys to spend is the best one with more, too.
+  // A plan found with few keys to spend costs the same as the best one with
+  // more, though ties can go another way.
   for (const keys of new Set([Math.min(NEAR_KEYS, maxKeys), maxKeys])) {
     const reached = solver.explore(start, keys);
     const found = reached

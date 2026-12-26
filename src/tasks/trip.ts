@@ -146,7 +146,8 @@ export function addLeg(
   const from = last?.end ?? begin;
   const { cursor, curswant, setCurswant, lastFind, view } = from;
   const back = last && returnLeg(allowed, last, target);
-  // Moving there only has to match the way marks give, which is short.
+  // Moving there only has to match the way marks give, which is short. The
+  // smaller limit finds a way as good, though ties can go another way.
   const plain = solveMove(
     solver,
     { ...cursor, curswant, setCurswant, lastFind, topline: view.topline },
