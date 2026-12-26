@@ -103,21 +103,19 @@ function usesMarks(leg: Leg | undefined): boolean {
 }
 
 /**
- * The shortest way marks give from the end of the leg `out` to `target`, in
- * fewer than `most` keys: `out`, setting a mark first if need be, and the
- * leg to `target`. Null when there is none.
+ * The shortest way marks give from the end of the leg `out` to `target`:
+ * `out`, setting a mark first if need be, and the leg to `target`, with the
+ * keys this adds. Null when there is none.
  */
 function returnLeg(
   allowed: ReadonlySet<NormalCommand>,
   out: Leg,
   target: Position,
-  most: number,
-): readonly [Leg, Leg] | null {
-  let best: readonly [Leg, Leg] | null = null;
-  let fewest = most;
+): { readonly legs: readonly [Leg, Leg]; readonly keys: number } | null {
+  let best: ReturnType<typeof returnLeg> = null;
   for (const { before, back } of RETURNS) {
-    const cost = before.length + back.length;
-    if (cost >= fewest) continue;
+    const keys = before.length + back.length;
+    if (best && keys >= best.keys) continue;
     if (!allows(allowed, before) || !allows(allowed, back)) continue;
     const marked =
       before.length > 0
@@ -126,8 +124,7 @@ function returnLeg(
     if (!at(marked.end, out.end.cursor)) continue;
     const leg = legFrom(marked.end, [{ keys: back, groups: [GROUP] }]);
     if (!at(leg.end, target)) continue;
-    best = [marked, leg];
-    fewest = cost;
+    best = { legs: [marked, leg], keys };
   }
   return best;
 }
@@ -148,15 +145,16 @@ export function addLeg(
   const last = legs.at(-1);
   const from = last?.end ?? begin;
   const { cursor, curswant, setCurswant, lastFind, view } = from;
+  const back = last && returnLeg(allowed, last, target);
+  // Moving there only has to match the way marks give, which is short. The
+  // smaller limit finds a way as good, though ties can go another way.
   const plain = solveMove(
     solver,
     { ...cursor, curswant, setCurswant, lastFind, topline: view.topline },
     target,
-    maxKeys,
+    back ? Math.min(back.keys, maxKeys) : maxKeys,
   );
-  const back =
-    last && returnLeg(allowed, last, target, plain?.keystrokes ?? Infinity);
-  if (back) return [...legs.slice(0, -1), ...back];
+  if (back && !plain) return [...legs.slice(0, -1), ...back.legs];
   if (!plain) return null;
   const leg = legFrom(from, plain.steps.map(moveStep));
   return at(leg.end, target) ? [...legs, leg] : null;

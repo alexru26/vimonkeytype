@@ -38,7 +38,7 @@ import {
 } from "@/vim";
 import { Editor, createState } from "@/vim/editor";
 import { insertKey } from "@/vim/insert";
-import { normalKey, runNormal, runStuffed } from "@/vim/normal";
+import { normalKey, runStuffed } from "@/vim/normal";
 import type { Registers } from "@/vim/state";
 import { TextCache } from "./cache";
 import {
@@ -149,6 +149,8 @@ const UNPLANNED_MOTIONS = new Set<string>([
   "M",
   "L",
 ]);
+/** Motions that go on from the other end of the text, so may come closer. */
+const WRAPPING_MOTIONS = new Set<string>(["*", "#"]);
 const INSERTS = new Set<string>(["i", "a", "I", "A", "o", "O", "R"]);
 
 /** A move step as a plan step. */
@@ -440,6 +442,24 @@ function fits(
 }
 
 /**
+ * Whether an edit over `region` removes more than any edit of its kind that
+ * could be of use: more than the target is shorter where it differs, and
+ * for a change more than what is typed makes up for.
+ */
+function tooMuch(
+  context: SegmentContext,
+  region: Region,
+  kind: EditKind,
+  typed: number,
+): boolean {
+  // A delete can also take text for a put to come.
+  if (context.moves) return false;
+  const [, , removed] = region;
+  if (kind === "delete") return removed > context.shrinks;
+  return kind === "change" && removed > context.shrinks + typed;
+}
+
+/**
  * A run of text that differs from the target: `[start, end)` of the text,
  * which the target has `grow` characters longer.
  */
@@ -497,6 +517,26 @@ interface Template {
    * null when the command cannot work here (a text object not found).
    */
   readonly region: ((count: number) => Region | null) | null;
+  /** A larger count that works never removes less, as `d9G` may after `d3G`. */
+  readonly grows?: boolean;
+}
+
+/**
+ * The first of `from` to `to` that `holds`, or `to + 1` when none does, given
+ * that it holds for all numbers after that.
+ */
+function firstOf(
+  from: number,
+  to: number,
+  holds: (n: number) => boolean,
+): number {
+  let [low, high] = [from, to + 1];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (holds(middle)) high = middle;
+    else low = middle + 1;
+  }
+  return low;
 }
 
 /** What expanding one node needs, made on its first batch. */
@@ -734,13 +774,17 @@ export class EditSolver {
     const pre = commonPrefix(text, targetText);
     const shorter = Math.min(text.length, targetText.length);
     const base = createState(state.lines, state.cursor, this.options);
+    const differing = lastEdit ? [] : places(text, targetText);
     const context: SegmentContext = {
       state,
       base,
       target,
       targetText,
       distances: new EditedDistance(text, targetText),
-      places: lastEdit ? [] : places(text, targetText),
+      places: differing,
+      shrinks: lastEdit
+        ? text.length - targetText.length
+        : Math.max(...differing.map((place) => -place.grow)),
       lastEdit,
       followUp,
       moves: putShape && !lastEdit,
@@ -760,7 +804,7 @@ export class EditSolver {
           (line, i) => line.trimStart() === (target[i] ?? "").trimStart(),
         ),
       approaches: new Map(),
-      motionEditor: new Editor(base),
+      movement: this.movement(state.lines),
       regions: new Map(),
     };
     const window = diffWindow(state.lines, target);
@@ -916,6 +960,7 @@ export class EditSolver {
         keys: op.length === 2 ? [...opKeys, op.charAt(1)] : [...opKeys, op],
         maxCount: linesBelow,
         kind,
+        grows: true,
         region: region((count) => linesRegion(row, count)),
       });
       for (const motion of this.motions) {
@@ -930,6 +975,7 @@ export class EditSolver {
           keys: [...opKeys, ...commandKeyList(motion)],
           maxCount,
           kind,
+          grows: info.count !== "line" && !WRAPPING_MOTIONS.has(motion),
           region: region((count) => {
             const found = this.motionRegion(
               context,
@@ -1181,25 +1227,13 @@ export class EditSolver {
     char: string | undefined,
     count: number,
   ): Region | null {
-    const key = `m${spot.cursor.line}:${spot.cursor.col}:${motion}:${char ?? ""}:${count}`;
-    const cached = context.regions.get(key);
-    if (cached !== undefined) return cached;
-    const editor = context.motionEditor;
-    editor.cursor = { line: spot.cursor.line, col: spot.cursor.col };
-    editor.curswant = spot.cursor.curswant;
-    editor.setCurswant = spot.cursor.setCurswant;
-    editor.lastFind = spot.cursor.lastFind;
-    const parsed =
-      char === undefined
-        ? { count0: count === 1 ? 0 : count, command: motion as NormalCommand }
-        : {
-            count0: count === 1 ? 0 : count,
-            command: motion as NormalCommand,
-            char,
-          };
-    runNormal(editor, parsed);
-    const to = editor.cursor;
     const from = spot.cursor;
+    const to = context.movement.goesTo(
+      from,
+      motion as NormalCommand,
+      count,
+      char,
+    );
     const starts = context.starts;
     let region: Region;
     if (to.line === from.line) {
@@ -1225,7 +1259,6 @@ export class EditSolver {
         region = [lo, hi, Math.max(0, Math.abs(b - a) - 1), hi - lo];
       }
     }
-    context.regions.set(key, region);
     return region;
   }
 
@@ -1280,38 +1313,45 @@ export class EditSolver {
       templates = this.templates(context, spot);
       this.templateCache.set(spot, templates);
     }
-    for (const { keys, maxCount, region, kind } of templates) {
+    for (const { keys, maxCount, region, kind, grows } of templates) {
       if (!this.canFinish(context, kind)) continue;
       const extra = size - keys.length;
       // Typed text and `<Esc>` must fit in what is left.
       const typed = Math.min(MAX_TYPED, left - size - 1);
       if (extra < 0) continue;
       if (extra === 0) {
-        if (this.worth(context, region, kind, 1, typed)) yield [...keys];
+        const range = region?.(1);
+        if (
+          region === null ||
+          (range && this.feasible(context, range, kind, typed))
+        )
+          yield [...keys];
         continue;
       }
       if (maxCount < 2 || /^\d/.test(keys[0] ?? "")) continue;
       const low = Math.max(2, 10 ** (extra - 1));
       const high = Math.min(maxCount, 10 ** extra - 1);
       for (let count = low; count <= high; count++) {
-        if (this.worth(context, region, kind, count, typed)) {
+        if (region === null) {
           yield [...digits(count), ...keys];
+          continue;
+        }
+        // A text object that fails has no range, and never runs.
+        const range = region(count);
+        if (!range) continue;
+        if (this.feasible(context, range, kind, typed))
+          yield [...digits(count), ...keys];
+        else if (grows && tooMuch(context, range, kind, typed)) {
+          // So do larger counts, up to one the motion fails with, if any,
+          // which then removes nothing.
+          count =
+            firstOf(count + 1, high, (n) => {
+              const other = region(n);
+              return !other || !tooMuch(context, other, kind, typed);
+            }) - 1;
         }
       }
     }
-  }
-
-  private worth(
-    context: SegmentContext,
-    region: ((count: number) => Region | null) | null,
-    kind: EditKind,
-    count: number,
-    typed: number,
-  ): boolean {
-    if (region === null) return true;
-    // A text object that fails has no range, and never runs.
-    const range = region(count);
-    return range !== null && this.feasible(context, range, kind, typed);
   }
 
   /** Runs `keys` from a spot and records any useful segment. */
@@ -1471,8 +1511,8 @@ export class EditSolver {
             useful = distances.of(after) <= distances.distance;
           else
             useful =
-              finishesPlace(context.text, after, context.targetText) &&
-              distances.of(after) < distances.distance;
+              distances.of(after) < distances.distance &&
+              finishesPlace(context.text, after, context.targetText);
           context.approaches.set(after, useful);
         }
         if (!useful) return;
@@ -1533,6 +1573,8 @@ interface SegmentContext {
    * repeated change, a put after a yank or delete.
    */
   readonly followUp: "." | "put" | null;
+  /** The most characters shorter the target is at one of the places. */
+  readonly shrinks: number;
   /** The edit may move text into a register for a put to come. */
   readonly moves: boolean;
   readonly prefer: GroupId | null;
@@ -1555,8 +1597,8 @@ interface SegmentContext {
   readonly indentOnly: boolean;
   /** Whether each text an edit made is closer to the target. */
   readonly approaches: Map<string, boolean>;
-  /** Runs motions alone, to bound what an operator with them changes. */
-  readonly motionEditor: Editor;
+  /** Knows where motions alone go, to bound what operators change. */
+  readonly movement: MovementSolver;
   readonly regions: Map<string, Region | null>;
 }
 

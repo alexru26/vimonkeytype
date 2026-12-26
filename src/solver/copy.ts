@@ -35,6 +35,7 @@ import {
   planTo,
   type CursorState,
   type Reached,
+  type ReachedStates,
 } from "./movement";
 
 /** A stretch of the text that changes. */
@@ -536,7 +537,7 @@ export class CopyPlanner {
   private readonly looked = new Map<string, Map<string, Reached>>();
   private readonly trees = new WeakMap<
     Reached,
-    { readonly tree: ReadonlyMap<number, Reached>; readonly id: number }
+    { readonly tree: ReachedStates; readonly id: number }
   >();
 
   constructor(

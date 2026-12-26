@@ -124,6 +124,18 @@ describe("EditSolver", SLOW, () => {
     }
   });
 
+  it("finds a count that wraps to a nearer match", () => {
+    // `2d*` goes two lines down, but `3d*` back to the start of the line.
+    const lines = ["foo one two foo three", "foo and a long line", "more foo"];
+    const solver = new EditSolver(new Set(["d", "*"]), PRACTICE_OPTIONS);
+    const plan = solver.solve(
+      solver.startState(lines, placedCursor(0, 12)),
+      ["foo three", ...lines.slice(1)],
+      { maxKeys: 4, shape: "single" },
+    );
+    expect(plan?.steps.flatMap((s) => s.keys).join("")).toBe("3d*");
+  });
+
   it("gives up past the key limit", () => {
     expect(
       solveChange("ciwfoo<Esc>", [5, 2], { maxKeys: 5, shape: "single" }),
