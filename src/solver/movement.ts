@@ -453,8 +453,8 @@ export class MovementSolver {
   /** The numbers of steps without a character, by command and count. */
   private readonly countSteps = new Map<NormalCommand, number[]>();
   /**
-   * Where commands go, by command and what they go by: for each count from
-   * one on, as far as asked for.
+   * Where commands go, by command and what they go by (`goesBy`): for each
+   * count as typed, 0 for none, as far as asked for.
    */
   private readonly runs = new Map<NormalCommand, Map<number, number[]>>();
   /** The same for commands that stay on their cell, by base and count. */
