@@ -58,6 +58,7 @@ import {
   planTo,
   type CursorState,
   type Reached,
+  type ReachedStates,
 } from "./movement";
 
 /** What a selection has to be, with one that is as an example. */
@@ -547,11 +548,7 @@ class Search {
     }
   }
 
-  private moved(
-    node: Node,
-    reached: ReadonlyMap<number, Reached>,
-    id: number,
-  ): Node {
+  private moved(node: Node, reached: ReachedStates, id: number): Node {
     const plan = planTo(reached, id);
     return {
       ...node,
