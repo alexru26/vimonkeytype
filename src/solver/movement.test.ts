@@ -16,6 +16,8 @@ import {
   type Key,
   type NormalCommand,
 } from "@/vim";
+import { Editor } from "@/vim/editor";
+import { runNormal } from "@/vim/normal";
 import {
   MovementSolver,
   bestByPosition,
@@ -29,12 +31,14 @@ const ALL_MOVEMENT = PRACTICE_GROUPS.map((g) => g.id);
 /**
  * The fewest keystrokes to each position, found by typing every key one at
  * a time into the real engine. Independent of the solver's command model.
+ * Counts have at most `digits` digits.
  */
 function bruteForce(
   lines: readonly string[],
   start: { line: number; col: number },
   groups: readonly GroupId[],
   depth: number,
+  digits = Infinity,
 ): Map<string, number> {
   const allowed = allowedCommands(groups);
   // Hints never use aliases such as <Space> for `l`, nor counts past the
@@ -70,8 +74,9 @@ function bruteForce(
     const next: EditorState[] = [];
     for (const state of frontier) {
       for (const key of alphabet) {
-        const digits = /^[1-9][0-9]*/.exec(state.pending.join(""));
-        count = digits ? Number(digits[0]) : 0;
+        const typed = /^[1-9][0-9]*/.exec(state.pending.join(""))?.[0] ?? "";
+        if (typed.length >= digits && /[0-9]/.test(key)) continue;
+        count = Number(typed);
         const after = step(state, key, allows).state;
         const k = keyOf(after);
         if (seen.has(k)) continue;
@@ -137,6 +142,73 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
       });
     }
   }
+
+  // Far enough along that `;` and `,` make the shortest ways, and states
+  // that remember a search are dropped once neither can.
+  for (const [lines, start, groups] of [
+    [["ab".repeat(24) + "c" + "ba".repeat(12)], 0, []],
+    [["xy".repeat(20), "yx".repeat(20)], 11, ["line-jumps"]],
+  ] as const) {
+    it(`matches the brute force where repeated searches pay, on ${lines[0]?.slice(0, 5)}`, () => {
+      const all: GroupId[] = ["find-in-line", ...groups];
+      const from = { line: 0, col: start };
+      const depth = 6;
+      const found = solverDistances(lines, from, all, depth);
+      expect(found).toEqual(bruteForce(lines, from, all, depth, 1));
+      const solver = new MovementSolver(lines, allowedCommands(all));
+      const reached = solver.explore(placedCursor(0, start), depth);
+      const repeats = [...bestByPosition(reached).values()].filter((id) => {
+        const { keystrokes, steps } = planTo(reached, id);
+        return keystrokes >= 5 && steps.some((s) => /[;,]/.test(s.command));
+      });
+      expect(repeats.length).toBeGreaterThan(0);
+    });
+  }
+
+  it("knows where motions go, with any count and desired column", () => {
+    const motions = [
+      ..."hjklwbeWBE+-0^$(){}G",
+      ...["ge", "gE", "g_", "gg", "%"],
+    ] as NormalCommand[];
+    const { lines } = CORPUS.find((s) => s.id === "prose-alice") ?? {
+      lines: [],
+    };
+    for (const flavor of ["neovim", "vim"] as const) {
+      const options = flavorOptions({ flavor });
+      const solver = new MovementSolver(
+        lines,
+        allowedCommands(ALL_MOVEMENT),
+        options,
+      );
+      const editor = new Editor(
+        createState(lines, { line: 0, col: 0 }, options),
+      );
+      const differing: string[] = [];
+      lines.forEach((text, line) => {
+        for (let col = 0; col < Math.max(text.length, 1); col += 3)
+          for (const want of [null, 20])
+            for (const command of motions)
+              for (const count of [1, 2, 4, 9]) {
+                if (count > 1 && "0^%".includes(command)) continue;
+                const from = {
+                  ...placedCursor(line, col),
+                  ...(want !== null && { curswant: want, setCurswant: false }),
+                };
+                editor.cursor = { line, col };
+                editor.curswant = from.curswant;
+                editor.setCurswant = from.setCurswant;
+                runNormal(editor, { count0: count === 1 ? 0 : count, command });
+                const to = solver.goesTo(from, command, count);
+                if (
+                  to.line !== editor.cursor.line ||
+                  to.col !== editor.cursor.col
+                )
+                  differing.push(`${flavor} ${line}:${col} ${count}${command}`);
+              }
+      });
+      expect(differing).toEqual([]);
+    }
+  });
 
   it("finds hints that reach the target when typed", () => {
     for (const snippet of CORPUS.slice(0, 6)) {
@@ -315,9 +387,9 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
     const reached = solver.explore(placedCursor(5, 10), 8);
     const elapsed = performance.now() - t0;
     expect(bestByPosition(reached).size).toBeGreaterThan(500);
-    // Catches a search gone exponential, not a slow machine: this takes a
-    // few seconds on a fast one and over ten on a slow laptop.
-    expect(elapsed).toBeLessThan(30_000);
+    // Catches a search gone exponential, not a slow machine: this takes well
+    // under a second on a fast one.
+    expect(elapsed).toBeLessThan(10_000);
     console.log(`explore: ${reached.size} states in ${elapsed.toFixed(0)}ms`);
   });
 });

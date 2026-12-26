@@ -20,14 +20,20 @@
  * matches overlap, and use no `n` or `N`: from a placed cursor a count
  * always types those as short.
  *
- * Three things keep it fast. A count that repeats one step (`3w`, `5j`) is a
- * walk along cached single steps. Commands that do not go by the cursor cell
- * itself are run once for what they do go by: the word for `*` and `#`, and
- * the desired column for `G` and `gg`. And a state that remembers a search is
- * dropped when the same cursor without one is reached cheaply enough: the
- * first `;` or `,` after it can be retyped as the search itself for one key
- * more (two for `t` and `T`, whose `;` skips an adjacent match like `2t`
- * does), so remembering never pays off by more than that.
+ * Working out edges is slow, so each command runs once for whatever decides
+ * where it goes (`goesBy`): the cell, the line, the desired column or the
+ * word. A count that repeats one step (`3w`, `5j`) is a walk along known
+ * single steps.
+ *
+ * Most states differ only in the search they remember, so those are dropped
+ * once they cannot matter:
+ *
+ * - The first `;` or `,` after one can be retyped as the search itself for
+ *   one key more (two for `t` and `T`, whose `;` skips an adjacent match like
+ *   `2t` does). So when the same cursor without a search is reached with that
+ *   many keys fewer, remembering never pays off.
+ * - A repeated search has to match the best way without one. A quick pass
+ *   that remembers none gives the most keys that leaves (`repeatBounds`).
  */
 import {
   COMMANDS,
@@ -40,6 +46,7 @@ import {
   type EditorOptions,
   type Key,
   type NormalCommand,
+  type Position,
 } from "@/vim";
 import { Editor, createState } from "@/vim/editor";
 import { searchChar, type LastFind } from "@/vim/motions";
@@ -799,6 +806,53 @@ export class MovementSolver {
   }
 
   /**
+   * Where `command` with a count of `count` leaves the cursor `from`, as
+   * the engine runs it. `char` is the argument of `f`, `F`, `t` and `T`.
+   */
+  goesTo(
+    from: CursorState,
+    command: NormalCommand,
+    count: number,
+    char?: string,
+  ): Position {
+    if (char !== undefined) {
+      const forward = command === "f" || command === "t";
+      const till = command === "t" || command === "T";
+      const text = this.lines[from.line] ?? "";
+      const find = { char, forward, till };
+      const col = searchChar(text, from.col, find, count, true);
+      return { line: from.line, col: col ?? from.col };
+    }
+    return this.base(this.countFrom(this.baseId(from), command, count));
+  }
+
+  /**
+   * The base a command goes to from `base` with a count of `count`, 1 for
+   * none. Counts that repeat one step follow the steps already known.
+   */
+  private countFrom(
+    base: number,
+    command: NormalCommand,
+    count: number,
+  ): number {
+    const run = (count0: number) =>
+      this.runFrom(base, command, count0, this.runsFrom(base, command));
+    if (count === 1) return run(0);
+    const sentences = SENTENCES.has(command);
+    if (!sentences && (!ITERATED.has(command) || STARS.has(command)))
+      return run(count);
+    let at = base;
+    for (let n = 1; n <= count; n++) {
+      const next = this.runFrom(at, command, 0, this.runsFrom(at, command));
+      // Where a step fails or comes to an edge, a count can do otherwise.
+      if (next === at) return run(count);
+      if (sentences && n < count && !this.isInside(next)) return run(count);
+      at = next;
+    }
+    return at;
+  }
+
+  /**
    * Edges out of a base state for the commands but `f`, `F`, `t`, `T`, `;`
    * and `,`, cached: at least those of up to `most` keys. Searches with
    * little budget left never pay for the long counts.
@@ -864,17 +918,9 @@ export class MovementSolver {
       // paragraph motions stop working once the count overshoots.
       let previous = once;
       for (let count = 2; count <= Math.min(MAX_COUNT, limit); count++) {
-        const to =
-          runs[count] === undefined &&
-          SENTENCES.has(command) &&
-          this.isInside(previous)
-            ? this.runFrom(
-                previous,
-                command,
-                0,
-                this.runsFrom(previous, command),
-              )
-            : this.runFrom(base, command, count, runs);
+        const to = SENTENCES.has(command)
+          ? this.countFrom(base, command, count)
+          : this.runFrom(base, command, count, runs);
         if (to === previous || to === base) break;
         add(to, this.countStep(command, count));
         previous = to;
@@ -1541,6 +1587,9 @@ export function bestByPosition(reached: ReachedStates): Map<string, number> {
   );
 }
 
+/** What `solveMove` tries first: enough for most cells of most texts. */
+const NEAR_KEYS = 5;
+
 /** The fewest-keystroke plan from `start` to a position, or null. */
 export function solveMove(
   solver: MovementSolver,
@@ -1548,9 +1597,13 @@ export function solveMove(
   target: { line: number; col: number },
   maxKeys: number,
 ): MovePlan | null {
-  const reached = solver.explore(start, maxKeys);
-  const found = reached
-    .bestAtCells()
-    .find(({ line, col }) => line === target.line && col === target.col);
-  return found ? planTo(reached, found.id) : null;
+  // A plan found with few keys to spend is the best one with more, too.
+  for (const keys of new Set([Math.min(NEAR_KEYS, maxKeys), maxKeys])) {
+    const reached = solver.explore(start, keys);
+    const found = reached
+      .bestAtCells()
+      .find(({ line, col }) => line === target.line && col === target.col);
+    if (found) return planTo(reached, found.id);
+  }
+  return null;
 }
