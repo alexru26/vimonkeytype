@@ -284,13 +284,12 @@ export interface ParsedMotion {
   count0: number;
   /**
    * A motion, a text object, "line" for a doubled operator, or "gc" for
-   * Neovim's text object of the commented lines around the cursor, or ":"
-   * for an ex command, which works to where it leaves the cursor.
+   * Neovim's text object of the commented lines around the cursor.
    */
-  command: MotionCommand | TextObject | "line" | "gc" | ":";
+  command: MotionCommand | TextObject | "line" | "gc";
   /** The character argument of `f`, `F`, `t`, `T` and the mark jumps. */
   char?: string;
-  /** What was typed on the command line after `/`, `?` or `:`. */
+  /** What was typed on the command line after `/` or `?`. */
   text?: string;
 }
 
@@ -305,7 +304,7 @@ export interface ParsedCommand {
   char?: string;
   /** For an operator, what it works on. */
   motion?: ParsedMotion;
-  /** What was typed on the command line after `/`, `?` or `:`. */
+  /** What was typed on the command line after `/` or `?`. */
   text?: string;
 }
 
@@ -517,7 +516,6 @@ export function parseNormal(
   // `r`, `m`, `q` and `@` take their character only without an operator
   // (Neovim's `NV_NCH_NOP`), so after one they cancel at once, as `Q` does.
   if (NO_OPERATOR.has(k)) return { status: "invalid" };
-  if (k === ":") return complete({ count0: inner.count, command: ":" });
   const motion = readCommand(keys, i);
   if (motion === "incomplete") return pending;
   if (

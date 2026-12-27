@@ -61,6 +61,64 @@ describe("ex commands with commands filtered", () => {
     );
   });
 
+  it("checks the insert-mode keys of :norm", () => {
+    const allowed = [":", ":norm", "A"] as const;
+    for (const key of ["<C-w>", "<C-u>", "<C-h>", "<C-r>"] as const) {
+      const keys = `:%norm A foo bar<C-v>${key}x<CR>`;
+      const { state, blocked } = typed(keys, allowed);
+      expect(blocked).toEqual([`i_${key}`]);
+      expect(state.lines).toEqual(lines);
+      expect(state.mode).toBe("normal");
+      expect(typed(keys, [...allowed, `i_${key}`]).blocked).toEqual([]);
+    }
+  });
+
+  it("checks the commands that :g and :norm run inside each other", () => {
+    const keys = ":g/two/norm A!<C-v><C-w>x<CR>";
+    const { state, blocked } = typed(keys, [":", ":g", ":norm", "A"]);
+    expect(blocked).toEqual(["i_<C-w>"]);
+    expect(state.lines).toEqual(lines);
+    const nested = typed(":g/two/norm :d<C-v><CR><CR>", [":", ":g", ":norm"]);
+    expect(nested.blocked).toEqual([":d"]);
+    expect(nested.state.lines).toEqual(lines);
+  });
+
+  it("checks the command after a search address with a delimiter in []", () => {
+    const from = createState(["a", "b/c", "d"], { line: 0, col: 0 });
+    for (const [command, part] of [
+      ["d", ":d"],
+      ["s/b/x/", ":s"],
+      ["g/b/d", ":g"],
+    ] as const) {
+      const run = (allowed: (c: NormalCommand) => boolean) => {
+        const blocked: NormalCommand[] = [];
+        let state = from;
+        for (const key of parseKeys(`:/[/]/${command}<CR>`)) {
+          const result = step(state, key, allowed);
+          state = result.state;
+          if (result.blocked) blocked.push(result.blocked);
+        }
+        return { state, blocked };
+      };
+      const { state, blocked } = run((c) => c !== part);
+      expect(blocked).toEqual([part]);
+      expect(state.lines).toEqual(from.lines);
+      expect(run(() => true).state.lines).not.toEqual(from.lines);
+    }
+  });
+
+  it("checks the register that :d names", () => {
+    for (const keys of [":d a<CR>", ":g/two/d A<CR>"]) {
+      const allowed = [":", ":d", ":g"] as const;
+      const { state, blocked } = typed(keys, allowed);
+      expect(blocked).toEqual(['"']);
+      expect(state.lines).toEqual(lines);
+      expect(state.registers).toEqual(open().registers);
+      expect(typed(keys, [...allowed, '"']).blocked).toEqual([]);
+    }
+    expect(typed(":d 2<CR>", [":", ":d"]).blocked).toEqual([]);
+  });
+
   it("allows a bare range as a jump", () => {
     const { state, blocked } = typed(":3<CR>", [":"]);
     expect(blocked).toEqual([]);

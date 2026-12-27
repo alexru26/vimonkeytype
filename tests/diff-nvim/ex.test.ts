@@ -124,8 +124,6 @@ const COMMANDS: Record<string, string[]> = {
     ":s/a/b<CR>/o<CR>:%s//x<CR>",
     ":s/a/b<CR>/o<CR>:%&r<CR>",
     ":s/a/b<CR>/o<CR>:%&&<CR>",
-    ":s/a/b<CR>/o<CR>:%~<CR>",
-    ":s/a/b<CR>/o<CR>:%~g<CR>",
     ":s/a/b<CR>/o<CR>:%s\\/x<CR>",
     ":s/a/b<CR>/o<CR>:%s\\&x<CR>",
     ":s/a/b<CR>/o<CR>:%s\\/x/g<CR>",
@@ -521,15 +519,6 @@ const COMMANDS: Record<string, string[]> = {
     "qa:d<CR>q",
     "qa:s/a/b<CR>jq@a",
     "qa:d<CR>q2@a",
-    "d:$<CR>",
-    "d:3<CR>",
-    "d:+1<CR>u",
-    "d:/a<CR>",
-    "d:<Esc>x",
-    "d:xyz<CR>x",
-    "y:/e/<CR>",
-    "d:$<CR>gg.",
-    "c:$<CR>x<Esc>",
     "V:s/a/x<CR>gvd",
     "vj&",
     ":s/a/b<CR>Vj&",
@@ -539,12 +528,6 @@ const COMMANDS: Record<string, string[]> = {
     ":pr<CR>",
     ":print<CR>",
     ":p 2<CR>",
-    "/a<CR>:noh<CR>",
-    "/a<CR>:nohlsearch<CR>",
-    "/a<CR>:noh|d<CR>",
-    "/a<CR>:noh<CR>n",
-    ":2noh<CR>",
-    ":noh x<CR>",
     ":d p<CR>",
     ":> p<CR>",
     ":> l #<CR>",
@@ -639,8 +622,7 @@ function randomEx(next: () => number, nested = false): string {
     ]);
     return `${range}s/${randomPattern(next)}/${to}${flags}`;
   }
-  if (kind === 2)
-    return range + pick(next, ["d", "d 2", "d|d", "s", "&&", "~"]);
+  if (kind === 2) return range + pick(next, ["d", "d 2", "d|d", "s", "&&"]);
   if (kind === 3)
     return range + pick(next, ["m0", "m$", "m.", "t.", "t0", "t$", "t+", "m-"]);
   if (kind === 4) return range + pick(next, [">", "<", ">>", "> 2", "<<"]);

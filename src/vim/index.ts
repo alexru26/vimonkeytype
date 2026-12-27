@@ -13,10 +13,8 @@ import {
   flavorOptions,
   isVisualMode,
 } from "./editor";
-import { insertKey } from "./insert";
 import { parseKeys, type Key } from "./keys";
 import {
-  INSERT_KEYS,
   parseNormal,
   type CommandFilter,
   type NormalCommand,
@@ -24,8 +22,6 @@ import {
 import { anyKey, parseContext, runCmdline, runStuffed } from "./normal";
 import { insertCheck, updateTopline, validateCursor } from "./screen";
 import type { EditorState } from "./state";
-
-const INSERT_KEY_SET = new Set<string>(INSERT_KEYS);
 
 export interface StepResult {
   readonly state: EditorState;
@@ -35,8 +31,8 @@ export interface StepResult {
 
 /**
  * Applies one key, running only the commands `allows` accepts: normal and
- * Visual mode commands, text objects, and the insert-mode keys in
- * `INSERT_KEYS`.
+ * Visual mode commands, text objects, ex commands, and the insert-mode keys
+ * in `INSERT_KEYS`.
  * Counts, `<Esc>`, typing and `<BS>` in insert mode are never filtered, and
  * neither are the keys `.` or a macro replays.
  */
@@ -47,27 +43,13 @@ export function step(
 ): StepResult {
   const editor = new Editor(state);
   editor.message = null;
-  let blocked: NormalCommand | null = null;
   // Neovim records the keys as typed, before mappings and commands.
   if (editor.recording !== null)
     editor.recording = {
       ...editor.recording,
       keys: [...editor.recording.keys, key],
     };
-  if (editor.inserting) {
-    const insertCommand = `i_${key}`;
-    // A register name after `<C-r>` is no command of its own.
-    if (
-      allows &&
-      editor.insert?.ctrlR === null &&
-      INSERT_KEY_SET.has(insertCommand) &&
-      !allows(insertCommand as NormalCommand)
-    )
-      blocked = insertCommand as NormalCommand;
-    else insertKey(editor, key);
-  } else {
-    blocked = anyKey(editor, key, allows);
-  }
+  const blocked = anyKey(editor, key, allows);
   // A blocked command never ran, so a macro being recorded leaves it out:
   // the keys typed for it so far and this one.
   if (blocked && editor.recording !== null) {

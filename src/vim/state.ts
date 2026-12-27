@@ -357,7 +357,7 @@ export interface SearchState {
    */
   readonly last: "search" | "substitute";
   readonly offset: SearchOffset;
-  /** Search highlighting is off until the next search (`:nohlsearch`). */
+  /** Search highlighting is off until the next search (`<C-l>`). */
   readonly noHlsearch: boolean;
 }
 

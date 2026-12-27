@@ -7,7 +7,7 @@
  * The engine has the commands in `EX_COMMANDS`. Line numbers here are 1-based
  * like Neovim's, as 0 is a valid address: before the first line.
  */
-import type { NormalCommand } from "./commands";
+import type { CommandFilter, NormalCommand } from "./commands";
 import { MAXCOL, type Editor } from "./editor";
 import type { Key } from "./keys";
 import { textToKeys } from "./macro";
@@ -27,8 +27,6 @@ import {
 import {
   checkDelimiter,
   hasPattern,
-  parseFlags,
-  splitSubstitute,
   substitute,
   substituteMessage,
 } from "./substitute";
@@ -44,12 +42,10 @@ type ExName =
   | "<"
   | "substitute"
   | "&"
-  | "~"
   | "global"
   | "vglobal"
   | "normal"
-  | "print"
-  | "nohlsearch";
+  | "print";
 
 /** What a command takes (Neovim's `cmd_argt`). */
 interface ExCommand {
@@ -68,8 +64,6 @@ interface ExCommand {
   readonly flags?: true;
   /** Works on the whole text without a range (`EX_DFLALL`). */
   readonly all?: true;
-  /** Takes no range. */
-  readonly noRange?: true;
 }
 
 const EX_COMMANDS: readonly ExCommand[] = [
@@ -81,12 +75,10 @@ const EX_COMMANDS: readonly ExCommand[] = [
   { name: "<", least: 1, part: ":<", bar: true, count: true, flags: true },
   { name: "substitute", least: 1, part: ":s" },
   { name: "&", least: 1, part: ":s" },
-  { name: "~", least: 1, part: ":s" },
   { name: "global", least: 1, part: ":g", bang: true, all: true },
   { name: "vglobal", least: 1, part: ":v", all: true },
   { name: "normal", least: 4, part: ":norm", bang: true },
   { name: "print", least: 1, part: null, bar: true, count: true, flags: true },
-  { name: "nohlsearch", least: 3, part: null, bar: true, noRange: true },
 ];
 
 /** An error that stops a command; without a message it was given already. */
@@ -96,17 +88,27 @@ class ExError extends Error {
   }
 }
 
+/** Stops the whole line for a command the filter rejects. */
+export class BlockedCommand extends Error {
+  constructor(readonly command: NormalCommand) {
+    super(command);
+  }
+}
+
 const INVALID_RANGE = "E16: Invalid range";
 
 /** Neovim's `MAXLNUM`: no address. */
 const NO_ADDRESS = 0x7fffffff;
 
-/** Runs `keys` as `:normal` does, on each line of a range or just once. */
+/**
+ * Runs `keys` as `:normal` does, on each line of a range or just once, and
+ * returns the first command its filter rejects, or null.
+ */
 export type RunNormalKeys = (
   editor: Editor,
   keys: readonly Key[],
   range: { readonly line1: number; readonly line2: number } | null,
-) => void;
+) => NormalCommand | null;
 
 function skipWhite(text: string, from: number): number {
   let p = from;
@@ -447,50 +449,6 @@ function splitGlobal(
   return { pattern, use: "last", command: rest.slice(end + delim.length) };
 }
 
-/**
- * The commands on an ex line as skills name them, with those `:g` runs,
- * except that `:g` and `:v` bring `:d` with them. The keys of `:norm` are
- * commands of their own, checked as they run.
- */
-export function exParts(line: string): NormalCommand[] {
-  const parts: NormalCommand[] = [];
-  let global = false;
-  let rest: string | null = line;
-  while (rest !== null) {
-    const text: string = rest;
-    rest = null;
-    const start = skipColons(text, 0);
-    if (start >= text.length || text[start] === '"') break;
-    const at = skipRange(text, start);
-    if (at >= text.length || text[at] === '"') {
-      break;
-    }
-    if (text[at] === "|") {
-      rest = text.slice(at + 1);
-      continue;
-    }
-    const parsed = parseCommand(text, at);
-    if (parsed === null) break;
-    const { command, args } = parsed;
-    if (command.part !== null && !(global && command.part === ":d"))
-      parts.push(command.part);
-    rest = parsed.next;
-    if (command.part === ":g" || command.part === ":v") {
-      global = true;
-      rest = args === "" ? null : (splitGlobal(args)?.command ?? null);
-    } else if (command.part === ":s") {
-      const from =
-        command.name === "substitute" && hasPattern(args)
-          ? (splitSubstitute(args)?.next ?? args.length)
-          : 0;
-      const none = { all: false, error: true, count: false, ignoreCase: null };
-      const flags = parseFlags(args, from, none).next;
-      rest = /^\s*\d*\s*\|(.*)$/s.exec(args.slice(flags))?.[1] ?? null;
-    }
-  }
-  return parts;
-}
-
 /** `:d`, `:>` and `:<`: Neovim's `ex_operators`. */
 function lineOperator(
   editor: Editor,
@@ -566,13 +524,17 @@ function copyLines(
   editor.cursor.line = dest + texts.length - 1;
 }
 
-/** `:g` and `:v`: Neovim's `ex_global` and `global_exe`. */
+/**
+ * `:g` and `:v`: Neovim's `ex_global` and `global_exe`. They bring `:d` with
+ * them, whether or not `allows` accepts it alone.
+ */
 function runGlobal(
   editor: Editor,
   matching: boolean,
   args: string,
   range: { readonly line1: number; readonly line2: number },
   normal: RunNormalKeys,
+  allows: CommandFilter,
 ): void {
   const { line1, line2 } = range;
   if (editor.globalBusy > 0 && (line1 !== 1 || line2 !== editor.lineCount))
@@ -589,9 +551,10 @@ function runGlobal(
   const command = split.command === "" ? "p" : split.command;
   const wanted = (lnum: number) =>
     (execRegex(regex, editor.lines[lnum - 1] ?? "") !== null) === matching;
+  const allowed: CommandFilter = (part) => part === ":d" || allows(part);
   const runOn = (line: number): void => {
     editor.cursor = { line, col: 0 };
-    runExLine(editor, command, normal);
+    runExLine(editor, command, normal, allowed);
   };
   if (editor.globalBusy > 0) {
     // Inside another `:g` it only looks at the line that one is on.
@@ -642,12 +605,19 @@ function print(editor: Editor, line2: number): void {
   printLine(editor, line2);
 }
 
-/** Neovim's `do_one_cmd`: runs one command and returns what follows a `|`. */
+/**
+ * Neovim's `do_one_cmd`: runs one command and returns what follows a `|`.
+ * Throws `BlockedCommand` for one that `allows` rejects.
+ */
 function runOne(
   editor: Editor,
   text: string,
   normal: RunNormalKeys,
+  allows: CommandFilter,
 ): string | null {
+  const check = (part: NormalCommand): void => {
+    if (!allows(part)) throw new BlockedCommand(part);
+  };
   const start = skipColons(text, 0);
   if (start >= text.length || text[start] === '"') return null;
   const range = parseRange(editor, text, start);
@@ -672,15 +642,12 @@ function runOne(
   if (parsed === null)
     throw new ExError(`E492: Not an editor command here: ${text.slice(at)}`);
   const { command, bang, amount } = parsed;
-  if (command.noRange && addresses > 0)
-    throw new ExError("E481: No range allowed");
+  if (command.part !== null) check(command.part);
   if (bang && !command.bang) throw new ExError("E477: No ! allowed");
-  if (!command.noRange) {
-    // Neovim asks whether to swap the lines.
-    if (line1 > line2 && editor.globalBusy === 0)
-      throw new ExError("E493: Backwards range given");
-    if (isInvalid(editor, line1, line2)) throw new ExError(INVALID_RANGE);
-  }
+  // Neovim asks whether to swap the lines.
+  if (line1 > line2 && editor.globalBusy === 0)
+    throw new ExError("E493: Backwards range given");
+  if (isInvalid(editor, line1, line2)) throw new ExError(INVALID_RANGE);
   if (command.all && addresses === 0) {
     line1 = 1;
     line2 = editor.lineCount;
@@ -692,6 +659,7 @@ function runOne(
   let register: string | null = null;
   if (command.name === "delete" && /^[^\d]/.test(args)) {
     if (isRegisterChar(args.charAt(0))) {
+      check('"');
       register = args.charAt(0);
       args = args.slice(skipWhite(args, 1));
     }
@@ -712,7 +680,7 @@ function runOne(
     args = args.slice(flags.length);
   }
   // Those without an argument of their own.
-  if ((command.count || command.noRange) && args !== "")
+  if (command.count && args !== "")
     throw new ExError(`E488: Trailing characters: ${args}`);
 
   switch (command.name) {
@@ -735,8 +703,7 @@ function runOne(
       break;
     }
     case "substitute":
-    case "&":
-    case "~": {
+    case "&": {
       const name = command.name === "substitute" ? "s" : command.name;
       return substitute(editor, { name, args, line1, line2 }).next;
     }
@@ -748,17 +715,18 @@ function runOne(
         args,
         { line1, line2 },
         normal,
+        allows,
       );
       break;
-    case "normal":
+    case "normal": {
       if (args === "") throw new ExError("E471: Argument required");
-      normal(editor, textToKeys(args), addresses > 0 ? { line1, line2 } : null);
+      const lines = addresses > 0 ? { line1, line2 } : null;
+      const blocked = normal(editor, textToKeys(args), lines);
+      if (blocked !== null) throw new BlockedCommand(blocked);
       break;
+    }
     case "print":
       print(editor, line2);
-      break;
-    case "nohlsearch":
-      editor.search = { ...editor.search, noHlsearch: true };
       break;
   }
   if (prints) printLine(editor, editor.cursor.line + 1);
@@ -767,25 +735,26 @@ function runOne(
 
 /**
  * Neovim's `do_cmdline` for one line: runs its commands until one fails.
- * Returns whether all went well.
+ * Throws `BlockedCommand` at one that `allows` rejects, with those before it
+ * already run.
  */
 export function runExLine(
   editor: Editor,
   line: string,
   normal: RunNormalKeys,
-): boolean {
+  allows: CommandFilter,
+): void {
   const errors = editor.errors;
   let rest: string | null = line;
   while (rest !== null && editor.errors === errors) {
     try {
-      rest = runOne(editor, rest, normal);
+      rest = runOne(editor, rest, normal, allows);
     } catch (error) {
       if (!(error instanceof ExError)) throw error;
       if (error.text !== null) editor.emsg(error.text);
-      return false;
+      return;
     }
   }
-  return editor.errors === errors;
 }
 
 /** The `:s` on the line being typed, with the range it works on, or null. */

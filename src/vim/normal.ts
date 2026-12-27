@@ -4,6 +4,7 @@
  * come through here too.
  */
 import {
+  INSERT_KEYS,
   MAX_COUNT,
   MOTION_SET,
   TEXT_OBJECT_SET,
@@ -30,7 +31,7 @@ import { commentBlock } from "./comment";
 import { cursorDown, runMotion } from "./cursor";
 import type { Flavor, VisualMode } from "./state";
 import { Editor, isVisualMode } from "./editor";
-import { exParts, runExLine } from "./ex";
+import { BlockedCommand, runExLine } from "./ex";
 import { insertKey, startInsert } from "./insert";
 import {
   MAX_STUFFED_KEYS,
@@ -58,6 +59,8 @@ import { selectObject } from "./textobjects";
 import { nextCol } from "./text";
 import { redo, undo } from "./undo";
 import { reselect, runVisual, startVisual } from "./visual";
+
+const INSERT_KEY_SET = new Set<string>(INSERT_KEYS);
 
 /** Neovim's `nv_lineop`: `dd`, `cc`, `yy`, `>>` and the like. */
 function lineOperator(editor: Editor, oap: OpArg, count1: number): boolean {
@@ -478,7 +481,7 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       ];
       return;
     case "<C-l>":
-      // Neovim maps it to also stop highlighting matches (`:nohlsearch`).
+      // Neovim maps it to also stop highlighting matches.
       if (editor.options.flavor === "neovim")
         editor.search = { ...editor.search, noHlsearch: true };
       break;
@@ -510,8 +513,7 @@ function runChecked(editor: Editor, parsed: ParsedCommand, typed = 0): void {
       ? totalCount(parsed.count0, parsed.motion.count0)
       : parsed.count0;
     // Neovim's `nv_colon`: `3:` starts with the range of three lines.
-    const range =
-      type === ":" && !parsed.motion && count0 > 0 ? lineRange(count0) : "";
+    const range = type === ":" && count0 > 0 ? lineRange(count0) : "";
     const count1 = Math.max(count0, 1);
     openCmdline(editor, type, count1, waiting, typed, range);
     return;
@@ -562,7 +564,7 @@ function cmdlineInput(
     return null;
   }
   const { parsed } = waiting;
-  if (type === ":") return exCommand(editor, parsed, text, allows);
+  if (type === ":") return exCommand(editor, text, allows);
   runChecked(
     editor,
     parsed.motion
@@ -573,47 +575,29 @@ function cmdlineInput(
 }
 
 /**
- * Runs the ex command `line`, typed after `:` or after an operator and `:`.
- * When `allows` rejects one of its commands, or a key its `:norm` types,
- * nothing happens at all, and the rejected command is returned.
+ * Runs the ex command `line`, typed after `:`. When `allows` rejects one of
+ * its commands, or a key its `:norm` types, nothing happens at all, and the
+ * rejected command is returned.
  */
 function exCommand(
   editor: Editor,
-  parsed: ParsedCommand,
   line: string,
-  allows: CommandFilter | undefined,
+  allows?: CommandFilter,
 ): NormalCommand | null {
-  if (allows) {
-    const blocked = exParts(line).find((part) => !allows(part));
-    if (blocked !== undefined) return blocked;
-  }
   // A copy, since the commands change the lines in place.
   const before = allows && new Editor(editor.toState());
   editor.updateCurswant();
-  const oldCol = editor.curswant;
-  const oap = newOpArg(
-    parsed.motion ? (parsed.command as Operator) : null,
-    editor.cursor,
-  );
-  oap.regname = parsed.register ?? null;
-  let blocked: NormalCommand | null = null;
-  const ok = runExLine(editor, line, (ed, keys, range) => {
-    blocked ??= normalOnLines(ed, keys, range, allows);
-  });
-  if (blocked !== null) {
+  try {
+    runExLine(
+      editor,
+      line,
+      (ed, keys, range) => normalOnLines(ed, keys, range, allows),
+      allows ?? (() => true),
+    );
+  } catch (error) {
+    if (!(error instanceof BlockedCommand)) throw error;
     Object.assign(editor, before);
-    return blocked;
-  }
-  if (parsed.motion) {
-    // An operator works up to where the command left the cursor.
-    const start = editor.lines[oap.start.line];
-    if (!ok || start === undefined || oap.start.col > start.length) {
-      editor.beepFlush();
-    } else {
-      const motion = { ...parsed.motion, text: line };
-      const keys = commandKeys({ ...parsed, motion });
-      doPendingOperator(editor, oap, oldCol, keys);
-    }
+    return error.command;
   }
   if (!editor.inserting) editor.checkPcmark();
   return null;
@@ -621,7 +605,7 @@ function exCommand(
 
 /** Runs `line` as if typed after `:` and entered, whatever it does. */
 export function runCmdline(editor: Editor, line: string): void {
-  exCommand(editor, { count0: 0, command: ":" }, line, undefined);
+  exCommand(editor, line);
 }
 
 /** How deep commands that run `:normal` may nest (Neovim's `do_cmdline`). */
@@ -787,16 +771,26 @@ export function normalKey(
 }
 
 /**
- * Handles one key in whatever mode the editor is in. Only normal and
- * Visual mode commands, and ex commands, go through `allows`.
+ * Handles one key in whatever mode the editor is in. Normal and Visual mode
+ * commands, ex commands and the insert-mode keys in `INSERT_KEYS` go through
+ * `allows`.
  */
 export function anyKey(
   editor: Editor,
   key: Key,
   allows?: CommandFilter,
 ): NormalCommand | null {
-  if (editor.inserting) insertKey(editor, key);
-  else if (editor.mode === "cmdline") return cmdlineInput(editor, key, allows);
-  else return normalKey(editor, key, allows);
+  if (editor.mode === "cmdline") return cmdlineInput(editor, key, allows);
+  if (!editor.inserting) return normalKey(editor, key, allows);
+  const command = `i_${key}`;
+  // A register name after `<C-r>` is no command of its own.
+  if (
+    allows &&
+    editor.insert?.ctrlR === null &&
+    INSERT_KEY_SET.has(command) &&
+    !allows(command as NormalCommand)
+  )
+    return command as NormalCommand;
+  insertKey(editor, key);
   return null;
 }

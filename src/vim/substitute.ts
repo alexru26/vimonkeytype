@@ -1,5 +1,5 @@
 /**
- * `:s`, `:&` and `:~`, ported from Neovim's `ex_cmds.c` (`do_sub`,
+ * `:s` and `:&`, ported from Neovim's `ex_cmds.c` (`do_sub`,
  * `sub_parse_flags`, `skip_substitute`, `do_sub_msg`) and `regexp.c`
  * (`regtilde`, `vim_regsub_both`).
  *
@@ -97,7 +97,7 @@ interface ParsedFlags {
 }
 
 /** Neovim's `sub_parse_flags`; `&` keeps the flags of the last `:s`. */
-export function parseFlags(
+function parseFlags(
   args: string,
   from: number,
   last: SubstituteFlags,
@@ -220,8 +220,8 @@ export interface Substituted {
 
 /** The range and the arguments of a `:s`. Lines are 1-based. */
 export interface SubstituteCommand {
-  /** `s`, or `&` or `~`, which take no pattern. */
-  readonly name: "s" | "&" | "~";
+  /** `s`, or `&`, which takes no pattern. */
+  readonly name: "s" | "&";
   readonly args: string;
   readonly line1: number;
   readonly line2: number;
@@ -252,7 +252,7 @@ export function substitute(
   const old = editor.substitute;
 
   let pattern = "";
-  let use: PatternSlot | "last" = name === "~" ? "last" : "substitute";
+  let use: PatternSlot | "last" = "substitute";
   let replacement: string;
   let replaces = true;
   let toLineEnd = false;

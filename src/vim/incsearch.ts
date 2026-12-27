@@ -83,7 +83,6 @@ export interface SubstitutePreview {
   readonly lines: readonly string[];
   /** The replacements in `lines`, or the matches while none is typed. */
   readonly changed: readonly Substituted[];
-  readonly cursor: Position;
   /** The first line in the window while the preview shows. */
   readonly topline: number;
 }
@@ -111,7 +110,6 @@ export function substitutePreview(
   return {
     lines: editor.lines,
     changed: found,
-    cursor: { ...editor.cursor },
     topline: toplineNow(editor),
   };
 }
@@ -121,8 +119,8 @@ export type LineMatches = readonly (readonly [number, number])[];
 
 /**
  * What 'hlsearch' highlights on lines `from` to `to`: every match of the
- * last pattern, unless `:nohlsearch` hid it, or of the pattern being typed on
- * the command line. Empty without 'hlsearch'. Matches that take no
+ * last pattern, unless `<C-l>` hid it, or of the pattern being typed on the
+ * command line. Empty without 'hlsearch'. Matches that take no
  * characters show nothing, as in Neovim.
  */
 export function searchHighlights(
