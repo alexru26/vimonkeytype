@@ -107,6 +107,14 @@ describe("idleNotice", () => {
     );
   });
 
+  it("asks for an edit for :norm, and nothing for other ex commands", () => {
+    expect(idleNotice(["ex-normal", "basic-movement"])).toBe(
+      "normal over ranges needs insert and append, single characters, case operators, increment and decrement or commenting too",
+    );
+    expect(idleNotice(["ex-normal", "insert-append"])).toBeNull();
+    expect(idleNotice(["substitute", "ex-lines", "ex-global"])).toBeNull();
+  });
+
   it("leaves out what the flavor does not have", () => {
     expect(idleNotice(["commenting"], "vim")).toBeNull();
     expect(idleNotice(["neovim-mappings", "basic-movement"], "vim")).toBeNull();

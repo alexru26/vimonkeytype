@@ -373,7 +373,7 @@ test("the test bar stays balanced whatever is chosen", async ({ page }) => {
 
   // Vim has fewer skills, which stay centered too.
   await page.getByRole("radio", { name: "vim", exact: true }).click();
-  await expect(bar(page).locator(".bar-category")).toHaveCount(6);
+  await expect(bar(page).locator(".bar-category")).toHaveCount(7);
   const fewer = await box(".bar-categories");
   expect(fewer.width).toBeLessThan(skills.width);
   expect(fewer.x + fewer.width / 2).toBeCloseTo(middle, 0);
