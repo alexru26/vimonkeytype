@@ -12,6 +12,7 @@ import {
 } from "@/vim";
 import { snippetLanguage } from "@/content/snippets";
 import { MAX_EDIT_KEYS, idleGroups, partners, unmetPartners } from "./edit";
+import { MAX_EX_KEYS } from "./ex";
 import { MAX_MACRO_KEYS } from "./macro";
 import { MAX_REGISTER_KEYS } from "./registers";
 import {
@@ -73,7 +74,7 @@ function checkTask(task: Task, groups: readonly GroupId[]): void {
   expect(task.optimal).toBeLessThanOrEqual(
     task.kind === "edit"
       ? task.shape === "fixed"
-        ? Math.max(MAX_MACRO_KEYS, MAX_REGISTER_KEYS)
+        ? Math.max(MAX_MACRO_KEYS, MAX_REGISTER_KEYS, MAX_EX_KEYS)
         : MAX_EDIT_KEYS
       : task.kind === "trip"
         ? MAX_KEYS + 5
@@ -378,6 +379,60 @@ describe("TaskStream with editing", SLOW, () => {
       seededRandom(1),
     );
     for (let n = 0; n < 3; n++) expect(stream.next().kind).toBe("move");
+  });
+});
+
+describe("TaskStream with ex commands", SLOW, () => {
+  const EX = GROUPS.filter((g) => g.category === "ex").map((g) => g.id);
+
+  it("mixes them with other skills, and chains the tasks", () => {
+    const groups: GroupId[] = [...EX, "basic-movement", "insert-append"];
+    const stream = new TaskStream(groups, seededRandom(5));
+    const tasks = Array.from({ length: 40 }, () => stream.next());
+    for (const task of tasks) checkTask(task, groups);
+    checkChain(tasks);
+    const used = new Set(
+      tasks.flatMap((t) => (t.kind === "edit" && t.ex ? t.groups : [])),
+    );
+    for (const g of EX) expect(used, g).toContain(g);
+  });
+
+  it("makes tasks of each group that needs no other alone", () => {
+    for (const g of EX.filter((id) => id !== "ex-normal")) {
+      const stream = new TaskStream([g], seededRandom(9));
+      for (let n = 0; n < 12; n++) {
+        const task = stream.next();
+        checkTask(task, [g]);
+        expect(task.kind === "edit" && task.ex, g).toBeTruthy();
+      }
+    }
+    expect(() => new TaskStream(["ex-normal"], seededRandom(1))).toThrow(
+      NoTaskError,
+    );
+  });
+
+  it("solves them again from every other line with the same command", () => {
+    const groups: GroupId[] = [...EX, "case-operators", "line-jumps"];
+    const stream = new TaskStream(groups, seededRandom(12));
+    let solved = 0;
+    for (let n = 0; n < 24; n++) {
+      const task = stream.next();
+      if (task.kind !== "edit" || !task.ex) continue;
+      for (let line = 0; line < task.lines.length; line++) {
+        const from = { line, col: 0, topline: 0 };
+        const result = resolveTask(groups, task, from);
+        expect(result).not.toBeNull();
+        if (!result) continue;
+        const end = playHint(task, groups, from, result.hint);
+        expect(end.lines).toEqual(task.target);
+        expect(end.cursor).toEqual(result.end);
+        const keys = result.hint.flatMap((s) => s.keys);
+        expect(keys).toHaveLength(result.optimal);
+        expect(keys.join("")).toContain(task.ex.command.slice(1));
+        solved++;
+      }
+    }
+    expect(solved).toBeGreaterThan(60);
   });
 });
 

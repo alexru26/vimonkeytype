@@ -11,6 +11,7 @@
 import { snippetLanguage } from "@/content/snippets";
 import type { GroupId } from "@/skills/catalog";
 import type { PlanShape, PlanStep } from "@/solver/edit";
+import type { ExName, ExWay } from "@/solver/ex";
 import type { SelectionGoal, VisualChange } from "@/solver/selection";
 import { sameLines } from "@/solver/diff";
 import {
@@ -88,6 +89,16 @@ export interface EditTask extends TaskBase {
   readonly edits: number;
   /** The change to make through a selection, or null for any other way. */
   readonly visual: VisualChange | null;
+  /** The ex command to make the change with. */
+  readonly ex?: ExChange;
+}
+
+/** An edit to make with an ex command. */
+export interface ExChange {
+  /** The command the statusline names, such as `:s`. */
+  readonly command: ExName;
+  /** The ways to make the change with it, from any cursor. */
+  readonly ways: readonly ExWay[];
 }
 
 export type Task = MoveTask | TripTask | SelectTask | EditTask;
