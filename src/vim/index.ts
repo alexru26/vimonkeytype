@@ -21,7 +21,7 @@ import {
   type CommandFilter,
   type NormalCommand,
 } from "./commands";
-import { anyKey, parseContext, runStuffed } from "./normal";
+import { anyKey, parseContext, runCmdline, runStuffed } from "./normal";
 import { insertCheck, updateTopline, validateCursor } from "./screen";
 import type { EditorState } from "./state";
 
@@ -71,11 +71,17 @@ export function step(
   // A blocked command never ran, so a macro being recorded leaves it out:
   // the keys typed for it so far and this one.
   if (blocked && editor.recording !== null) {
-    const typed = editor.inserting ? 1 : state.pending.length + 1;
+    const typed = editor.inserting
+      ? 1
+      : (state.cmdline?.typed ?? state.pending.length) + 1;
     const keys = editor.recording.keys;
     editor.recording = {
       ...editor.recording,
-      keys: keys.slice(0, Math.max(0, keys.length - typed)),
+      keys: [
+        ...keys.slice(0, Math.max(0, keys.length - typed)),
+        // The `:` that ended Visual mode still does so in the macro.
+        ...(state.cmdline?.visual ? [":", "<C-u>", "<BS>"] : []),
+      ],
     };
   }
   runStuffed(editor);
@@ -103,6 +109,16 @@ export function feed(state: EditorState, key: Key): EditorState {
   return step(state, key).state;
 }
 
+/** Runs an ex command line in normal mode, as typed after `:`. */
+export function runEx(state: EditorState, line: string): EditorState {
+  const editor = new Editor(state);
+  editor.message = null;
+  runCmdline(editor, line);
+  updateTopline(editor);
+  validateCursor(editor);
+  return editor.toState();
+}
+
 /** Applies keys written in vim notation, such as `3wihello<Esc>`. */
 export function feedKeys(state: EditorState, notation: string): EditorState {
   return parseKeys(notation).reduce(feed, state);
@@ -118,6 +134,7 @@ export {
 };
 export { formatKeys, isPrintable, parseKeys, type Key } from "./keys";
 export {
+  EX_PARTS,
   INSERT_KEYS,
   MOTIONS,
   NORMAL_COMMANDS,
@@ -158,10 +175,13 @@ export {
   type SelectedRow,
   type Selection,
 } from "./selection";
+export { lastPattern } from "./search";
 export { MAXCOL } from "./text";
 export {
   incsearch,
   searchHighlights,
   type IncsearchMatch,
   type LineMatches,
-} from "./search";
+  substitutePreview,
+  type SubstitutePreview,
+} from "./incsearch";

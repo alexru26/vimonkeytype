@@ -165,6 +165,22 @@ export const INSERT_KEYS = [
 export const VISUAL_KEYS = ["v_o", "v_O", "v_I", "v_A"] as const;
 
 /**
+ * Ex commands, written `:<name>` with the shortest name in use. Typed on the
+ * command line that `:` opens, so a filter sees them once it is entered.
+ */
+export const EX_PARTS = [
+  ":s",
+  ":d",
+  ":m",
+  ":t",
+  ":>",
+  ":<",
+  ":g",
+  ":v",
+  ":norm",
+] as const;
+
+/**
  * Every command the engine knows, by the keys that run it: normal-mode
  * commands, text objects, and the insert-mode and Visual mode keys skills
  * cover.
@@ -206,6 +222,8 @@ export const NORMAL_COMMANDS = [
   "q",
   "@",
   "Q",
+  ":",
+  "&",
   // A register named before a command (`"a`), as skills see it.
   '"',
   ...SCROLL_COMMANDS,
@@ -214,6 +232,7 @@ export const NORMAL_COMMANDS = [
   ...TEXT_OBJECTS,
   ...INSERT_KEYS,
   ...VISUAL_KEYS,
+  ...EX_PARTS,
 ] as const;
 
 export type NormalCommand = (typeof NORMAL_COMMANDS)[number];
@@ -265,12 +284,13 @@ export interface ParsedMotion {
   count0: number;
   /**
    * A motion, a text object, "line" for a doubled operator, or "gc" for
-   * Neovim's text object of the commented lines around the cursor.
+   * Neovim's text object of the commented lines around the cursor, or ":"
+   * for an ex command, which works to where it leaves the cursor.
    */
-  command: MotionCommand | TextObject | "line" | "gc";
+  command: MotionCommand | TextObject | "line" | "gc" | ":";
   /** The character argument of `f`, `F`, `t`, `T` and the mark jumps. */
   char?: string;
-  /** What was typed on the command line after `/` or `?`. */
+  /** What was typed on the command line after `/`, `?` or `:`. */
   text?: string;
 }
 
@@ -285,7 +305,7 @@ export interface ParsedCommand {
   char?: string;
   /** For an operator, what it works on. */
   motion?: ParsedMotion;
-  /** What was typed on the command line after `/` or `?`. */
+  /** What was typed on the command line after `/`, `?` or `:`. */
   text?: string;
 }
 
@@ -497,6 +517,7 @@ export function parseNormal(
   // `r`, `m`, `q` and `@` take their character only without an operator
   // (Neovim's `NV_NCH_NOP`), so after one they cancel at once, as `Q` does.
   if (NO_OPERATOR.has(k)) return { status: "invalid" };
+  if (k === ":") return complete({ count0: inner.count, command: ":" });
   const motion = readCommand(keys, i);
   if (motion === "incomplete") return pending;
   if (
@@ -565,7 +586,7 @@ function cmdlineKeys(text: string): Key[] {
   return keys;
 }
 
-/** True for a command that opens the command line: `/` and `?`. */
+/** True for `/` and `?`, which open the command line for a pattern. */
 export function isSearchCommand(command: string): command is "/" | "?" {
   return command === "/" || command === "?";
 }
@@ -638,6 +659,7 @@ export type VisualCommand =
   | "q"
   | "@"
   | "Q"
+  | ":"
   | "<Esc>";
 
 export function isVisualOperation(
@@ -689,7 +711,7 @@ export function parseVisual(
       ...(char !== undefined && { char }),
     },
   });
-  if (first === "<Esc>") return complete(first);
+  if (first === "<Esc>" || first === ":") return complete(first);
   if (first === "q" || first === "Q") {
     const read = readCommand(keys, i, context);
     if (read === "incomplete") return { status: "incomplete" };

@@ -8,14 +8,24 @@
  * spans lines. 'wrapscan' is always on, and 'magic' too.
  */
 import { countKeys } from "./commands";
-import { Editor, MAXCOL } from "./editor";
+import { MAXCOL, type Editor } from "./editor";
 import type { Key } from "./keys";
 import { decl, incl, type Pos } from "./motions";
 import type { OpArg } from "./operators";
-import { compileRegex, execRegex, skipAnyof, type RegexMatch } from "./regex";
+import {
+  compileRegex,
+  execRegex,
+  skipAnyof,
+  type Regex,
+  type RegexMatch,
+} from "./regex";
 import { reachesLineEnds, selectionRows } from "./selection";
-import { updateTopline } from "./screen";
-import type { EditorState, Position, SearchOffset, VisualMode } from "./state";
+import type {
+  SavedPattern,
+  SearchOffset,
+  SearchState,
+  VisualMode,
+} from "./state";
 import { charClass, isWordChar, nextCol, prevCol } from "./text";
 
 /** No offset, searching forward (Neovim's initial `spats[0].off`). */
@@ -38,14 +48,18 @@ interface SearchitOptions {
   readonly keep?: boolean;
   /** Give an error when there is no match (`SEARCH_MSG`). */
   readonly message?: boolean;
+  /** The kept pattern an empty one stands for: the last used by default. */
+  readonly use?: PatternSlot;
 }
 
 /** What `searchit` tells besides the match position. */
-interface SearchitState {
+export interface SearchitState {
   /** The search went past an end of the buffer (`sa_wrapped`). */
   wrapped: boolean;
   /** Just after the last match (`search_match_endcol`). */
   matchEnd?: Pos;
+  /** How much of the text `doSearch` read (`searchcmdlen`). */
+  length?: number;
 }
 
 /** Neovim's `skip_regexp_ex`: where the pattern typed after `/` ends. */
@@ -96,7 +110,7 @@ export function skipRegexp(
  * whether it found one, and sets `wrapped` when the search went past an
  * end of the buffer.
  */
-function searchit(
+export function searchit(
   editor: Editor,
   pos: Pos,
   forward: boolean,
@@ -105,7 +119,12 @@ function searchit(
   options: SearchitOptions,
   state: SearchitState,
 ): boolean {
-  const regex = searchRegcomp(editor, pat, options);
+  const regex = searchRegcomp(
+    editor,
+    pat,
+    options.keep ? [] : ["search"],
+    options.use ?? "last",
+  );
   if (regex === null) return false;
   const lines = editor.lines;
   const lineCount = lines.length;
@@ -235,7 +254,9 @@ function searchit(
 
   if (!found) {
     if (options.message)
-      editor.emsg(`E486: Pattern not found: ${lastUsedPattern(editor, pat)}`);
+      editor.emsg(
+        `E486: Pattern not found: ${pat === "" ? (lastPattern(editor)?.text ?? "") : pat}`,
+      );
     return false;
   }
   if (pos.line >= lineCount) {
@@ -246,39 +267,73 @@ function searchit(
   return true;
 }
 
-/** The pattern a search used, for its messages (Neovim's `mr_pattern`). */
-function lastUsedPattern(editor: Editor, pat: string): string {
-  return pat === "" ? (editor.search.pattern ?? "") : pat;
+/** Which of the kept patterns to use or set (Neovim's `RE_*`). */
+export type PatternSlot = "search" | "substitute";
+
+/** The pattern used last (Neovim's `spats[last_idx]`), the `"/` register. */
+export function lastPattern({
+  search,
+}: {
+  readonly search: SearchState;
+}): SavedPattern | null {
+  return search[search.last];
 }
 
 /**
- * Neovim's `search_regcomp`: compiles `pat`, or the last search pattern
- * when it is empty, and remembers it. Gives the error and returns null when
- * it does not compile.
+ * Neovim's `save_re_pat`. A slot that keeps its own pattern stays as it is,
+ * and does not become the last one used.
  */
-function searchRegcomp(editor: Editor, pat: string, options: SearchitOptions) {
-  let pattern = pat;
-  let noSmartcase = editor.searchNoSmartcase;
-  if (pattern === "") {
-    if (editor.search.pattern === null) {
-      editor.emsg("E35: No previous regular expression");
+export function savePattern(
+  editor: Editor,
+  slot: PatternSlot,
+  pattern: SavedPattern,
+): void {
+  if (editor.search[slot] === pattern) return;
+  editor.search = {
+    ...editor.search,
+    [slot]: pattern,
+    last: slot,
+    noHlsearch: false,
+  };
+}
+
+/**
+ * Neovim's `search_regcomp`: compiles `pat`, or when it is empty the kept
+ * pattern `use` names, and keeps it in the slots `save` lists. Gives the
+ * error and returns null when there is none or it does not compile.
+ */
+export function searchRegcomp(
+  editor: Editor,
+  pat: string,
+  save: readonly PatternSlot[],
+  use: PatternSlot | "last",
+): Regex | null {
+  let pattern: SavedPattern = {
+    text: pat,
+    noSmartcase: editor.searchNoSmartcase,
+  };
+  if (pat === "") {
+    const kept = editor.search[use === "last" ? editor.search.last : use];
+    if (kept === null) {
+      editor.emsg(
+        use === "substitute"
+          ? "E33: No previous substitute regular expression"
+          : "E35: No previous regular expression",
+      );
       return null;
     }
-    pattern = editor.search.pattern;
-    noSmartcase = editor.search.noSmartcase;
+    pattern = kept;
   }
-  if (!options.keep) {
-    // Neovim's `save_re_pat`.
-    editor.search = {
-      ...editor.search,
-      pattern,
-      noSmartcase,
-      noHlsearch: false,
-    };
-  }
-  const result = compileRegex(pattern, {
+  // The same pattern goes in both slots as two copies, as in Neovim.
+  for (const slot of save)
+    savePattern(
+      editor,
+      slot,
+      editor.search[slot] === pattern ? pattern : { ...pattern },
+    );
+  const result = compileRegex(pattern.text, {
     ignorecase: editor.options.ignorecase,
-    smartcase: editor.options.smartcase && !noSmartcase,
+    smartcase: editor.options.smartcase && !pattern.noSmartcase,
   });
   if (!result.ok) {
     editor.emsg(result.error);
@@ -301,6 +356,13 @@ interface DoSearchOptions {
   readonly start?: boolean;
   /** Give no error when nothing matches (no `SEARCH_MSG`). */
   readonly quiet?: boolean;
+  /**
+   * The search is an address of an ex command (no `SEARCH_OPT`): only a line
+   * offset may follow, and no other search.
+   */
+  readonly address?: boolean;
+  /** What ends the pattern, when it is not the direction (`:s#foo`). */
+  readonly delim?: string;
   readonly state?: SearchitState;
 }
 
@@ -309,6 +371,7 @@ function parseOffset(
   pat: string,
   from: number,
   dir: "/" | "?",
+  address: boolean,
 ): { offset: SearchOffset; next: number } {
   let p = from;
   const at = (i: number): string => pat[i] ?? "";
@@ -318,7 +381,7 @@ function parseOffset(
   let off = 0;
   if (at(p) === "+" || at(p) === "-" || digit(p)) {
     line = true;
-  } else if (at(p) === "e" || at(p) === "s" || at(p) === "b") {
+  } else if (!address && (at(p) === "e" || at(p) === "s" || at(p) === "b")) {
     if (at(p) === "e") end = true;
     p++;
   }
@@ -363,7 +426,7 @@ export function doSearch(
     editor.search = { ...editor.search, offset: { ...oldOffset, dir } };
   }
   if (options.reverse) dir = dir === "/" ? "?" : "/";
-  let delim = dirc ?? dir;
+  let delim: string = options.delim ?? dirc ?? dir;
   if (!options.keep) editor.search = { ...editor.search, noHlsearch: false };
   const finish = (result: 0 | 1 | 2): 0 | 1 | 2 => {
     if (options.keep) editor.search = { ...editor.search, offset: oldOffset };
@@ -375,11 +438,13 @@ export function doSearch(
   for (;;) {
     let searchstr = pat ?? "";
     if (pat === null || pat === "" || pat.startsWith(delim)) {
-      if (editor.search.pattern === null) {
+      // `n` goes on with the last pattern used, even one of `:s`.
+      const { search, substitute } = editor.search;
+      if (search === null && substitute === null) {
         editor.emsg("E35: No previous regular expression");
         return finish(0);
       }
-      searchstr = "";
+      searchstr = search === null ? (substitute?.text ?? "") : "";
     }
     if (pat !== null && pat !== "") {
       // Look for a new offset after the end of the pattern.
@@ -387,12 +452,18 @@ export function doSearch(
       let p = skipped.end;
       if (!pat.startsWith(delim)) searchstr = skipped.pattern;
       if (pat[p] === delim) p++;
-      const parsed = parseOffset(pat, p, editor.search.offset.dir);
+      const parsed = parseOffset(
+        pat,
+        p,
+        editor.search.offset.dir,
+        options.address ?? false,
+      );
+      state.length = (state.length ?? 0) + parsed.next;
       editor.search = { ...editor.search, offset: parsed.offset };
       pat = pat.slice(parsed.next);
     }
     const offset = editor.search.offset;
-    const chained = pat?.startsWith(";") ?? false;
+    const chained = !options.address && (pat?.startsWith(";") ?? false);
 
     // A character offset is taken off the start, so the search does not
     // stick at "?pat?e+2" or "/pat/s-2".
@@ -640,8 +711,8 @@ export function visualSearchKeys(
   // `setreg('/')` and `v:searchforward`.
   editor.search = {
     ...editor.search,
-    pattern: `\\V${pattern}`,
-    noSmartcase: false,
+    search: { text: `\\V${pattern}`, noSmartcase: false },
+    last: "search",
     offset: { ...NO_OFFSET, dir: forward ? "/" : "?" },
   };
   // Searching backward from the end of the selection finds itself first.
@@ -656,89 +727,4 @@ export function visualSearchKeys(
   )
     count++;
   return ["<Esc>", ...countKeys(count), "n"];
-}
-
-/** Where 'incsearch' shows the match for the pattern being typed. */
-export interface IncsearchMatch {
-  readonly start: Position;
-  /** Just after the match. */
-  readonly end: Position;
-  /** The first line in the window while the match shows. */
-  readonly topline: number;
-}
-
-/**
- * Neovim's `may_do_incsearch_highlighting`: the match of the pattern on the
- * open command line, searching from the cursor without the offset, and the
- * window that shows it; null when nothing matches. Like Neovim, it changes
- * nothing: the cursor and window go back when the line is entered.
- */
-export function incsearch(state: EditorState): IncsearchMatch | null {
-  const { cmdline } = state;
-  if (cmdline === null || cmdline.text === "") return null;
-  const editor = new Editor(state);
-  const searched: SearchitState = { wrapped: false };
-  const found = doSearch(
-    editor,
-    null,
-    cmdline.type,
-    cmdline.text,
-    cmdline.count,
-    {
-      noOffset: true,
-      keep: true,
-      quiet: true,
-      state: searched,
-    },
-  );
-  if (found === 0 || searched.matchEnd === undefined) return null;
-  const start = { ...editor.cursor };
-  editor.view = { ...editor.view, valid: false };
-  updateTopline(editor);
-  return { start, end: searched.matchEnd, topline: editor.view.topline };
-}
-
-/** The matches to highlight on one line, as `[start, end)` columns. */
-export type LineMatches = readonly (readonly [number, number])[];
-
-/**
- * What 'hlsearch' highlights on lines `from` to `to`: every match of the
- * last search pattern, unless `:nohlsearch` hid it, or of the pattern being
- * typed while the command line is open. Empty without 'hlsearch'. Matches
- * that take no characters show nothing, as in Neovim.
- */
-export function searchHighlights(
-  state: EditorState,
-  from: number,
-  to: number,
-): Map<number, LineMatches> {
-  const found = new Map<number, LineMatches>();
-  if (!state.options.hlsearch) return found;
-  const typing = state.cmdline !== null;
-  const pattern = typing
-    ? (state.cmdline?.text ?? "")
-    : state.search.noHlsearch
-      ? ""
-      : (state.search.pattern ?? "");
-  if (pattern === "") return found;
-  const noSmartcase = typing ? false : state.search.noSmartcase;
-  const compiled = compileRegex(pattern, {
-    ignorecase: state.options.ignorecase,
-    smartcase: state.options.smartcase && !noSmartcase,
-  });
-  if (!compiled.ok) return found;
-  for (let line = Math.max(0, from); line <= to; line++) {
-    const text = state.lines[line];
-    if (text === undefined) break;
-    const matches: [number, number][] = [];
-    let col = 0;
-    while (col <= text.length) {
-      const match = execRegex(compiled.regex, text, col);
-      if (!match) break;
-      if (match.end > match.start) matches.push([match.start, match.end]);
-      col = Math.max(match.end, match.start + 1);
-    }
-    if (matches.length > 0) found.set(line, matches);
-  }
-  return found;
 }

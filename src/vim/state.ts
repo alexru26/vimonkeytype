@@ -338,24 +338,57 @@ export interface SearchOffset {
   readonly off: number;
 }
 
-/** The last search (Neovim's `spats[0]` and `no_hlsearch`). */
-export interface SearchState {
-  /** The last search pattern, the `"/` register; null before any search. */
-  readonly pattern: string | null;
+/** A pattern kept to be used again (Neovim's `SearchPattern`). */
+export interface SavedPattern {
+  readonly text: string;
   /** The pattern came from `*` or `#`, which never use 'smartcase'. */
   readonly noSmartcase: boolean;
+}
+
+/** The last patterns (Neovim's `spats`, `last_idx` and `no_hlsearch`). */
+export interface SearchState {
+  /** The last pattern of a search or `:g`; null before any. */
+  readonly search: SavedPattern | null;
+  /** The last pattern of `:s` or `:g`; null before any. */
+  readonly substitute: SavedPattern | null;
+  /**
+   * Which of the two was used last: the one `n` goes on with, 'hlsearch'
+   * highlights and the `"/` register holds.
+   */
+  readonly last: "search" | "substitute";
   readonly offset: SearchOffset;
   /** Search highlighting is off until the next search (`:nohlsearch`). */
   readonly noHlsearch: boolean;
 }
 
+/** The flags of `:s`, which `&&` uses again. */
+export interface SubstituteFlags {
+  /** `g`: replace every match on a line. */
+  readonly all: boolean;
+  /** No `e`: finding nothing is an error. */
+  readonly error: boolean;
+  /** `n`: only count the matches. */
+  readonly count: boolean;
+  /** `i` or `I`: the case to match whatever the options say. */
+  readonly ignoreCase: boolean | null;
+}
+
+/** What `:s` keeps for the next one. */
+export interface SubstituteState {
+  /** The last replacement as typed (Neovim's `old_sub`), or null. */
+  readonly replacement: string | null;
+  /** What `~` in a replacement stands for (Neovim's `reg_prev_sub`). */
+  readonly tilde: string;
+  readonly flags: SubstituteFlags;
+}
+
 /**
- * The command line, open while a search pattern is typed after `/` or `?`.
- * The command that typed it waits in `command` and runs with the text when
- * the line is entered.
+ * The command line, open while a search pattern is typed after `/` or `?`,
+ * or an ex command after `:`. The command that opened it waits in `command`
+ * and runs with the text when the line is entered.
  */
 export interface Cmdline {
-  readonly type: "/" | "?";
+  readonly type: "/" | "?" | ":";
   /** The text typed so far; the cursor is always at its end. */
   readonly text: string;
   /**
@@ -367,6 +400,13 @@ export interface Cmdline {
   readonly mode: Mode;
   /** The count the search will use, for 'incsearch'. */
   readonly count: number;
+  /**
+   * How many keys were typed for the command so far, for a recording to
+   * leave them out when the command is blocked.
+   */
+  readonly typed: number;
+  /** `:` was typed on a selection, which it ended. */
+  readonly visual?: true;
   /** The waiting command, as the engine parsed it (opaque here). */
   readonly command: unknown;
 }
@@ -450,6 +490,7 @@ export interface EditorState {
   readonly jumps: Jumps;
   readonly view: View;
   readonly search: SearchState;
+  readonly substitute: SubstituteState;
   /** The open command line, in `cmdline` mode. */
   readonly cmdline: Cmdline | null;
   /** The keys being recorded with `q{reg}`, or null. */

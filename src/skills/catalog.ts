@@ -53,6 +53,10 @@ export type GroupId =
   | "visual-extras"
   | "named-registers"
   | "macros"
+  | "substitute"
+  | "ex-lines"
+  | "ex-global"
+  | "ex-normal"
   | "commenting"
   | "neovim-mappings";
 
@@ -82,6 +86,7 @@ export const CATEGORIES: readonly Category[] = [
   { id: "text-objects", name: "text objects" },
   { id: "visual", name: "visual" },
   { id: "registers", name: "registers" },
+  { id: "ex", name: "ex commands" },
   { id: "neovim", name: "neovim" },
 ];
 
@@ -351,6 +356,34 @@ export const GROUPS: readonly SkillGroup[] = [
     name: "macros",
     section: "macros",
     keys: ["q{reg}", "@{reg}", "@@"],
+  },
+  {
+    id: "substitute",
+    category: "ex",
+    name: "substitute",
+    section: "replace text",
+    keys: [":s", ":%s", "&"],
+  },
+  {
+    id: "ex-lines",
+    category: "ex",
+    name: "line operations",
+    section: "on a range of lines",
+    keys: [":d", ":m", ":t", ":>", ":<"],
+  },
+  {
+    id: "ex-normal",
+    category: "ex",
+    name: "normal over ranges",
+    section: "on a range of lines",
+    keys: [":norm"],
+  },
+  {
+    id: "ex-global",
+    category: "ex",
+    name: "global",
+    section: "on matching lines",
+    keys: [":g", ":v"],
   },
   {
     id: "commenting",
@@ -680,6 +713,19 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   "i_<C-u>": { group: "insert-editing", count: "none", rank: 1 },
   "i_<C-h>": { group: "insert-editing", count: "none", rank: 1 },
   "i_<C-r>": { group: "insert-put", count: "none", rank: 2 },
+  // Opening the command line is always allowed. What is typed on it is
+  // checked by the commands it runs.
+  ":": { group: null, count: "repeat", countsLines: true, rank: 2 },
+  "&": { group: "substitute", count: "repeat", countsLines: true, rank: 2 },
+  ":s": { group: "substitute", count: "none", rank: 2 },
+  ":d": { group: "ex-lines", count: "none", rank: 2 },
+  ":m": { group: "ex-lines", count: "none", rank: 2 },
+  ":t": { group: "ex-lines", count: "none", rank: 2 },
+  ":>": { group: "ex-lines", count: "none", rank: 2 },
+  ":<": { group: "ex-lines", count: "none", rank: 2 },
+  ":g": { group: "ex-global", count: "none", rank: 3 },
+  ":v": { group: "ex-global", count: "none", rank: 3 },
+  ":norm": { group: "ex-normal", count: "none", rank: 3 },
 };
 
 /** True for a command hints may use: no alias, and not only the view. */

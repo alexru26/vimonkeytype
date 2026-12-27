@@ -28,8 +28,9 @@ import {
 import { cmdlineKey, openCmdline } from "./cmdline";
 import { commentBlock } from "./comment";
 import { cursorDown, runMotion } from "./cursor";
-import type { Flavor } from "./state";
-import { isVisualMode, type Editor } from "./editor";
+import type { Flavor, VisualMode } from "./state";
+import { Editor, isVisualMode } from "./editor";
+import { exParts, runExLine } from "./ex";
 import { insertKey, startInsert } from "./insert";
 import {
   MAX_STUFFED_KEYS,
@@ -165,14 +166,24 @@ const SHORTHANDS: Readonly<
  * as Neovim reads them: before any other key, stuffed ones first, not
  * filtered, and all dropped by a failing command. Keys added while they run
  * go before those waiting.
+ *
+ * With `allows` the keys in `editor.macroQueue` were typed themselves, after
+ * `:norm`, and the first command it rejects ends the run and is returned.
  */
-export function runStuffed(editor: Editor): void {
-  if (editor.stuffQueue.length === 0 && editor.macroQueue.length === 0) return;
+export function runStuffed(
+  editor: Editor,
+  allows?: CommandFilter,
+): NormalCommand | null {
+  if (editor.stuffQueue.length === 0 && editor.macroQueue.length === 0)
+    return null;
   const { typed: wasTyped, stuffed: wasStuffed } = editor;
   // The keys still to be run, the next one last.
   const stuffed: Key[] = [];
   const waiting: Key[] = [];
   editor.typed = false;
+  let blocked: NormalCommand | null = null;
+  /** How many of the keys in `waiting`, from the last to run, are typed. */
+  let own = allows ? editor.macroQueue.length : 0;
   for (;;) {
     for (const key of editor.stuffQueue.reverse()) stuffed.push(key);
     for (const key of editor.macroQueue.reverse()) waiting.push(key);
@@ -183,6 +194,8 @@ export function runStuffed(editor: Editor): void {
     editor.macroQueue = [];
     editor.flushed = false;
     editor.stuffed = stuffed.length > 0;
+    const typed = stuffed.length === 0 && waiting.length <= own;
+    if (typed) own = waiting.length - 1;
     const key = stuffed.pop() ?? waiting.pop();
     if (key === undefined) break;
     // A macro that runs itself never ends in Neovim, until `<C-c>`.
@@ -194,7 +207,8 @@ export function runStuffed(editor: Editor): void {
     }
     // Neovim's `insert_check` runs before every key, even replayed ones.
     if (editor.insert) insertCheck(editor);
-    anyKey(editor, key);
+    blocked = anyKey(editor, key, typed ? allows : undefined);
+    if (blocked !== null) break;
     if (editor.flushed) stuffed.length = waiting.length = 0;
   }
   // A command a macro leaves unfinished waits for the keys typed next.
@@ -202,6 +216,7 @@ export function runStuffed(editor: Editor): void {
   editor.flushed = false;
   editor.typed = wasTyped;
   editor.stuffed = wasStuffed;
+  return blocked;
 }
 
 /** `r{char}`: Neovim's `nv_replace`. */
@@ -454,6 +469,14 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
       if (editor.options.flavor === "vim" || !replayRecorded(editor, count1))
         editor.beepFlush();
       break;
+    case "&":
+      // Neovim maps it to also use the flags again.
+      editor.stuffQueue = [
+        ...countKeys(count0),
+        ...(editor.options.flavor === "neovim" ? ":&&" : ":s"),
+        "<CR>",
+      ];
+      return;
     case "<C-l>":
       // Neovim maps it to also stop highlighting matches (`:nohlsearch`).
       if (editor.options.flavor === "neovim")
@@ -471,26 +494,26 @@ type WaitingCommand =
   | { readonly visual: false; readonly parsed: ParsedCommand }
   | { readonly visual: true; readonly parsed: ParsedVisual };
 
-/** The `/` or `?` that `parsed` runs, if it opens the command line. */
-function searchOf(parsed: ParsedCommand): "/" | "?" | null {
-  if (parsed.motion) {
-    const { command, text } = parsed.motion;
-    return isSearchCommand(command) && text === undefined ? command : null;
-  }
-  return isSearchCommand(parsed.command) && parsed.text === undefined
-    ? parsed.command
-    : null;
+/** The key that opens the command line for `parsed`, or null. */
+function opensCmdline(parsed: ParsedCommand): "/" | "?" | ":" | null {
+  const { command, text } = parsed.motion ?? parsed;
+  if (text !== undefined) return null;
+  return isSearchCommand(command) || command === ":" ? command : null;
 }
 
 /** Runs a normal-mode command, then checks the jump it made. */
-function runChecked(editor: Editor, parsed: ParsedCommand): void {
-  const search = searchOf(parsed);
-  if (search !== null) {
+function runChecked(editor: Editor, parsed: ParsedCommand, typed = 0): void {
+  const type = opensCmdline(parsed);
+  if (type !== null) {
     const waiting: WaitingCommand = { visual: false, parsed };
     const count0 = parsed.motion
       ? totalCount(parsed.count0, parsed.motion.count0)
       : parsed.count0;
-    openCmdline(editor, search, Math.max(count0, 1), waiting);
+    // Neovim's `nv_colon`: `3:` starts with the range of three lines.
+    const range =
+      type === ":" && !parsed.motion && count0 > 0 ? lineRange(count0) : "";
+    const count1 = Math.max(count0, 1);
+    openCmdline(editor, type, count1, waiting, typed, range);
     return;
   }
   runNormal(editor, parsed);
@@ -499,11 +522,21 @@ function runChecked(editor: Editor, parsed: ParsedCommand): void {
   if (!editor.inserting) editor.checkPcmark();
 }
 
+/** The range of `count` lines from the cursor, as `nv_colon` types it. */
+function lineRange(count: number): string {
+  return count > 1 ? `.,.+${count - 1}` : ".";
+}
+
 /** Runs a Visual mode command, then checks the jump it made. */
-function runVisualChecked(editor: Editor, parsed: ParsedVisual): void {
+function runVisualChecked(
+  editor: Editor,
+  parsed: ParsedVisual,
+  typed = 0,
+): void {
   if (isSearchCommand(parsed.command) && parsed.text === undefined) {
     const waiting: WaitingCommand = { visual: true, parsed };
-    openCmdline(editor, parsed.command, Math.max(parsed.count0, 1), waiting);
+    const count1 = Math.max(parsed.count0, 1);
+    openCmdline(editor, parsed.command, count1, waiting, typed);
     return;
   }
   runVisual(editor, parsed);
@@ -514,63 +547,147 @@ function runVisualChecked(editor: Editor, parsed: ParsedVisual): void {
  * Handles one key on the command line. `<CR>` runs the command that
  * opened it with the text typed; `<Esc>` drops it.
  */
-function cmdlineInput(editor: Editor, key: Key): void {
+function cmdlineInput(
+  editor: Editor,
+  key: Key,
+  allows: CommandFilter | undefined,
+): NormalCommand | null {
   const waiting = editor.cmdline?.command as WaitingCommand | undefined;
+  const type = editor.cmdline?.type;
   const result = cmdlineKey(editor, key);
-  if (result.done !== "execute" || waiting === undefined) return;
+  if (result.done !== "execute" || waiting === undefined) return null;
   const { text } = result;
   if (waiting.visual) {
     runVisualChecked(editor, { ...waiting.parsed, text });
-    return;
+    return null;
   }
   const { parsed } = waiting;
+  if (type === ":") return exCommand(editor, parsed, text, allows);
   runChecked(
     editor,
     parsed.motion
       ? { ...parsed, motion: { ...parsed.motion, text } }
       : { ...parsed, text },
   );
+  return null;
+}
+
+/**
+ * Runs the ex command `line`, typed after `:` or after an operator and `:`.
+ * When `allows` rejects one of its commands, or a key its `:norm` types,
+ * nothing happens at all, and the rejected command is returned.
+ */
+function exCommand(
+  editor: Editor,
+  parsed: ParsedCommand,
+  line: string,
+  allows: CommandFilter | undefined,
+): NormalCommand | null {
+  if (allows) {
+    const blocked = exParts(line).find((part) => !allows(part));
+    if (blocked !== undefined) return blocked;
+  }
+  // A copy, since the commands change the lines in place.
+  const before = allows && new Editor(editor.toState());
+  editor.updateCurswant();
+  const oldCol = editor.curswant;
+  const oap = newOpArg(
+    parsed.motion ? (parsed.command as Operator) : null,
+    editor.cursor,
+  );
+  oap.regname = parsed.register ?? null;
+  let blocked: NormalCommand | null = null;
+  const ok = runExLine(editor, line, (ed, keys, range) => {
+    blocked ??= normalOnLines(ed, keys, range, allows);
+  });
+  if (blocked !== null) {
+    Object.assign(editor, before);
+    return blocked;
+  }
+  if (parsed.motion) {
+    // An operator works up to where the command left the cursor.
+    const start = editor.lines[oap.start.line];
+    if (!ok || start === undefined || oap.start.col > start.length) {
+      editor.beepFlush();
+    } else {
+      const motion = { ...parsed.motion, text: line };
+      const keys = commandKeys({ ...parsed, motion });
+      doPendingOperator(editor, oap, oldCol, keys);
+    }
+  }
+  if (!editor.inserting) editor.checkPcmark();
+  return null;
+}
+
+/** Runs `line` as if typed after `:` and entered, whatever it does. */
+export function runCmdline(editor: Editor, line: string): void {
+  exCommand(editor, { count0: 0, command: ":" }, line, undefined);
 }
 
 /** How deep commands that run `:normal` may nest (Neovim's `do_cmdline`). */
 const MAX_NORMAL_DEPTH = 200;
 
 /**
- * Neovim's linewise Visual mode `@{reg}` and `Q` mappings, which run
- * `:normal! @{reg}` on each selected line: from the start of the line, with
- * whatever the keys leave unfinished ended as by `<Esc>`, and an error only
- * stopping that line. `Q` runs the register recorded last.
+ * Neovim's `ex_normal`: runs `keys` as if typed on each line of `range`, from
+ * the start of the line, or once at the cursor. Whatever the keys leave
+ * unfinished is ended, and an error only stops that line. Returns the first
+ * command `allows` rejects, which stops it all.
  */
-function macroOnLines(editor: Editor, regname: string | null): void {
-  const anchor = editor.visual.anchor ?? editor.cursor;
-  const top = Math.min(anchor.line, editor.cursor.line);
-  const bottom = Math.max(anchor.line, editor.cursor.line);
-  // `:` is an operator on the selection, which ends Visual mode.
-  const oap = newOpArg(null, anchor);
-  oap.visual = newVisualRegion("visual-line");
-  doPendingOperator(editor, oap, editor.curswant, []);
+function normalOnLines(
+  editor: Editor,
+  keys: readonly Key[],
+  range: { readonly line1: number; readonly line2: number } | null,
+  allows?: CommandFilter,
+): NormalCommand | null {
   if (editor.normalDepth >= MAX_NORMAL_DEPTH) {
     editor.emsg("E169: Command too recursive");
-    return;
+    return null;
   }
   editor.normalDepth++;
-  for (let line = top; line <= bottom; line++) {
-    editor.cursor = { line: Math.min(line, editor.lineCount - 1), col: 0 };
-    if (regname !== null) {
-      editor.stuffQueue = ["@", regname];
-      runStuffed(editor);
-    }
+  let blocked: NormalCommand | null = null;
+  const line1 = range?.line1 ?? 1;
+  const line2 = range?.line2 ?? 1;
+  for (let lnum = line1; lnum <= line2 && blocked === null; lnum++) {
+    if (range)
+      editor.cursor = { line: Math.min(lnum, editor.lineCount) - 1, col: 0 };
+    editor.macroQueue = [...keys];
+    blocked = runStuffed(editor, allows);
+    if (blocked !== null) break;
     if (
       editor.pending.length > 0 ||
       editor.inserting ||
       editor.mode === "cmdline"
     ) {
-      editor.stuffQueue = ["<Esc>"];
+      editor.stuffQueue = [editor.mode === "cmdline" ? "<C-c>" : "<Esc>"];
       runStuffed(editor);
     }
   }
   editor.normalDepth--;
-  editor.setCurswant = true;
+  return blocked;
+}
+
+/**
+ * Ends Visual mode as `:` does, an operator on the selection that does
+ * nothing (Neovim's `OP_COLON`).
+ */
+function leaveVisual(editor: Editor): void {
+  const oap = newOpArg(null, editor.visual.anchor ?? editor.cursor);
+  oap.visual = newVisualRegion(editor.mode as VisualMode);
+  doPendingOperator(editor, oap, editor.curswant, []);
+}
+
+/**
+ * Neovim's linewise Visual mode `@{reg}` and `Q` mappings, which run
+ * `:normal! @{reg}` on each selected line. `Q` runs the register recorded
+ * last.
+ */
+function macroOnLines(editor: Editor, regname: string | null): void {
+  const anchor = editor.visual.anchor ?? editor.cursor;
+  const line1 = Math.min(anchor.line, editor.cursor.line) + 1;
+  const line2 = Math.max(anchor.line, editor.cursor.line) + 1;
+  leaveVisual(editor);
+  const keys = regname === null ? [] : ["@", regname];
+  normalOnLines(editor, keys, { line1, line2 });
 }
 
 /** What the parser needs to know about `editor`. */
@@ -590,6 +707,7 @@ function visualKey(
   editor: Editor,
   allows: CommandFilter,
 ): NormalCommand | null {
+  const typed = editor.pending.length;
   const result = parseVisual(editor.pending, parseContext(editor));
   if (result.status === "incomplete") return null;
   editor.pending = [];
@@ -602,6 +720,14 @@ function visualKey(
   if (part !== null && !allows(part)) return part;
   if (result.parsed.register !== undefined && !allows('"')) return '"';
   const { command, count0 } = result.parsed;
+  if (command === ":") {
+    // The range of the selected lines is there to type after.
+    leaveVisual(editor);
+    const parsed: ParsedCommand = { count0: 0, command };
+    openCmdline(editor, ":", 1, { visual: false, parsed }, typed, "'<,'>");
+    if (editor.cmdline) editor.cmdline = { ...editor.cmdline, visual: true };
+    return null;
+  }
   if (
     (command === "@" || command === "Q") &&
     editor.mode === "visual-line" &&
@@ -622,7 +748,7 @@ function visualKey(
     editor.stuffQueue = [...editor.stuffQueue, ...keys];
     return null;
   }
-  runVisualChecked(editor, result.parsed);
+  runVisualChecked(editor, result.parsed, typed);
   return null;
 }
 
@@ -645,6 +771,7 @@ export function normalKey(
     editor.updateCurswant();
   editor.pending = [...editor.pending, key];
   if (isVisualMode(editor.mode)) return visualKey(editor, allows);
+  const typed = editor.pending.length;
   const result = parseNormal(editor.pending, parseContext(editor));
   if (result.status === "incomplete") return null;
   editor.pending = [];
@@ -655,13 +782,13 @@ export function normalKey(
   }
   const blocked = commandParts(result.parsed).find((part) => !allows(part));
   if (blocked !== undefined) return blocked;
-  runChecked(editor, result.parsed);
+  runChecked(editor, result.parsed, typed);
   return null;
 }
 
 /**
  * Handles one key in whatever mode the editor is in. Only normal and
- * Visual mode commands go through `allows`.
+ * Visual mode commands, and ex commands, go through `allows`.
  */
 export function anyKey(
   editor: Editor,
@@ -669,7 +796,7 @@ export function anyKey(
   allows?: CommandFilter,
 ): NormalCommand | null {
   if (editor.inserting) insertKey(editor, key);
-  else if (editor.mode === "cmdline") cmdlineInput(editor, key);
+  else if (editor.mode === "cmdline") return cmdlineInput(editor, key, allows);
   else return normalKey(editor, key, allows);
   return null;
 }

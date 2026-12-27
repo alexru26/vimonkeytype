@@ -4,6 +4,7 @@ import {
   feedKeys,
   incsearch,
   isVisualMode,
+  lastPattern,
   operatorPending,
 } from "@/vim";
 import type { EditorState, Register } from "@/vim";
@@ -48,16 +49,31 @@ function marks(state: EditorState): Record<string, MarkSnapshot | null> {
   );
 }
 
+/** Whether the command line ends in the pattern being typed. */
+function typesPattern({ cmdline }: EditorState): boolean {
+  if (cmdline?.type !== ":") return true;
+  const pattern = /^[^a-zA-Z]*[a-zA-Z]+!?\s*(.)(.*)$/.exec(cmdline.text);
+  return !pattern?.[2]?.includes(pattern[1] ?? "");
+}
+
+/** Whether a case ends with 'incsearch' showing a match. */
+export function showsMatch({ lines, cursor, keys, options }: EditorCase) {
+  const state = feedKeys(createState(lines, cursor, options), keys);
+  return incsearch(state) !== null;
+}
+
 /** Runs cases through the vim engine, for comparison with Neovim. */
 export function createEngineDriver(): EditorDriver {
   return {
     run({ lines, cursor, keys, options }: EditorCase): Promise<EditorSnapshot> {
       const state = feedKeys(createState(lines, cursor, options), keys);
       // While a pattern is typed, Neovim shows the cursor after the match.
+      // Once more than the pattern of a `:s` or `:g` is typed it does not.
       const match = incsearch(state);
+      const atMatch = match !== null && typesPattern(state);
       return Promise.resolve({
         lines: [...state.lines],
-        cursor: match ? { ...match.end } : { ...state.cursor },
+        cursor: atMatch ? { ...match.end } : { ...state.cursor },
         visualStart: isVisualMode(state.mode) ? state.visual.anchor : null,
         mode: operatorPending(state) ? "operator-pending" : state.mode,
         registers: registers(state),
@@ -73,7 +89,7 @@ export function createEngineDriver(): EditorDriver {
         topline: match ? match.topline : state.view.topline,
         scroll: state.view.scroll,
         search: {
-          pattern: state.search.pattern ?? "",
+          pattern: lastPattern(state)?.text ?? "",
           hlsearch: state.options.hlsearch && !state.search.noHlsearch,
           forward: state.search.offset.dir === "/",
         },

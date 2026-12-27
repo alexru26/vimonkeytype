@@ -21,6 +21,8 @@ import {
 const SETUP_LUA = `
 local lines, row, byte_col, options, vim_flavor = ...
 vim.o.lines = options.height + 2
+-- The preview of a :s hides the match 'incsearch' shows.
+vim.o.inccommand = ""
 for name, value in pairs(options) do
   if name ~= "height" then
     vim.o[name] = value
