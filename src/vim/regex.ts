@@ -1,8 +1,9 @@
 /**
- * The subset of Vim's regular expressions that search uses, ported from
- * Neovim's `regexp.c`: the lexer (`peekchr`, `skipchr`, `ungetchr`), the
- * parser (`reg`, `regbranch`, `regconcat`, `regpiece`, `regatom`,
- * `read_limits`) and the backtracking matcher (`regmatch`, `regtry`).
+ * The subset of Vim's regular expressions that searches and ex commands use,
+ * ported from Neovim's `regexp.c`: the lexer (`peekchr`, `skipchr`,
+ * `ungetchr`), the parser (`reg`, `regbranch`, `regconcat`, `regpiece`,
+ * `regatom`, `read_limits`) and the backtracking matcher (`regmatch`,
+ * `regtry`).
  *
  * Supported: literal characters; `.`; collections `[...]` with ranges,
  * `^`, character classes like `[:alpha:]` and the `\e \t \r \b \\ \] \^ \-`

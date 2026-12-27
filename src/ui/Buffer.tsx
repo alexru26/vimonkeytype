@@ -80,7 +80,7 @@ interface Highlight {
   readonly selected: boolean;
   /** Part of a match 'hlsearch' shows, or of a `:s` preview. */
   readonly search: boolean;
-  /** Part of the match 'incsearch' shows while a search is typed. */
+  /** Part of the match 'incsearch' shows while a pattern is typed. */
   readonly current: boolean;
 }
 
@@ -395,7 +395,7 @@ function regionTag(mode: VisualMode, purpose: RegionToSelect["purpose"]) {
 }
 
 /**
- * The match 'incsearch' shows while a search is typed, by line, and the
+ * The match 'incsearch' shows while a pattern is typed, by line, and the
  * window that shows it; nulls otherwise.
  */
 function typedMatch(state: EditorState): {

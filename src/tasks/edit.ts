@@ -112,7 +112,7 @@ const TRIP_GROUPS = MOVEMENT_GROUPS.filter(
  * selection needs something to extend it; a round trip needs a way out
  * before marks bring it back; registers need a yank and a put and a way to
  * another line, and a put in Insert mode also a way into it and a word to
- * yank; and a macro (or `Q` running one) needs `I` and `A` to make a change
+ * yank; a macro (or `Q` running one) needs `I` and `A` to make a change
  * of two edits and `j` to go on to the next line; and `:norm` needs an edit
  * that works from the start of any line.
  * Empty for a group that makes tasks on its own.

@@ -54,7 +54,10 @@ export function recordedText(keys: readonly Key[]): string {
   return keys.map(keyText).join("");
 }
 
-/** The keys a register's text runs as, the reverse of `recordedText`. */
+/**
+ * The keys that text in a register or after `:norm` runs as, the reverse of
+ * `recordedText`.
+ */
 export function textToKeys(text: string): Key[] {
   const keys: Key[] = [];
   const chars = Array.from(text);

@@ -213,8 +213,8 @@ export class Editor {
    */
   stuffQueue: Key[] = [];
   /**
-   * Keys of a register run with `@` (Neovim's typeahead buffer), run once
-   * no stuffed keys are left.
+   * Keys of a register run with `@`, or those `:norm` types (Neovim's
+   * typeahead buffer), run once no stuffed keys are left.
    */
   macroQueue: Key[] = [];
   /**

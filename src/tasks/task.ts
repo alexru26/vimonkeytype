@@ -38,7 +38,10 @@ interface TaskBase {
   readonly start: Position;
   /** The first line in the window at the start, which `H` and `L` go by. */
   readonly topline: number;
-  /** The fewest-keystroke solution, shown as the hint. */
+  /**
+   * The fewest-keystroke solution, shown as the hint. For an ex task it is
+   * the shortest with its command, even when other keys are fewer.
+   */
   readonly hint: readonly PlanStep[];
   readonly optimal: number;
   /** The groups the hint uses, for the per-skill breakdown. */
@@ -83,7 +86,7 @@ export interface EditTask extends TaskBase {
    * the edit solver cannot search, such as a macro.
    */
   readonly shape: PlanShape | "fixed";
-  /** The built part of a "fixed" task's hint. */
+  /** The built part of a "fixed" task's hint, unless `ex` gives the ways. */
   readonly fixed?: FixedHint;
   /** For a repeat task, how many times the change is made. */
   readonly edits: number;

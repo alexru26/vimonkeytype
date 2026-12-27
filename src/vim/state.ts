@@ -250,8 +250,9 @@ export interface Registers {
  * Whose defaults the engine follows: Neovim's, or Vim's with `defaults.vim`
  * (what `vim` shows without a vimrc of its own). Besides the options below,
  * the flavor decides the default mappings and plugins: Neovim maps `Y` to
- * `y$`, `Q` replays the last recording, `gc` comments and matchit drives
- * `%`, while in Vim `Y` is `yy` and `%` is the built-in one.
+ * `y$` and `&` to `:&&`, `Q` replays the last recording, `gc` comments,
+ * matchit drives `%` and a `:s` is previewed as it is typed, while in Vim `Y`
+ * is `yy`, `&` is `:s` and `%` is the built-in one.
  */
 export type Flavor = "neovim" | "vim";
 
@@ -285,7 +286,7 @@ export interface EditorOptions {
   readonly columns: number;
   /** The comment format `gc` uses, with `%s` for the text; "" for none. */
   readonly commentstring: string;
-  /** Highlight every match of the last search pattern. */
+  /** Highlight every match of the last pattern used. */
   readonly hlsearch: boolean;
   /** Patterns match either case. */
   readonly ignorecase: boolean;

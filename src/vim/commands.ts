@@ -182,8 +182,8 @@ export const EX_PARTS = [
 
 /**
  * Every command the engine knows, by the keys that run it: normal-mode
- * commands, text objects, and the insert-mode and Visual mode keys skills
- * cover.
+ * commands, text objects, the insert-mode and Visual mode keys skills cover,
+ * and ex commands.
  */
 export const NORMAL_COMMANDS = [
   ...MOTIONS,

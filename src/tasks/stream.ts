@@ -3,8 +3,8 @@
  * groups, one group's turn after another. Movement groups make move tasks,
  * except that marks make round trips; the visual groups make select tasks and
  * edits made through a selection; and the others make edit tasks, with makers
- * of their own for registers, macros and ex commands. Edits change the text the following
- * tasks work on. The text switches every few tasks.
+ * of their own for registers, macros and ex commands. Edits change the text
+ * the following tasks work on. The text switches every few tasks.
  *
  * Each task starts where the last one's hint ends, so the stream can run
  * ahead of the person typing.
