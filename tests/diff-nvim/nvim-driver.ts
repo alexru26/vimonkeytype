@@ -16,8 +16,9 @@ import {
  * Sets the window size and options, removes Neovim's default mappings for
  * Vim flavor, loads matchit's autoload script for Neovim flavor, as in a
  * session where `%` was already used (the first load resets the cursor's
- * desired column), loads nvim-surround when the case has it, fills the buffer with `undolevels=-1`, so the setup itself
- * cannot be undone by `u`, then places the cursor.
+ * desired column), loads nvim-surround when the case has it, fills the buffer
+ * with `undolevels=-1`, so the setup itself cannot be undone by `u`, then
+ * places the cursor.
  */
 const SETUP_LUA = `
 local lines, row, byte_col, options, vim_flavor, surround = ...
