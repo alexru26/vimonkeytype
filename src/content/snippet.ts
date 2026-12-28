@@ -44,7 +44,7 @@ export function commentstring(language: string): string {
 
 /** What a text offers, for picking one that suits the selected skills. */
 export interface TextFeatures {
-  /** Bracket pairs for `%`. */
+  /** A bracket and the one that closes it, for `%`. */
   readonly brackets: boolean;
   /** Blank-line separated paragraphs for `{` and `}`. */
   readonly paragraphs: boolean;
@@ -56,6 +56,8 @@ export interface TextFeatures {
   readonly tags: boolean;
   /** Numbers for `<C-a>` and `<C-x>`. */
   readonly numbers: boolean;
+  /** More lines than the window shows, for the screen commands. */
+  readonly long: boolean;
 }
 
 export type Feature = keyof TextFeatures;
@@ -67,18 +69,20 @@ export const FEATURES: readonly Feature[] = [
   "quotes",
   "tags",
   "numbers",
+  "long",
 ];
 
 export function features(lines: readonly string[]): TextFeatures {
   const joined = lines.join("\n");
   const blocks = joined.split(/\n\s*\n/).filter((b) => b.trim() !== "");
   return {
-    brackets: /[()[\]{}]/.test(joined),
+    brackets: /\([^]*?\)|\[[^]*?\]|\{[^]*?\}/.test(joined),
     paragraphs: blocks.length >= 2,
     sentences: (joined.match(/[.!?]["')\]]*(\s|$)/g) ?? []).length >= 3,
     quotes: lines.some((line) => /(["'`]).*?\1/.test(line)),
     tags: /<([A-Za-z][\w-]*)[^<>]*>[^]*?<\/\1>/.test(joined),
     numbers: /\d/.test(joined),
+    long: isLong({ lines }),
   };
 }
 

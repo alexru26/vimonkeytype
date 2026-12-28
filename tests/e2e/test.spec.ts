@@ -469,3 +469,53 @@ test("a worker that does not load is told, and a restart tries again", async ({
   await waitForReady(page);
   await solveTask(page);
 });
+
+/** Makes the worker answer that no task can be made after its first `count`. */
+async function failAfter(page: Page, count: number): Promise<void> {
+  await page.addInitScript((most) => {
+    const RealWorker = window.Worker;
+    window.Worker = class extends RealWorker {
+      private made = 0;
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", (event: MessageEvent) => {
+          const message = event.data as { type: string; session: number };
+          if (message.type !== "tasks") return;
+          if (++this.made <= most) return;
+          event.stopImmediatePropagation();
+          if (this.made > most + 1) return;
+          const data = {
+            type: "error",
+            session: message.session,
+            noTask: true,
+            message: "",
+          };
+          this.dispatchEvent(new MessageEvent("message", { data }));
+        });
+      }
+    };
+  }, count);
+}
+
+test("a task that cannot be made is told only once it is reached", async ({
+  page,
+}) => {
+  await failAfter(page, 2);
+  await open(page);
+  await solveTask(page);
+  await expect(page.getByTestId("hint-step").first()).toBeVisible();
+  await expect(page.getByTestId("notice")).toHaveCount(0);
+  await press(page, ...(await hintKeys(page)));
+  await expect(page.getByTestId("notice")).toBeVisible();
+});
+
+test("a finished test keeps its results when a later task cannot be made", async ({
+  page,
+}) => {
+  await failAfter(page, 2);
+  await presetSettings(page, { test: { mode: "time", seconds: 15 } });
+  await open(page);
+  await solveTask(page);
+  await expect(page.getByTestId("results")).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId("notice")).toHaveCount(0);
+});

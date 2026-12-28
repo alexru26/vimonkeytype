@@ -6,7 +6,8 @@
  * change to repeat from earlier tasks) in normal mode, with the cursor and
  * the window where the last task left them. When that is not where the task
  * was made to start, the task is solved again from there (see `resolved`).
- * Only a task that starts with a selection to fix always starts the same.
+ * Only a task that starts with a selection to fix, or one the stream came to
+ * the text for, always starts the same.
  */
 import {
   COMMANDS,
@@ -185,7 +186,12 @@ function editorFor(
   { flavor, groups }: Session,
 ): EditorState {
   const selected = task.kind === "select" && task.from !== null;
-  if (selected || !previous || !sameLines(previous.lines, task.lines))
+  if (
+    selected ||
+    task.arrives ||
+    !previous ||
+    !sameLines(previous.lines, task.lines)
+  )
     return startEditor(task, flavor, groups);
   return createState(
     task.lines,

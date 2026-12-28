@@ -16,6 +16,7 @@ const NEEDS: Partial<Readonly<Record<GroupId, readonly Feature[]>>> = {
   surround: ["quotes", "brackets"],
   "tag-objects": ["tags"],
   increment: ["numbers"],
+  "screen-scrolling": ["long"],
 };
 
 /** The features a group needs one of; none for a group any text suits. */
@@ -29,26 +30,11 @@ export function suits(id: GroupId, has: ReadonlySet<Feature>): boolean {
   return any.length === 0 || any.some((f) => has.has(f));
 }
 
-/**
- * Whether tasks are made on texts that scroll: when the screen commands are
- * practiced, and some chosen text is long enough for them.
- */
-export function scrolls(
-  groups: readonly GroupId[],
-  choice: TextChoice,
-): boolean {
-  return groups.includes("screen-scrolling") && offered(choice, true) !== null;
-}
-
 /** The selected groups that no chosen text has anything for. */
 export function unsuitedGroups(
   groups: readonly GroupId[],
   choice: TextChoice,
 ): GroupId[] {
-  const long = scrolls(groups, choice);
-  const has = offered(choice, long);
-  if (!has) return [...groups];
-  return groups.filter((g) =>
-    g === "screen-scrolling" ? !long : !suits(g, has),
-  );
+  const has = offered(choice);
+  return groups.filter((g) => !has || !suits(g, has));
 }

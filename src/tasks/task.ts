@@ -40,6 +40,11 @@ interface TaskBase {
   /** The first line in the window at the start, which `H` and `L` go by. */
   readonly topline: number;
   /**
+   * The first task since the stream came to the text. It starts where it was
+   * made to, even when the text on screen is the same.
+   */
+  readonly arrives?: boolean;
+  /**
    * The fewest-keystroke solution, shown as the hint. For an ex task it is
    * the shortest with its command, even when other keys are fewer.
    */

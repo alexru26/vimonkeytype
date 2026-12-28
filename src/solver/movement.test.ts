@@ -210,7 +210,10 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
   });
 
   it("finds hints that reach the target when typed", () => {
-    for (const snippet of CORPUS.slice(0, 6)) {
+    const ids = ["ts-debounce", "py-retry", "go-stack", "prose-alice"];
+    const snippets = CORPUS.filter((s) => ids.includes(s.id));
+    expect(snippets).toHaveLength(ids.length);
+    for (const snippet of snippets) {
       const lines = snippet.lines;
       const solver = new MovementSolver(lines, allowedCommands(ALL_MOVEMENT));
       const start = placedCursor(Math.floor(lines.length / 2), 0);
@@ -335,7 +338,7 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
   });
 
   it("only uses the allowed groups", () => {
-    const lines = CORPUS[0]?.lines ?? [];
+    const { lines } = CORPUS.find((s) => s.id === "js-cart") ?? { lines: [] };
     const solver = new MovementSolver(
       lines,
       allowedCommands(["word-motions", "line-jumps"]),

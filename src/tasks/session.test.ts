@@ -357,6 +357,17 @@ describe("session", () => {
     expect(s.resolving).toEqual([]);
   });
 
+  it("starts a task the stream came to the text for where it was made", () => {
+    const tasks = [
+      task([0, 0], [0, 4], "w"),
+      { ...task([1, 5], [1, 0], "b"), arrives: true },
+    ];
+    let s = addTasks(newSession({ mode: "unlimited" }, GROUPS, true), tasks);
+    s = type(s, "w", 0);
+    expect(s.editor?.cursor).toEqual({ line: 1, col: 5 });
+    expect(staleHint(s)).toBeNull();
+  });
+
   it("takes in a task solved again", () => {
     const tasks = [
       edit([0, 0], EDITED, [0, 5], "wwhD"),

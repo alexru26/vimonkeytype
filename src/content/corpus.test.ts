@@ -62,7 +62,7 @@ describe("curated texts", () => {
           .filter((t) => isLong(t) === long)
           .map((t) => features(t.lines));
         for (const f of FEATURES) {
-          if (f === "sentences") continue;
+          if (f === "sentences" || f === "long") continue;
           expect(
             found.some((t) => t[f]),
             `${id}, ${long ? "long" : "short"}: ${f}`,
@@ -115,6 +115,20 @@ describe("variations of curated texts", () => {
 });
 
 describe("features", () => {
+  it("finds brackets only in pairs of the same kind", () => {
+    const brackets = (...lines: string[]) => features(lines).brackets;
+    for (const lines of [["1) one", "2) two"], ["(a]"], [") ("], ["{", "["]])
+      expect(brackets(...lines), lines.join()).toBe(false);
+    for (const lines of [["f()"], ["1) a [b]"], ["if x {", "  y", "}"]])
+      expect(brackets(...lines), lines.join()).toBe(true);
+  });
+
+  it("tells texts taller than the window", () => {
+    const rows = (count: number) => Array<string>(count).fill("x");
+    expect(features(rows(MAX_LINES)).long).toBe(false);
+    expect(features(rows(MAX_LINES + 1)).long).toBe(true);
+  });
+
   it("finds brackets, paragraphs, sentences, quotes, tags and numbers", () => {
     expect(features(["a b", "c"])).toEqual({
       brackets: false,
@@ -123,6 +137,7 @@ describe("features", () => {
       quotes: false,
       tags: false,
       numbers: false,
+      long: false,
     });
     expect(
       features(['f("x", 2)', "", "One. Two! Three?", "<b>", "bold</b>"]),
@@ -133,6 +148,7 @@ describe("features", () => {
       quotes: true,
       tags: true,
       numbers: true,
+      long: false,
     });
   });
 });

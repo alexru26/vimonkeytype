@@ -4,6 +4,7 @@ import { isLong, type Snippet } from "@/content/snippet";
 import { EVERY_SOURCE, SOURCES, type SourceId } from "@/content/sources";
 import type { GroupId } from "@/skills/catalog";
 import { seededRandom } from "./random";
+import { addTasks, newSession, pressKey, staleHint } from "./session";
 import { TaskStream, taskDocument } from "./stream";
 import { NoTaskError } from "./task";
 import { TextPool } from "./texts";
@@ -31,7 +32,7 @@ function drawn(
   for (let n = 0; n < count; n++) {
     const text = pool.next(groups, last);
     if (!text) break;
-    if (pool.size > 1) expect(text.id).not.toBe(last);
+    expect(text.id).not.toBe(last);
     last = text.id;
     const source = from.get(text.id);
     if (source) found.set(source, (found.get(source) ?? 0) + 1);
@@ -58,16 +59,67 @@ describe("TextPool", () => {
     expect(drawn(["quote-objects"], sources).has("own")).toBe(false);
   });
 
-  it("draws long texts for the screen commands, and short ones otherwise", () => {
-    for (const long of [true, false]) {
-      const groups: GroupId[] = long
-        ? ["screen-scrolling", "word-motions"]
-        : ["word-motions"];
-      const pool = new TextPool(groups, EVERY_SOURCE, seededRandom(2));
-      for (let n = 0; n < 40; n++) {
-        const text = pool.next(groups, null);
-        expect(text && isLong(text)).toBe(long);
-      }
+  it("draws a long text when a turn of the screen commands is near", () => {
+    const groups: GroupId[] = ["screen-scrolling", "word-motions"];
+    const pool = new TextPool(groups, EVERY_SOURCE, seededRandom(2));
+    const lengths = (turns: GroupId[]) => {
+      const drawn = Array.from({ length: 200 }, () => pool.next(turns, null));
+      return new Set(drawn.map((text) => text && isLong(text)));
+    };
+    expect(lengths(["screen-scrolling", "word-motions"])).toEqual(
+      new Set([true]),
+    );
+    expect(lengths(["word-motions", "screen-scrolling"])).toEqual(
+      new Set([true]),
+    );
+    expect(lengths(["word-motions"])).toEqual(new Set([true, false]));
+  });
+
+  it("leaves the long curated texts out without the screen commands", () => {
+    const pool = new TextPool(["word-motions"], EVERY_SOURCE, seededRandom(2));
+    for (let n = 0; n < 200; n++) {
+      const text = pool.next(["word-motions"], null);
+      expect(text && isLong(text)).toBe(false);
+    }
+  });
+
+  it("suits the turn first, even with the text it was on last", () => {
+    const quoted = { ...mine, id: "quoted", lines: ['say "hello" to them'] };
+    const other = { ...mine, id: "other", lines: ["f(1) and g(2)", "", "a"] };
+    const pool = new TextPool(
+      [],
+      { sources: ["own"], own: [quoted, other] },
+      seededRandom(5),
+    );
+    const turns: GroupId[] = ["quote-objects", "matching-pair", "increment"];
+    for (const last of [null, "quoted", "other"])
+      expect(pool.next(turns, last)?.id).toBe("quoted");
+  });
+
+  it("ranks texts for a document as evenly by source", () => {
+    const choice = { ...EVERY_SOURCE, own: [mine] };
+    const pool = new TextPool(["word-motions"], choice, seededRandom(6));
+    let first = 0;
+    for (let n = 0; n < 800; n++) {
+      const ranked = pool.ranked(["word-motions"], 3).map((t) => t.id);
+      expect(new Set(ranked).size).toBe(3);
+      if (ranked[0] === mine.id) first++;
+    }
+    // One source of eight, so about 100 times.
+    expect(first).toBeGreaterThan(60);
+    expect(first).toBeLessThan(140);
+  });
+
+  it("ranks the texts that suit most groups first", () => {
+    const plain = { ...mine, id: "plain", lines: ["some words"] };
+    const pool = new TextPool(
+      [],
+      { sources: ["own"], own: [plain, mine] },
+      seededRandom(7),
+    );
+    for (let n = 0; n < 20; n++) {
+      const ranked = pool.ranked(["increment", "word-motions"], 5);
+      expect(ranked.map((t) => t.id)).toEqual([mine.id, "plain"]);
     }
   });
 
@@ -93,6 +145,106 @@ describe("tasks on a person's own texts", { timeout: 60_000 }, () => {
     const tasks = Array.from({ length: 11 }, () => stream.next());
     expect(tasks.every((t) => t.snippetId === "own-1")).toBe(true);
     for (const n of [0, 5, 10]) expect(tasks[n]?.lines).toEqual(mine.lines);
+  });
+
+  it("finds a start for a skill that needs one, on the only text", () => {
+    const code: Snippet = {
+      id: "own-3",
+      kind: "code",
+      language: "python",
+      lines: [
+        "def total(items, tax):",
+        "    result = 0",
+        "    for item in items:",
+        "        result += item.price",
+        "    if result > limit:",
+        "        result = limit",
+        "    log.write(result)",
+        "    return result * tax",
+      ],
+    };
+    const choice = { sources: ["own"], own: [code] } as const;
+    for (let seed = 0; seed < 20; seed++) {
+      for (const g of ["matching-pair", "increment"] as const) {
+        const random = seededRandom(seed);
+        const stream = new TaskStream([g], random, "neovim", choice);
+        for (let n = 0; n < 15; n++) expect(stream.next().groups).toEqual([g]);
+      }
+      const tasks = taskDocument(
+        ["increment"],
+        10,
+        seededRandom(seed),
+        "neovim",
+        choice,
+      );
+      expect(tasks).toHaveLength(10);
+    }
+  });
+
+  it("gives each skill its turns on the texts that suit it", () => {
+    const long: Snippet = {
+      ...mine,
+      id: "long",
+      lines: Array.from({ length: 30 }, () => "one plain line of words"),
+    };
+    const short: Snippet = {
+      ...mine,
+      id: "short",
+      lines: ['say "hello there" to (all of) them', 'or "nothing at all" 12'],
+    };
+    const groups: GroupId[] = [
+      "screen-scrolling",
+      "quote-objects",
+      "bracket-objects",
+      "increment",
+      "delete-operator",
+    ];
+    const tasks = Array.from({ length: 10 }, (_, seed) => {
+      const stream = new TaskStream(groups, seededRandom(seed), "neovim", {
+        sources: ["own"],
+        own: [long, short],
+      });
+      return Array.from({ length: 20 }, () => stream.next());
+    }).flat();
+    // Each has 40 turns, though a turn may end in a task without its skill.
+    for (const g of groups) {
+      const used = tasks.filter((t) => t.groups.includes(g));
+      const fitting = g === "screen-scrolling" ? used.filter(isLong) : used;
+      expect(fitting.length, g).toBeGreaterThan(10);
+    }
+  });
+
+  it("can be solved by the hints, one after another", () => {
+    const long: Snippet = {
+      ...mine,
+      id: "long",
+      lines: Array.from({ length: 30 }, (_, n) => `line ${n} of (some) words`),
+    };
+    const short: Snippet = { ...mine, id: "short", lines: ["a (b) c", "(d)"] };
+    const selections: [GroupId[], Snippet[]][] = [
+      [["matching-pair"], [short]],
+      [
+        ["screen-scrolling", "matching-pair", "delete-operator"],
+        [long, short],
+      ],
+    ];
+    for (const [groups, own] of selections) {
+      const choice = { sources: ["own"], own } as const;
+      const stream = new TaskStream(groups, seededRandom(3), "neovim", choice);
+      const tasks = Array.from({ length: 25 }, () => stream.next());
+      let session = addTasks(
+        newSession({ mode: "unlimited" }, groups, true),
+        tasks,
+      );
+      for (const [n, task] of tasks.entries()) {
+        expect(session.index).toBe(n);
+        expect(staleHint(session)).toBeNull();
+        for (const key of task.hint.flatMap((s) => s.keys))
+          session = pressKey(session, key, n);
+      }
+      expect(session.records).toHaveLength(tasks.length);
+      expect(session.mistakes).toBe(0);
+    }
   });
 
   it("leaves out skills the texts have nothing for", () => {

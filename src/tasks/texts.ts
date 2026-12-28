@@ -12,8 +12,8 @@ import {
 import { ownTexts, type SourceId, type TextChoice } from "@/content/sources";
 import { vary, type CuratedText } from "@/content/vary";
 import type { GroupId } from "@/skills/catalog";
-import { pick, shuffle, type Random } from "./random";
-import { scrolls, suits } from "./suits";
+import { pick, type Random } from "./random";
+import { suits } from "./suits";
 
 interface Candidate {
   readonly source: SourceId;
@@ -32,7 +32,19 @@ function curatedFeatures(text: CuratedText): ReadonlySet<Feature> {
   return found;
 }
 
-/** The chosen texts, to draw from for the groups whose turn comes up. */
+/** The items that pass `test`, or all of them when none does. */
+function preferring<T>(
+  items: readonly T[],
+  test: (item: T) => boolean,
+): readonly T[] {
+  const passing = items.filter(test);
+  return passing.length > 0 ? passing : items;
+}
+
+/**
+ * The chosen texts, to draw from for the groups whose turn comes up. The long
+ * curated ones are among them only when the screen commands are practiced.
+ */
 export class TextPool {
   private readonly candidates: readonly Candidate[];
 
@@ -41,12 +53,12 @@ export class TextPool {
     choice: TextChoice,
     private readonly random: Random,
   ) {
-    const long = scrolls(groups, choice);
+    const scrolling = groups.includes("screen-scrolling");
     const curated = choice.sources.flatMap((source) =>
       source === "own"
         ? []
         : TEXTS[source]
-            .filter((text) => isLong(text) === long)
+            .filter((text) => scrolling || !isLong(text))
             .map((text) => ({
               source,
               id: text.id,
@@ -54,7 +66,7 @@ export class TextPool {
               draw: () => vary(text, random),
             })),
     );
-    const own = ownTexts(choice, long).map((text) => ({
+    const own = ownTexts(choice).map((text) => ({
       source: "own" as const,
       id: text.id,
       has: featureSet(text.lines),
@@ -63,38 +75,50 @@ export class TextPool {
     this.candidates = [...curated, ...own];
   }
 
-  get size(): number {
-    return this.candidates.length;
-  }
-
-  /** How many of `groups` a text has something for. */
-  private score(text: Candidate, groups: readonly GroupId[]): number {
-    return groups.filter((g) => suits(g, text.has)).length;
-  }
-
   /**
-   * A text, other than the last one if it can be, that suits the most of the
-   * groups whose turns come next. Among those each source is as likely as
-   * another, so a person's few texts are not lost among the many others.
+   * One of `texts` that suits the most of `groups`. Among those each source is
+   * as likely as another, so a person's few texts are not lost among the many
+   * others.
    */
-  next(turns: readonly GroupId[], last: string | null): Snippet | null {
-    const others = this.candidates.filter((c) => c.id !== last);
-    const from = others.length > 0 ? others : this.candidates;
-    if (from.length === 0) return null;
-    const top = Math.max(...from.map((c) => this.score(c, turns)));
-    const best = from.filter((c) => this.score(c, turns) === top);
+  private best(
+    texts: readonly Candidate[],
+    groups: readonly GroupId[],
+  ): Candidate | null {
+    if (texts.length === 0) return null;
+    const score = (text: Candidate): number =>
+      groups.filter((g) => suits(g, text.has)).length;
+    const top = Math.max(...texts.map(score));
+    const best = texts.filter((c) => score(c) === top);
     const source = pick(this.random, [...new Set(best.map((c) => c.source))]);
     return pick(
       this.random,
       best.filter((c) => c.source === source),
-    ).draw();
+    );
   }
 
-  /** Up to `count` texts in random order, those that suit most groups first. */
+  /**
+   * A text that suits the first of `turns`, the groups whose turns come next,
+   * other than the last text if it can be, and then as many more of them as
+   * it can.
+   */
+  next(turns: readonly GroupId[], last: string | null): Snippet | null {
+    const able = preferring(this.candidates, (c) =>
+      turns.slice(0, 1).every((g) => suits(g, c.has)),
+    );
+    const fresh = preferring(able, (c) => c.id !== last);
+    return this.best(fresh, turns)?.draw() ?? null;
+  }
+
+  /** Up to `count` texts, those that suit most of the groups first. */
   ranked(groups: readonly GroupId[], count: number): Snippet[] {
-    return shuffle(this.random, this.candidates)
-      .sort((a, b) => this.score(b, groups) - this.score(a, groups))
-      .slice(0, count)
-      .map((c) => c.draw());
+    const left = [...this.candidates];
+    const texts: Snippet[] = [];
+    while (texts.length < count) {
+      const text = this.best(left, groups);
+      if (!text) break;
+      left.splice(left.indexOf(text), 1);
+      texts.push(text.draw());
+    }
+    return texts;
   }
 }

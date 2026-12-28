@@ -4,12 +4,13 @@
  * except that marks make round trips; the visual groups make select tasks and
  * edits made through a selection; and the others make edit tasks, with makers
  * of their own for registers, macros and ex commands. Edits change the text
- * the following tasks work on. The text switches every few tasks.
+ * the following tasks work on. The text switches every few tasks, and when
+ * it has nothing for the group whose turn it is.
  *
  * Each task starts where the last one's hint ends, so the stream can run
  * ahead of the person typing.
  */
-import type { Snippet } from "@/content/snippet";
+import { featureSet, type Snippet } from "@/content/snippet";
 import { EVERY_SOURCE, type TextChoice } from "@/content/sources";
 import {
   allowedCommands,
@@ -50,7 +51,7 @@ import {
   randomStart,
 } from "./movement";
 import type { Random } from "./random";
-import { unsuitedGroups } from "./suits";
+import { suits, unsuitedGroups } from "./suits";
 import {
   NoTaskError,
   startEditor,
@@ -77,20 +78,38 @@ interface Place {
   readonly topline: number;
 }
 
-/** A text as the stream comes to it, with the cursor somewhere on it. */
-function arrive(snippet: Snippet, random: Random, flavor: Flavor): Place {
-  const cursor = randomStart(snippet.lines, random);
+/** How often a text is started on a line that has what the turn needs. */
+const NEAR = 0.8;
+
+/**
+ * A text as the stream comes to it, with the cursor somewhere on it, mostly
+ * on a line that has something for the group whose turn it is.
+ */
+function arrive(
+  snippet: Snippet,
+  random: Random,
+  flavor: Flavor,
+  turn: GroupId | undefined,
+): Place {
+  const near = turn !== undefined && random() < NEAR;
+  const cursor = randomStart(
+    snippet.lines,
+    random,
+    (line) => !near || suits(turn, featureSet([line])),
+  );
   const options = practiceOptions(flavor, snippet.language);
   const state = createState(snippet.lines, cursor, options);
   return { snippet, lines: snippet.lines, cursor, topline: state.view.topline };
 }
 
 /**
- * The most texts tried for a task before giving up on the skills, and for a
- * document. Each try takes a while when nothing fits.
+ * The most starts tried for a task before giving up on the skills, on one
+ * text after another or again on the only one.
  */
-const MAX_TEXTS = 45;
+const MAX_STARTS = 45;
+/** The most texts tried for a document, and starts on all of them together. */
 const MAX_DOCUMENTS = 15;
+const MAX_DOCUMENT_STARTS = 45;
 
 /**
  * The groups that make tasks: the selected ones the flavor and the chosen
@@ -320,25 +339,30 @@ export class TaskStream {
     const snippet = this.pool.next(turns, this.place?.snippet.id ?? null);
     if (!snippet) throw new NoTaskError();
     this.onText = 0;
-    return arrive(snippet, this.random, this.flavor);
+    return arrive(snippet, this.random, this.flavor, turn);
   }
 
   next(): Task {
     const order = this.focus.next();
-    const tries = Math.min(MAX_TEXTS, this.pool.size * 3);
-    for (let attempt = 0; attempt < tries; attempt++) {
-      if (!this.place || this.onText >= TASKS_PER_TEXT) {
-        this.place = this.switchText(order[0]);
+    const [turn] = order;
+    for (let start = 0; start < MAX_STARTS; start++) {
+      if (
+        !this.place ||
+        this.onText >= TASKS_PER_TEXT ||
+        (turn && !suits(turn, featureSet(this.place.snippet.lines)))
+      ) {
+        this.place = this.switchText(turn);
       }
       const task = this.maker.make(this.place, order, new Set());
       if (!task) {
-        // Nothing to do from here: try another text.
+        // Nothing to do from here: try another text, or another start.
         this.onText = TASKS_PER_TEXT;
         continue;
       }
+      const arrives = this.onText === 0;
       this.place = { ...this.place, ...after(task, this.flavor) };
       this.onText++;
-      return task;
+      return { ...task, arrives };
     }
     throw new NoTaskError();
   }
@@ -505,8 +529,11 @@ export function taskDocument(
   const maker = new TaskMaker(groups, random, flavor);
   const focus = new FocusCycle(working, random);
   const pool = new TextPool(working, texts, random);
-  for (const snippet of pool.ranked(working, MAX_DOCUMENTS)) {
-    let place = arrive(snippet, random, flavor);
+  const documents = pool.ranked(working, MAX_DOCUMENTS);
+  for (let start = 0; start < MAX_DOCUMENT_STARTS; start++) {
+    const snippet = documents[start % documents.length];
+    if (!snippet) break;
+    let place = arrive(snippet, random, flavor, focus.upcoming(1)[0]);
     const used = new Set<string>([`${place.cursor.line}:${place.cursor.col}`]);
     const tasks: Task[] = [];
     while (tasks.length < count) {

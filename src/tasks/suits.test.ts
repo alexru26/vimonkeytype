@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Snippet } from "@/content/snippet";
 import { EVERY_SOURCE, type TextChoice } from "@/content/sources";
-import { scrolls, unsuitedGroups } from "./suits";
+import { unsuitedGroups } from "./suits";
 
 const own = (...lines: string[]): Snippet => ({
   id: `own-${lines.length}`,
@@ -60,10 +60,24 @@ describe("unsuitedGroups", () => {
   it("needs a text that scrolls for the screen commands", () => {
     const groups = ["basic-movement", "screen-scrolling"] as const;
     expect(unsuitedGroups(groups, mine(words))).toEqual(["screen-scrolling"]);
-    expect(scrolls(groups, mine(words))).toBe(false);
     expect(unsuitedGroups(groups, mine(words, long))).toEqual([]);
-    expect(scrolls(groups, mine(words, long))).toBe(true);
-    expect(scrolls(["basic-movement"], mine(long))).toBe(false);
+  });
+
+  it("counts short texts along with the ones that scroll", () => {
+    const groups = [
+      "screen-scrolling",
+      "quote-objects",
+      "delete-operator",
+    ] as const;
+    const quoted = own('say "hello" to them', "and go");
+    expect(unsuitedGroups(groups, mine(long, quoted))).toEqual([]);
+    expect(unsuitedGroups(groups, mine(long))).toEqual(["quote-objects"]);
+  });
+
+  it("does not take a lone bracket for a pair", () => {
+    const groups = ["matching-pair", "bracket-objects", "increment"] as const;
+    const list = own("1) buy new laces", "2) call the garage");
+    expect(unsuitedGroups(groups, mine(list))).toEqual(groups.slice(0, 2));
   });
 
   it("is every group when there is no text", () => {

@@ -1,7 +1,7 @@
 /**
  * The curated texts: hand-written code, public-domain prose and stories.
  * Most are short enough to show whole. The long ones scroll, and are used
- * when the screen commands are practiced, for every group's tasks then.
+ * along with the short ones when the screen commands are practiced.
  *
  * Rules, checked by tests: printable ASCII only (every character can be
  * typed as an `f` argument), no tabs, no trailing blanks, at most 72

@@ -160,6 +160,19 @@ describe("idleNotice about texts", () => {
     );
   });
 
+  it("does not name a skill that a short text suits beside a long one", () => {
+    const lines = Array.from({ length: 30 }, () => "one plain line");
+    const long: Snippet = { ...plain, id: "own-2", lines };
+    const quoted: Snippet = { ...plain, lines: ['say "hello" to them'] };
+    expect(
+      idleNotice(
+        ["screen-scrolling", "quote-objects", "delete-operator"],
+        "neovim",
+        { sources: ["own"], own: [long, quoted] },
+      ),
+    ).toBeNull();
+  });
+
   it("does not take a skill without a text for a partner", () => {
     expect(
       idleNotice(["visual-char", "tag-objects"], "neovim", {

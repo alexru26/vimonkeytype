@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { CORPUS } from "@/content/corpus";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
 import { EditSolver } from "@/solver/edit";
-import { createState, step, type Position } from "@/vim";
+import { createState, parseKeys, step, type Position } from "@/vim";
 import type { EditCandidate } from "./edit";
 import { practiceOptions, randomStart } from "./movement";
 import { seededRandom } from "./random";
 import { MAX_REGISTER_KEYS, RegisterMaker } from "./registers";
 import { resolveTask } from "./stream";
+import type { Task } from "./task";
 
 const OPTIONS = practiceOptions("neovim", "javascript");
 const BASE: GroupId[] = ["basic-movement", "word-motions", "yank-put"];
@@ -69,16 +70,10 @@ function tasks(
   return found;
 }
 
-/**
- * Solves tasks again from other cursors and types those hints, which it
- * returns.
- */
-function solveAgain(
-  groups: readonly GroupId[],
-  made: readonly Made[],
-): string[] {
+/** Solves tasks again from other cursors and types those hints. */
+function solveAgain(groups: readonly GroupId[], made: readonly Made[]): void {
   const random = seededRandom(1);
-  const hints: string[] = [];
+  let solved = 0;
   for (const { task, lines, snippetId, language, start } of made) {
     for (let n = 0; n < 4; n++) {
       const from = { ...randomStart(lines, random), topline: 0 };
@@ -88,17 +83,16 @@ function solveAgain(
         from,
       );
       if (!again) continue;
+      solved++;
       let state = createState(lines, from, OPTIONS);
       for (const key of again.hint.flatMap((s) => s.keys))
         state = step(state, key).state;
       const hint = again.hint.map((s) => s.keys.join("")).join(" ");
       expect(state.lines, hint).toEqual(task.target);
       expect(state.cursor, hint).toEqual(again.end);
-      hints.push(hint);
     }
   }
-  expect(hints.length).toBeGreaterThan(0);
-  return hints;
+  expect(solved).toBeGreaterThan(0);
 }
 
 describe("RegisterMaker", { timeout: 300_000 }, () => {
@@ -185,7 +179,55 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
       "insert-append",
       "insert-put",
     ];
-    const hints = solveAgain(groups, tasks(groups, "insert-put", 30, 2670));
-    expect(hints.some((h) => /(^| )\d?[;,] /.test(h))).toBe(true);
+    const lines = [
+      'FACES = ["one", "two", "three", "four", "five", "six"]',
+      "",
+      "def roll(count=2):",
+      "    return [random.randint(1, SIDES) for _ in range(count)]",
+      "",
+      "throws = [roll() for _ in range(100)]",
+      "doubles = [t for t in throws if t[0] == t[1]]",
+    ];
+    // Yanks "doubles" and puts it in after the line above.
+    const anchor = { line: 6, col: 0 };
+    const built = ["ye", "b", 'Aro<C-r>"SID<Esc>'].map((k) => parseKeys(k));
+    let end = createState(lines, anchor, OPTIONS);
+    for (const key of built.flat()) end = step(end, key).state;
+    const task: Task = {
+      kind: "edit",
+      snippetId: "",
+      language: "python",
+      lines,
+      start: anchor,
+      topline: 0,
+      target: end.lines,
+      end: end.cursor,
+      hint: built.map((keys) => ({ keys, groups: [] })),
+      optimal: built.flat().length,
+      groups: [],
+      shape: "fixed",
+      fixed: { anchor, steps: built.map((keys) => ({ keys, groups: [] })) },
+      edits: 1,
+      visual: null,
+    };
+    const allowed = allowedCommands(groups);
+    let repeats = 0;
+    for (const [line, text] of lines.entries()) {
+      for (let col = 0; col < text.length; col++) {
+        const again = resolveTask(groups, task, { line, col, topline: 0 });
+        if (!again) continue;
+        const hint = again.hint.map((s) => s.keys.join("")).join(" ");
+        let state = createState(lines, { line, col }, OPTIONS);
+        for (const key of again.hint.flatMap((s) => s.keys)) {
+          const result = step(state, key, (c) => allowed.has(c));
+          expect(result.blocked).toBeNull();
+          state = result.state;
+        }
+        expect(state.lines, hint).toEqual(task.target);
+        expect(state.cursor, hint).toEqual(again.end);
+        if (/(^| )\d?[;,] /.test(hint)) repeats++;
+      }
+    }
+    expect(repeats).toBeGreaterThan(0);
   });
 });

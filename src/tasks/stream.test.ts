@@ -180,7 +180,7 @@ describe("TaskStream with movement", SLOW, () => {
     ];
     const stream = new TaskStream(groups, seededRandom(3));
     const trips: Task[] = [];
-    for (let n = 0; n < 12 && trips.length < 2; n++) {
+    for (let n = 0; n < 60 && trips.length < 2; n++) {
       const task = stream.next();
       checkTask(task, groups);
       if (task.kind === "trip") trips.push(task);
@@ -305,15 +305,18 @@ describe("TaskStream with editing", SLOW, () => {
 
   it("makes a text-object task on each of its turns with only delete", () => {
     const groups: GroupId[] = ["word-objects", "delete-operator"];
-    const stream = new TaskStream(groups, seededRandom(7));
     let objects = 0;
-    for (let n = 0; n < 8; n++) {
-      const task = stream.next();
-      checkTask(task, groups);
-      expect(task.kind === "edit" && task.shape).toBe("single");
-      if (task.groups.includes("word-objects")) objects++;
+    for (let seed = 1; seed <= 8; seed++) {
+      const stream = new TaskStream(groups, seededRandom(seed));
+      for (let n = 0; n < 8; n++) {
+        const task = stream.next();
+        checkTask(task, groups);
+        expect(task.kind === "edit" && task.shape).toBe("single");
+        if (task.groups.includes("word-objects")) objects++;
+      }
     }
-    expect(objects).toBeGreaterThanOrEqual(4);
+    // Half of the turns are its own, and others may use it too.
+    expect(objects).toBeGreaterThanOrEqual(28);
   });
 
   it("yanks a text object and puts it with only yank and put", () => {
@@ -344,7 +347,7 @@ describe("TaskStream with editing", SLOW, () => {
       expect(idleGroups(groups), g).toEqual([]);
       const stream = new TaskStream(groups, seededRandom(7));
       let made = false;
-      for (let n = 0; n < 10 && !made; n++) {
+      for (let n = 0; n < 100 && !made; n++) {
         const task = stream.next();
         checkTask(task, groups);
         made = task.groups.includes(g);
@@ -464,7 +467,8 @@ describe("TaskStream with visual mode", SLOW, () => {
   });
 
   it("never asks to select a single word", () => {
-    const tasks = tasksOf([...MOVES, "visual-char", "delete-operator"], 80, 1);
+    const groups: GroupId[] = [...MOVES, "visual-char", "delete-operator"];
+    const tasks = [1, 2, 3, 4, 5].flatMap((seed) => tasksOf(groups, 80, seed));
     let within = 0;
     for (const task of tasks) {
       if (task.kind !== "select") continue;

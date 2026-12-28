@@ -56,6 +56,7 @@ const AHEAD = TASKS_PER_TEXT + 1;
 interface RunState {
   readonly session: Session;
   readonly now: number;
+  /** Why no more tasks come. The ones made before are still there to do. */
   readonly error: { readonly noTask: boolean } | null;
 }
 
@@ -177,7 +178,7 @@ export function TestRunner({
   const sessionRef = useRef(0);
   const requestedRef = useRef(0);
   const savedRef = useRef(false);
-  const { session } = state;
+  const { session, error } = state;
 
   const focus = useCallback(
     () => captureRef.current?.focus({ preventScroll: true }),
@@ -224,7 +225,7 @@ export function TestRunner({
   const isDocument =
     session.test.mode === "goal" && session.test.kind === "document";
   useEffect(() => {
-    if (isDocument || sessionRef.current === 0) return;
+    if (isDocument || error || sessionRef.current === 0) return;
     if (requestedRef.current >= want) return;
     taskClient().send({
       type: "more",
@@ -232,7 +233,7 @@ export function TestRunner({
       count: want - requestedRef.current,
     });
     requestedRef.current = want;
-  }, [want, isDocument]);
+  }, [want, isDocument, error]);
 
   // Solve a task again when the cursor starts it from somewhere unplanned.
   const resolving = session.resolving;
@@ -318,6 +319,7 @@ export function TestRunner({
   }, [focus, onRestart, captureRef]);
 
   const task = currentTask(session);
+  const failure = finished || task ? null : error;
   const marks = new Map<string, Mark>();
   if (isDocument && task) {
     // The cells still to come on this text, up to the next edit. Regions
@@ -374,11 +376,11 @@ export function TestRunner({
       ?.snippetId ?? "";
 
   let stage: ReactNode;
-  if (state.error) {
+  if (failure) {
     stage = (
       <p className="notice" data-testid="notice">
         {nothingToDo({ settings, texts }) ??
-          (state.error.noTask
+          (failure.noTask
             ? noTaskNotice({ settings, texts })
             : "something went wrong making tasks. alt+r tries again")}
       </p>
@@ -444,7 +446,7 @@ export function TestRunner({
     <section
       ref={sectionRef}
       className="practice"
-      data-phase={state.error ? "error" : session.phase}
+      data-phase={failure ? "error" : session.phase}
       data-task={session.index}
       onMouseDown={(event) => {
         if (event.target instanceof HTMLInputElement) return;

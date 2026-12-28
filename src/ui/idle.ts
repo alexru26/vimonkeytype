@@ -21,7 +21,7 @@ export function noTextNotice({ sources, own }: TextChoice): string | null {
 
 /** What a text must have for a group none of the chosen ones suits. */
 function textNeed(id: GroupId): string {
-  if (id === "screen-scrolling")
+  if (needs(id).includes("long"))
     return `a text with more than ${MAX_LINES} lines`;
   const example = needs(id).includes("tags") ? ", such as HTML and JSX" : "";
   return `a text with ${listOf(needs(id), "or")}${example}`;

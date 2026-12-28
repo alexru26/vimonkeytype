@@ -120,10 +120,14 @@ export function pickTarget(
   );
 }
 
-/** A random non-blank cell to start a text from. */
+/**
+ * A random non-blank cell to start a text from, on a line that `fits` when
+ * there is one.
+ */
 export function randomStart(
   lines: readonly string[],
   random: Random,
+  fits: (line: string) => boolean = () => true,
 ): Position {
   const cells: Position[] = [];
   lines.forEach((text, line) => {
@@ -131,7 +135,9 @@ export function randomStart(
       if (text.charAt(col) !== " ") cells.push({ line, col });
     }
   });
-  return cells.length > 0 ? pick(random, cells) : { line: 0, col: 0 };
+  const fitting = cells.filter(({ line }) => fits(lines[line] ?? ""));
+  const from = fitting.length > 0 ? fitting : cells;
+  return from.length > 0 ? pick(random, from) : { line: 0, col: 0 };
 }
 
 /** Cycles through the selected groups in a shuffled order. */
