@@ -45,6 +45,7 @@ import {
   isBalanced,
   isMovement,
   isWhole,
+  keepsStrings,
   typedText,
   type EditCandidate,
 } from "./edit";
@@ -730,7 +731,11 @@ function isSurroundable(lines: readonly string[], region: Selection): boolean {
   const text = rows.map(([line, { from, to }]) =>
     (lines[line] ?? "").slice(from, to),
   );
-  return isBalanced(text.join("\n"));
+  return (
+    rows.every(([line, { from, to }]) =>
+      keepsStrings(lines[line] ?? "", from, to),
+    ) && isBalanced(text.join("\n"))
+  );
 }
 
 /**

@@ -38,6 +38,25 @@ function make(
   });
 }
 
+/** Makes surround tasks with the cursor at `col` of a text of one line. */
+function makeOn(line: string, col: number, groups: GroupId[], count = 40) {
+  const lines = [line];
+  const snippet = {
+    id: "test",
+    kind: "code",
+    language: "rust",
+    lines,
+  } as const;
+  const solver = new EditSolver(
+    allowedCommands(groups),
+    practiceOptions("neovim", "rust", groups),
+  );
+  const maker = new EditMaker(groups, solver, seededRandom(1));
+  return Array.from({ length: count }, () =>
+    maker.make(snippet, lines, { line: 0, col }, "surround"),
+  ).filter((task) => task !== null);
+}
+
 function edits(tasks: readonly Task[]): EditTask[] {
   return tasks.filter(
     (t): t is EditTask => t.kind === "edit" && t.groups.includes("surround"),
@@ -70,12 +89,22 @@ function expectBalanced(text: string): void {
   const count = (ch: string) => text.split(ch).length - 1;
   for (const pair of ["()", "[]", "{}"])
     expect(count(pair.charAt(0)), text).toBe(count(pair.charAt(1)));
-  const quotes = text.replace(/\w'(?=\w)/g, "");
-  for (const quote of ['"', "'", "`"])
-    expect((quotes.split(quote).length - 1) % 2, text).toBe(0);
 }
 
-function expectNoCuts(row: { before: string; text: string; after: string }) {
+type Row = ReturnType<typeof selected>[number];
+
+/** Checks that a row starts and ends outside of strings, or in the same one. */
+function expectWholeStrings({ before, text, after }: Row): void {
+  const line = (before + text + after).replace(/(?<=\w)'(?=\w)/g, " ");
+  const end = before.length + text.length;
+  for (const quote of ['"', "'", "`"]) {
+    const inside = line.slice(0, before.length).split(quote).length % 2 === 0;
+    const quotes = line.slice(before.length, end).split(quote).length - 1;
+    expect(inside ? quotes : quotes % 2, `${before}|${text}|`).toBe(0);
+  }
+}
+
+function expectNoCuts(row: Row): void {
   const marked = `${row.before}|${row.text}|${row.after}`;
   expect(marked).not.toMatch(/\w\|\w/);
 }
@@ -114,6 +143,7 @@ describe("surround tasks", () => {
           if (!state.surround.prompt?.first) continue;
           const rows = selected(state, selection);
           expectBalanced(rows.map((row) => row.text).join("\n"));
+          rows.forEach(expectWholeStrings);
           checked++;
         }
       }
@@ -138,30 +168,53 @@ describe("surround tasks", () => {
     ["let cells = vec![0; size];", 17, /^[cd]s[[\]r]/, false],
     ["if !(a && b) {", 5, /^[cd]s[()b]/, true],
     ["let cells = [0, size];", 13, /^[cd]s[[\]r]/, true],
+    ["max((reverse))(s);", 3, /^[cd]s[()b]/, false],
+    ["max((reverse))(s);", 5, /^[cd]s[()b]/, true],
   ])(
     "takes brackets off %s only when no call",
     SLOW,
     (line, col, keys, can) => {
-      const groups: GroupId[] = ["surround"];
-      const lines = [line];
-      const snippet = {
-        id: "test",
-        kind: "code",
-        language: "rust",
-        lines,
-      } as const;
-      const solver = new EditSolver(
-        allowedCommands(groups),
-        practiceOptions("neovim", "rust", groups),
+      const hints = makeOn(line, col, ["surround"]).flatMap((task) =>
+        task.hint.map((s) => s.keys.join("")),
       );
-      const maker = new EditMaker(groups, solver, seededRandom(1));
-      const hints = Array.from({ length: 40 }, () =>
-        maker.make(snippet, lines, { line: 0, col }, "surround"),
-      ).flatMap((task) => task?.hint.map((s) => s.keys.join("")) ?? []);
       expect(hints.length).toBeGreaterThan(20);
       expect(hints.some((h) => keys.test(h))).toBe(can);
     },
   );
+
+  it("goes around no part of two strings", SLOW, () => {
+    const groups: GroupId[] = ["surround", "find-in-line"];
+    const texts = makeOn('x = "a" + "b"', 5, groups, 120).map(
+      (task) => task.target[0] ?? "",
+    );
+    expect(texts.length).toBeGreaterThan(60);
+    for (const text of texts) expect(text).not.toMatch(/"\w*[([{] ?a"/);
+  });
+
+  it("changes no brackets of a call in the text", SLOW, () => {
+    const groups: GroupId[] = [
+      "surround",
+      "word-objects",
+      "quote-objects",
+      "bracket-objects",
+    ];
+    let checked = 0;
+    for (const task of edits(make(groups, 400, 3))) {
+      let state = startEditor(task, "neovim", groups);
+      for (const { keys } of task.hint) {
+        if (/^cs[)\]]/.test(keys.join(""))) {
+          const waiting = type(state, keys.slice(0, 3));
+          const [left] = surroundHighlights(waiting);
+          const before = left && selected(waiting, left)[0]?.before;
+          expect(before).toBeDefined();
+          expect(before).not.toMatch(/\w!?$/);
+          checked++;
+        }
+        state = type(state, keys);
+      }
+    }
+    expect(checked).toBeGreaterThan(5);
+  });
 
   it("repeats with .", SLOW, () => {
     const groups: GroupId[] = ["surround", "word-motions", "dot-repeat"];
@@ -189,6 +242,7 @@ describe("surround tasks", () => {
           expect(rows).toHaveLength(1);
           for (const row of rows) {
             expectBalanced(row.text);
+            expectWholeStrings(row);
             expectNoCuts(row);
           }
           repeated.add++;
@@ -208,25 +262,27 @@ describe("surround tasks", () => {
   });
 
   it.each([
-    ["visual-line", "line-jumps", 500],
-    ["visual-block", "basic-movement", 120],
+    ["visual-char", "word-motions", 300, 5],
+    ["visual-line", "line-jumps", 500, 1],
+    ["visual-block", "basic-movement", 120, 1],
   ] as const)(
     "goes around whole text on every row with %s",
     SLOW,
-    (mode, movement, tasks) => {
+    (mode, movement, tasks, seed) => {
       const groups: GroupId[] = ["surround", mode, movement];
       let checked = 0;
-      for (const task of edits(make(groups, tasks))) {
+      for (const task of edits(make(groups, tasks, seed))) {
         if (task.visual?.commands[0]?.[0] !== "S") continue;
         const state = startEditor(task, "neovim", groups);
         const rows = selected(state, task.visual.goal.selection);
-        if (mode === "visual-line") {
-          expectBalanced(rows.map((row) => row.text).join("\n"));
-        } else {
+        rows.forEach(expectWholeStrings);
+        if (mode === "visual-block") {
           for (const row of rows) {
             expectBalanced(row.text);
             expectNoCuts(row);
           }
+        } else {
+          expectBalanced(rows.map((row) => row.text).join("\n"));
         }
         checked++;
       }

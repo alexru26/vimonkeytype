@@ -29,6 +29,7 @@ import {
   TEXT_OBJECTS,
   createState,
   step,
+  surroundHighlights,
   type EditorState,
   type Key,
   type NormalCommand,
@@ -282,18 +283,18 @@ const PAIRED: Readonly<Record<Key, RegExp>> = {
 };
 
 /**
- * Whether deleting the surround of `key` turned `before` into `after` by
- * taking a string or a name in angle brackets out of its delimiters, not
- * the text between two of them.
+ * Whether the delimiters `key` finds from the cursor look like a pair: those
+ * of a string or a name in angle brackets, not two with text between them.
  */
-function isPaired(before: string, after: string, key: Key): boolean {
-  const pairs = before.matchAll(PAIRED[key] ?? /$^/g);
-  return [...pairs].some(
+function isPaired(state: EditorState, key: Key): boolean {
+  const pattern = PAIRED[key];
+  if (!pattern) return true;
+  const waiting = typeKeys(state, ["c", "s", key]);
+  const [left, right] = surroundHighlights(waiting).map((s) => s.anchor);
+  if (!left || left.line !== right?.line) return false;
+  return [...(state.lines[left.line] ?? "").matchAll(pattern)].some(
     ({ 0: whole, index }) =>
-      after ===
-      before.slice(0, index) +
-        whole.slice(1, -1) +
-        before.slice(index + whole.length),
+      index === left.col && index + whole.length - 1 === right.col,
   );
 }
 
@@ -305,7 +306,20 @@ export function isWhole(line: string, from: number, to: number): boolean {
   const cuts = (col: number) => /^\w\w$/.test(line.slice(col - 1, col + 1));
   if (cuts(from) || cuts(to)) return false;
   const text = line.slice(from, to);
-  return /\w/.test(text) && isBalanced(text);
+  return /\w/.test(text) && keepsStrings(line, from, to) && isBalanced(text);
+}
+
+/**
+ * Whether the text of `line` between two columns is outside of strings at
+ * both ends, or all in one. Apostrophes do not count as quotes.
+ */
+export function keepsStrings(line: string, from: number, to: number): boolean {
+  const text = line.replace(/(?<=\w)'(?=\w)/g, " ");
+  return ['"', "'", "`"].every((quote) => {
+    const count = (end: number) => text.slice(0, end).split(quote).length - 1;
+    const before = count(from);
+    return before % 2 === 1 ? count(to) === before : count(to) % 2 === 0;
+  });
 }
 
 /** Whether a `ys` waits to surround whole text, on one line. */
@@ -316,12 +330,9 @@ function asksForWhole({ lines, surround }: EditorState): boolean {
   return isWhole(lines[first.line] ?? "", first.col, last.col + 1);
 }
 
-/** Whether brackets nest in `text` and quotes, but apostrophes, are paired. */
+/** Whether brackets nest in `text`. */
 export function isBalanced(text: string): boolean {
-  let left = text.replace(/=>|->|\w'(?=\w)/g, "");
-  for (const quote of ['"', "'", "`"])
-    if (left.split(quote).length % 2 === 0) return false;
-  left = left.replace(/[^()[\]{}]/g, "");
+  let left = text.replace(/[^()[\]{}]/g, "");
   for (let before = ""; before !== left;) {
     before = left;
     left = left.replace(/\(\)|\[\]|\{\}/g, "");
@@ -787,9 +798,7 @@ export class EditMaker {
         last - first <= SURROUND_LINES &&
         // A line of its own for a bracket would be left blank.
         changed.every((row) => (lines[row] ?? "").trim() !== "") &&
-        (key in PAIRED
-          ? isPaired(state.lines[first] ?? "", lines[first] ?? "", key)
-          : true)
+        isPaired(state, key)
       );
     }).map(({ key }) => key);
   }
