@@ -3,6 +3,7 @@ import {
   NEOVIM_OPTIONS,
   createState,
   feedKeys,
+  formatKeys,
   searchHighlights,
   selectionRows,
   step,
@@ -96,6 +97,28 @@ describe("surrounds", () => {
     expect(left.mode).toBe("normal");
     expect(left.lines).toEqual(["one two"]);
     expect(left.surround.prompt).toBeNull();
+  });
+
+  it.each([
+    ["2ysiw", "2ysiw"],
+    ["ys/two<CR>", "ys/two<CR>"],
+    ["$2ys?one<CR>", "2ys?one<CR>"],
+    ["ys/two<CR><Esc>.", "."],
+    ["ys2w<Esc>.", "."],
+  ])("keeps what was typed while it waits after %s", (keys, pending) => {
+    const state = feedKeys(start(["one two one two"]), keys);
+    expect(state.surround.prompt).not.toBeNull();
+    expect(formatKeys(state.pending)).toBe(pending);
+    expect(feedKeys(state, ")").pending).toEqual([]);
+    expect(feedKeys(state, "<Esc>").pending).toEqual([]);
+  });
+
+  it("ends one that :norm leaves waiting after a search", () => {
+    const lines = ["one two", "one two"];
+    const state = feedKeys(start(lines), ":%norm ys/two<C-v><CR><CR>");
+    expect(state.lines).toEqual(lines);
+    expect(state.surround.prompt).toBeNull();
+    expect(feedKeys(state, "x").lines).not.toEqual(lines);
   });
 
   it("is undone in one step", () => {

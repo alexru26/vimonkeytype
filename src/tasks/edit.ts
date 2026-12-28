@@ -168,6 +168,12 @@ interface Draft {
   readonly edits: number;
 }
 
+/** Keys that make a surround, and where `.` may make it again. */
+interface SurroundDraft {
+  readonly keys: Key[];
+  readonly fits: (state: EditorState) => boolean;
+}
+
 /** An edit task, apart from the text it is on. */
 export type EditCandidate = Omit<
   EditTask,
@@ -292,18 +298,22 @@ function isPaired(before: string, after: string, key: Key): boolean {
 }
 
 /**
- * Whether the text a `ys` waits to surround, on one line, has words and none
- * of them cut, and both or neither of every pair of brackets and quotes.
+ * Whether the text of `line` between two columns has words and none of them
+ * cut, and both or neither of every pair of brackets and quotes.
  */
-function isWhole({ lines, surround }: EditorState): boolean {
+export function isWhole(line: string, from: number, to: number): boolean {
+  const cuts = (col: number) => /^\w\w$/.test(line.slice(col - 1, col + 1));
+  if (cuts(from) || cuts(to)) return false;
+  const text = line.slice(from, to);
+  return /\w/.test(text) && isBalanced(text);
+}
+
+/** Whether a `ys` waits to surround whole text, on one line. */
+function asksForWhole({ lines, surround }: EditorState): boolean {
   const { first, last } = surround.prompt ?? {};
   if (!first || !last) return false;
   if (first.line !== last.line || first.col > last.col) return false;
-  const line = lines[first.line] ?? "";
-  const cuts = (col: number) => /^\w\w$/.test(line.slice(col - 1, col + 1));
-  if (cuts(first.col) || cuts(last.col + 1)) return false;
-  const text = line.slice(first.col, last.col + 1);
-  return /\w/.test(text) && isBalanced(text);
+  return isWhole(lines[first.line] ?? "", first.col, last.col + 1);
 }
 
 /** Whether brackets nest in `text` and quotes, but apostrophes, are paired. */
@@ -477,7 +487,7 @@ export class EditMaker {
       case "dot-repeat":
         return this.repeatDraft(snippet, reach, at);
       case "surround":
-        return single(this.surroundKeys(snippet, at));
+        return single(this.surroundDraft(snippet, at)?.keys ?? null);
       default:
         if (group(focus).category === "text-objects") {
           return this.objectDraft(snippet, focus, reach, at);
@@ -663,7 +673,7 @@ export class EditMaker {
     const keys = [...keysOf(op), ...keysOf(pick(this.random, objects))];
     if (op === "y") return this.putDraft(reach, state, keys);
     if (op === "ys") {
-      if (!isWhole(typeKeys(state, keys))) return null;
+      if (!asksForWhole(typeKeys(state, keys))) return null;
       const all = [...reach, ...keys, ...this.addedKeys(snippet)];
       return { keys: all, shape: "single", edits: 1 };
     }
@@ -703,10 +713,8 @@ export class EditMaker {
   ): Draft | null {
     const op = this.pickOf([...this.operators, "ys"]);
     if (!op) return null;
-    const change =
-      op === "ys"
-        ? this.surroundKeys(snippet, state)
-        : this.operatorKeys(state, op);
+    const surround = op === "ys" ? this.surroundDraft(snippet, state) : null;
+    const change = op === "ys" ? surround?.keys : this.operatorKeys(state, op);
     if (!change) return null;
     const first =
       op === "c" ? [...change, ...this.typed(snippet, 4), "<Esc>"] : change;
@@ -718,6 +726,7 @@ export class EditMaker {
     for (let n = 1; n < edits; n++) {
       const move = this.motionKeys(at, false) ?? [];
       const moved = typeKeys(at, move);
+      if (surround && !surround.fits(moved)) return null;
       const next = typeKeys(moved, ["."]);
       // Each repeat changes text no earlier edit touched, as the solver's
       // plans do: one landing on an earlier change has no plan to find.
@@ -729,24 +738,31 @@ export class EditMaker {
   }
 
   /** Adding, changing or deleting a surround where the cursor is. */
-  private surroundKeys(snippet: Snippet, state: EditorState): Key[] | null {
+  private surroundDraft(
+    snippet: Snippet,
+    state: EditorState,
+  ): SurroundDraft | null {
     const roll = this.random();
-    const add = () => this.addKeys(snippet, state);
-    const remove = (changes: boolean) => () => {
+    const add = () => this.addDraft(snippet, state);
+    const remove = (changes: boolean) => (): SurroundDraft | null => {
       const found = this.removable(snippet, state);
       if (found.length === 0) return null;
       const key = pick(this.random, found);
-      if (!changes) return ["d", "s", key];
+      const fits = (at: EditorState) =>
+        this.removable(snippet, at).includes(key);
+      if (!changes) return { keys: ["d", "s", key], fits };
       const added = this.addedKeys(snippet, key);
-      return key === added[0] ? null : ["c", "s", key, ...added];
+      return key === added[0]
+        ? null
+        : { keys: ["c", "s", key, ...added], fits };
     };
     const makers =
       roll < 0.45
         ? [add]
         : [remove(roll < 0.75), remove(true), remove(false), add];
     for (const make of makers) {
-      const keys = make();
-      if (keys) return keys;
+      const draft = make();
+      if (draft) return draft;
     }
     return null;
   }
@@ -779,7 +795,7 @@ export class EditMaker {
   }
 
   /** `ys` around some words, without cutting one in two. */
-  private addKeys(snippet: Snippet, state: EditorState): Key[] | null {
+  private addDraft(snippet: Snippet, state: EditorState): SurroundDraft | null {
     const objects = TEXT_OBJECTS.filter(
       (o) => this.allowed.has(o) && hintable(o) && o !== "ip" && o !== "ap",
     );
@@ -793,8 +809,9 @@ export class EditMaker {
     };
     for (let n = 0; n < SURROUND_TRIES; n++) {
       const keys: Key[] = ["y", "s", ...operand()];
-      if (isWhole(typeKeys(state, keys)))
-        return [...keys, ...this.addedKeys(snippet)];
+      const fits = (at: EditorState) => asksForWhole(typeKeys(at, keys));
+      if (fits(state))
+        return { keys: [...keys, ...this.addedKeys(snippet)], fits };
     }
     return null;
   }

@@ -651,7 +651,7 @@ export function motionKeys(motion: ParsedMotion): Key[] {
  * Neovim's `AppendToRedobuffLit`, a character the line acts on (`<C-w>`)
  * is escaped with `<C-v>`.
  */
-function cmdlineKeys(text: string): Key[] {
+export function cmdlineKeys(text: string): Key[] {
   const keys: Key[] = [];
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;

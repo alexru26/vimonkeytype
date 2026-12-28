@@ -44,6 +44,7 @@ import {
   hasTags,
   isBalanced,
   isMovement,
+  isWhole,
   typedText,
   type EditCandidate,
 } from "./edit";
@@ -67,6 +68,8 @@ const MODES = Object.keys(MODE_GROUPS) as VisualMode[];
 
 /** Regions tried for one task before giving up on this kind of task. */
 const TRIES = 14;
+/** Regions drawn for one surround, as few blocks cut no word on any row. */
+const SURROUND_TRIES = 60;
 /** How far from the cursor, in lines, regions start. */
 const REACH = 6;
 
@@ -540,20 +543,12 @@ export class VisualMaker {
       const region = this.region(lines, start, "visual-line");
       return region && { ...region, mode };
     }
-    if (operation === "surround" && mode !== "visual-block") {
-      const region = this.region(lines, start, mode);
-      if (!region) return null;
-      if (mode === "visual") {
-        const rows = selectionRows(lines, region, PRACTICE_OPTIONS.tabstop);
-        const text = [...rows].map(([line, { from, to }]) =>
-          (lines[line] ?? "").slice(from, to),
-        );
-        return isBalanced(text.join("\n")) ? region : null;
+    if (operation === "surround") {
+      for (let n = 0; n < SURROUND_TRIES; n++) {
+        const region = this.region(lines, start, mode);
+        if (region && isSurroundable(lines, region)) return region;
       }
-      // The new lines are not indented, so neither is the text.
-      const { top, bottom } = selectedLines(region);
-      const flat = [top, bottom].every((n) => /^\S/.test(lines[n] ?? ""));
-      return flat ? region : null;
+      return null;
     }
     if (mode !== "visual-block") return this.region(lines, start, mode, true);
     const count = pickWeighted(this.random, BLOCK_LINES);
@@ -713,6 +708,29 @@ function isFilled(lines: readonly string[], region: Selection): boolean {
   return [...rows].every(([line, { from, to }]) =>
     /\S/.test((lines[line] ?? "").slice(from, to)),
   );
+}
+
+/**
+ * Whether a region takes both or neither of every pair of brackets and
+ * quotes, and a block also cuts no word on any of its rows.
+ */
+function isSurroundable(lines: readonly string[], region: Selection): boolean {
+  const rows = [...selectionRows(lines, region, PRACTICE_OPTIONS.tabstop)];
+  if (region.mode === "visual-block")
+    return rows.every(([line, { from, to }]) =>
+      isWhole(lines[line] ?? "", from, to),
+    );
+  // The new lines are not indented, so neither is the text.
+  const { top, bottom } = selectedLines(region);
+  if (
+    region.mode === "visual-line" &&
+    ![top, bottom].every((line) => /^\S/.test(lines[line] ?? ""))
+  )
+    return false;
+  const text = rows.map(([line, { from, to }]) =>
+    (lines[line] ?? "").slice(from, to),
+  );
+  return isBalanced(text.join("\n"));
 }
 
 /**

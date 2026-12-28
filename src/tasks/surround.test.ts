@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
-import { step, surroundHighlights, type EditorState } from "@/vim";
+import {
+  selectionRows,
+  step,
+  surroundHighlights,
+  type EditorState,
+  type Key,
+  type Selection,
+} from "@/vim";
 import { seededRandom } from "./random";
 import { TaskStream } from "./stream";
 import { startEditor, type EditTask, type Task } from "./task";
@@ -38,6 +45,38 @@ function keysOf(task: Task): string {
   return task.hint.map((s) => s.keys.join("")).join(" ");
 }
 
+function type(state: EditorState, keys: readonly Key[]): EditorState {
+  return keys.reduce((s, key) => step(s, key).state, state);
+}
+
+/** The selected text of each line, with what is on both sides of it. */
+function selected({ lines, options }: EditorState, selection: Selection) {
+  return [...selectionRows(lines, selection, options.tabstop)].map(
+    ([line, { from, to }]) => {
+      const text = lines[line] ?? "";
+      return {
+        before: text.slice(0, from),
+        text: text.slice(from, to),
+        after: text.slice(to),
+      };
+    },
+  );
+}
+
+function expectBalanced(text: string): void {
+  const count = (ch: string) => text.split(ch).length - 1;
+  for (const pair of ["()", "[]", "{}"])
+    expect(count(pair.charAt(0)), text).toBe(count(pair.charAt(1)));
+  const quotes = text.replace(/\w'(?=\w)/g, "");
+  for (const quote of ['"', "'", "`"])
+    expect((quotes.split(quote).length - 1) % 2, text).toBe(0);
+}
+
+function expectNoCuts(row: { before: string; text: string; after: string }) {
+  const marked = `${row.before}|${row.text}|${row.after}`;
+  expect(marked).not.toMatch(/\w\|\w/);
+}
+
 describe("surround tasks", () => {
   it("adds, deletes and changes on its own", SLOW, () => {
     const tasks = make(["surround"], 60);
@@ -68,15 +107,10 @@ describe("surround tasks", () => {
       let state: EditorState = startEditor(task, "neovim", groups);
       for (const key of task.hint.flatMap((s) => s.keys)) {
         state = step(state, key).state;
-        for (const { mode, anchor, cursor } of surroundHighlights(state)) {
-          const { prompt } = state.surround;
-          if (!prompt?.first || mode !== "visual") continue;
-          const text = state.lines.slice(anchor.line, cursor.line + 1);
-          text.push(text.pop()?.slice(0, cursor.col + 1) ?? "");
-          text[0] = text[0]?.slice(anchor.col) ?? "";
-          const count = (ch: string) => text.join("\n").split(ch).length;
-          for (const pair of ["()", "[]", "{}"])
-            expect(count(pair.charAt(0))).toBe(count(pair.charAt(1)));
+        for (const selection of surroundHighlights(state)) {
+          if (!state.surround.prompt?.first) continue;
+          const rows = selected(state, selection);
+          expectBalanced(rows.map((row) => row.text).join("\n"));
           checked++;
         }
       }
@@ -103,6 +137,69 @@ describe("surround tasks", () => {
       5,
     );
   });
+
+  it("repeats with . only where the first surround could be", SLOW, () => {
+    const groups: GroupId[] = ["surround", "word-motions", "dot-repeat"];
+    const repeated = { add: 0, remove: 0 };
+    for (const task of edits(make(groups, 150))) {
+      let state = startEditor(task, "neovim", groups);
+      let asked: readonly Key[] = [];
+      for (const { keys } of task.hint) {
+        if (/^[ydc]s/.test(keys.join(""))) asked = keys;
+        if (keys.join("") === "." && asked[0] === "y") {
+          const size = asked.findIndex(
+            (_, n) => type(state, asked.slice(0, n)).surround.prompt !== null,
+          );
+          const waiting = type(state, asked.slice(0, size));
+          const [region] = surroundHighlights(waiting);
+          const rows = region ? selected(waiting, region) : [];
+          expect(rows).toHaveLength(1);
+          for (const row of rows) {
+            expectBalanced(row.text);
+            expectNoCuts(row);
+          }
+          repeated.add++;
+        } else if (keys.join("") === "." && /^[)\]']$/.test(asked[2] ?? "")) {
+          const waiting = type(state, ["c", "s", asked[2] ?? ""]);
+          const [left] = surroundHighlights(waiting);
+          const rows = left ? selected(waiting, left) : [];
+          expect(rows).toHaveLength(1);
+          expect(rows[0]?.before).not.toMatch(/\w$/);
+          repeated.remove++;
+        }
+        state = type(state, keys);
+      }
+    }
+    expect(repeated.add).toBeGreaterThan(5);
+    expect(repeated.remove).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["visual-line", "line-jumps", 500],
+    ["visual-block", "basic-movement", 120],
+  ] as const)(
+    "goes around whole text on every row with %s",
+    SLOW,
+    (mode, movement, tasks) => {
+      const groups: GroupId[] = ["surround", mode, movement];
+      let checked = 0;
+      for (const task of edits(make(groups, tasks))) {
+        if (task.visual?.commands[0]?.[0] !== "S") continue;
+        const state = startEditor(task, "neovim", groups);
+        const rows = selected(state, task.visual.goal.selection);
+        if (mode === "visual-line") {
+          expectBalanced(rows.map((row) => row.text).join("\n"));
+        } else {
+          for (const row of rows) {
+            expectBalanced(row.text);
+            expectNoCuts(row);
+          }
+        }
+        checked++;
+      }
+      expect(checked).toBeGreaterThan(5);
+    },
+  );
 
   it("goes around selections", SLOW, () => {
     const groups: GroupId[] = [
