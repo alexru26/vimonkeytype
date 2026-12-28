@@ -19,7 +19,6 @@ export const HTML_JSX = texts("code", [
     words: [
       "club / team / choir",
       "month / week / year",
-      "one / two / six",
       '"note" / "hint" / "small"',
     ],
     orders: [
@@ -248,7 +247,7 @@ export function SearchBox({ query, results, onChange }) {
 
   <body>
     <header class="site">
-      <a href="/">The small kitchen</a>
+      <a href="/">The village kitchen</a>
       <nav>
         <a href="/soups">Soups</a>
         <a href="/breads">Breads</a>
@@ -306,7 +305,7 @@ export function SearchBox({ query, results, onChange }) {
 `,
     words: [
       "Onion onions / Leek leeks / Fennel bulbs",
-      "small / little / quiet",
+      "village / winter / garden",
       "evenings / nights / Sundays",
       "6 50 / 4 40 / 5 60",
       "45 / 40 / 55",

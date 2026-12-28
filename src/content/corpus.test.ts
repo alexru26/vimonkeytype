@@ -107,6 +107,20 @@ describe("variations of curated texts", () => {
     else expect(seen.size).toBe(1);
   });
 
+  it.each(TEXTS["html-jsx"].map((s) => [s.id, s] as const))(
+    "%s keeps its tags however it varies",
+    (_, text) => {
+      const tags = (lines: readonly string[]) =>
+        [...lines.join("\n").matchAll(/<\/?[A-Za-z][\w-]*/g)]
+          .map(([tag]) => tag)
+          .sort();
+      const original = tags(text.lines);
+      expect(original.length).toBeGreaterThan(0);
+      for (let seed = 0; seed < 60; seed++)
+        expect(tags(vary(text, seededRandom(seed)).lines)).toEqual(original);
+    },
+  );
+
   it("are the rule: only public-domain prose stays as it was written", () => {
     const fixed = ALL.filter((t) => !t.words && !t.orders);
     expect(fixed.every((t) => t.kind === "prose")).toBe(true);

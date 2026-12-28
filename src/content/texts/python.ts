@@ -302,12 +302,12 @@ def load(path):
 
 
 def report(inventory):
-    print(f"{'item':<12} {'count':>5} {'price':>8}")
+    print(f"{'item':<12} {'count':>6} {'price':>8}")
     for name in sorted(inventory.stock):
         count = inventory.stock[name]
         price = inventory.prices[name]
         flag = " *" if count < LOW_STOCK else ""
-        print(f"{name:<12} {count:>5} {price:>8.2f}{flag}")
+        print(f"{name:<12} {count:>6} {price:>8.2f}{flag}")
     print(f"total value: {inventory.value():.2f}")
 
 
