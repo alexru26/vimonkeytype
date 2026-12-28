@@ -6,6 +6,7 @@ import {
   practiceGroups,
   type CategoryId,
 } from "@/skills/catalog";
+import { SOURCES } from "@/content/sources";
 import { MAX_SECONDS, MAX_TASKS, type Settings } from "@/storage/settings";
 import {
   GOAL_PRESETS,
@@ -13,6 +14,9 @@ import {
   type DocumentSize,
   type TestConfig,
 } from "@/tasks/session";
+
+/** The panels that drop down from the bar: a skill category's, or texts. */
+export type PanelId = CategoryId | "texts";
 
 /** A bar button that leaves keyboard focus on the editor. */
 function Option({
@@ -156,21 +160,20 @@ function CustomNumber({
 /**
  * Test settings, in two centered rows, so neither outweighs the other
  * however many skills there are. On top the test types, the chosen type's
- * options, which open and close, and the hints toggle, which slides along
- * beside them. Below, the skill categories, right above the panel they open.
+ * options, which open and close, and the hints toggle and texts panel, which
+ * slide along beside them. Below, the skill categories, right above the panel they open.
  */
 export function TestBar({
   settings,
   onChange,
-  openCategory,
-  onToggleCategory,
+  openPanel,
+  onTogglePanel,
   onDone,
 }: {
   settings: Settings;
   onChange: (change: Partial<Settings>) => void;
-  /** The category whose skills panel is open, if any. */
-  openCategory: CategoryId | null;
-  onToggleCategory: (category: CategoryId) => void;
+  openPanel: PanelId | null;
+  onTogglePanel: (panel: PanelId) => void;
   /** Called when a control gives keyboard focus back. */
   onDone: () => void;
 }) {
@@ -295,6 +298,24 @@ export function TestBar({
             hints
           </Option>
         </div>
+        <div className="bar-group">
+          <button
+            type="button"
+            className="bar-option bar-category"
+            aria-expanded={openPanel === "texts"}
+            aria-haspopup="dialog"
+            data-chosen={settings.sources.length > 0}
+            title={
+              SOURCES.filter((s) => settings.sources.includes(s.id))
+                .map((s) => s.name)
+                .join(", ") || "none chosen"
+            }
+            tabIndex={-1}
+            onClick={() => onTogglePanel("texts")}
+          >
+            texts
+          </button>
+        </div>
       </div>
       <div className="bar-group bar-categories">
         {practiceCategories(settings.flavor).map((category) => {
@@ -305,12 +326,12 @@ export function TestBar({
               key={category.id}
               type="button"
               className="bar-option bar-category"
-              aria-expanded={openCategory === category.id}
+              aria-expanded={openPanel === category.id}
               aria-haspopup="dialog"
               data-chosen={chosen.length > 0}
               title={chosen.map((g) => g.name).join(", ") || "none chosen"}
               tabIndex={-1}
-              onClick={() => onToggleCategory(category.id)}
+              onClick={() => onTogglePanel(category.id)}
             >
               {category.name}
             </button>

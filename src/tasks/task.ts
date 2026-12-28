@@ -8,7 +8,6 @@
  * ends. When the cursor or the window ends somewhere else, the hint and the
  * optimal count are solved again from there.
  */
-import { snippetLanguage } from "@/content/snippets";
 import type { GroupId } from "@/skills/catalog";
 import type { PlanShape, PlanStep } from "@/solver/edit";
 import type { ExName, ExWay } from "@/solver/ex";
@@ -33,6 +32,8 @@ export interface TaskStart extends Position {
 
 interface TaskBase {
   readonly snippetId: string;
+  /** The language of the text, which decides how `gc` comments. */
+  readonly language: string;
   /** The text the task starts with. */
   readonly lines: readonly string[];
   readonly start: Position;
@@ -134,8 +135,7 @@ export function startEditor(
   flavor: Flavor,
   groups: readonly GroupId[] = task.groups,
 ): EditorState {
-  const language = snippetLanguage(task.snippetId);
-  const options = practiceOptions(flavor, language, groups);
+  const options = practiceOptions(flavor, task.language, groups);
   const placed = createState(task.lines, task.start, options, task.topline);
   return task.kind === "select" && task.from
     ? withSelection(placed, task.from)
@@ -177,7 +177,9 @@ export function typesOverLines(task: EditTask, flavor: Flavor): boolean {
 }
 
 export class NoTaskError extends Error {
-  constructor(message = "The selected skills cannot make tasks on any text") {
+  constructor(
+    message = "The selected skills cannot make tasks on the chosen texts",
+  ) {
     super(message);
     this.name = "NoTaskError";
   }

@@ -334,7 +334,7 @@ describe("textDiff", () => {
 
   it("shows what a hint does the way it does it", () => {
     const hinted = (lines: string[], start: Position, keys: string) => {
-      const task = editTask("ts-debounce", lines, start, keys);
+      const task = editTask(lines, start, keys);
       const typedOver = typesOverLines(task, "neovim");
       return drawn(lines, textDiff(lines, task.target, { typedOver }));
     };

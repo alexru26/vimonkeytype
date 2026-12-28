@@ -28,7 +28,6 @@ import {
   type NormalCommand,
   type Position,
 } from "@/vim";
-import { snippetLanguage } from "@/content/snippets";
 import { practiceOptions } from "./movement";
 import type { Resolved } from "./stream";
 import { startEditor, targetLines, type Task, type TaskStart } from "./task";
@@ -191,7 +190,7 @@ function editorFor(
   return createState(
     task.lines,
     previous.cursor,
-    practiceOptions(flavor, snippetLanguage(task.snippetId), groups),
+    practiceOptions(flavor, task.language, groups),
     previous.view.topline,
   );
 }

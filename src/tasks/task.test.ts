@@ -14,7 +14,7 @@ const LINES = [
 ];
 
 const types = (keys: string, line = 0, col = 0) =>
-  typesOverLines(editTask("ts-debounce", LINES, { line, col }, keys), "neovim");
+  typesOverLines(editTask(LINES, { line, col }, keys), "neovim");
 
 describe("typesOverLines", () => {
   it("is true for text typed in place of text that spans lines", () => {

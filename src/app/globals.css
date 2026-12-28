@@ -872,8 +872,8 @@ kbd {
   color: var(--muted);
 }
 
-/* Skill picker: each category is a button in the test bar, and its skills
-   drop down in a panel below the bar. */
+/* Panels: each skill category and the texts have a button in the test bar,
+   and a panel that drops down below the bar. */
 
 .bar-area {
   position: relative;
@@ -896,7 +896,7 @@ kbd {
   border-radius: 0.35rem;
 }
 
-/* The test steps back while skills are picked. */
+/* The test steps back while a panel is open. */
 .runner {
   transition: opacity 0.15s ease;
 }
@@ -905,7 +905,7 @@ kbd {
   opacity: 0.25;
 }
 
-.skill-picker {
+.panel {
   position: absolute;
   top: calc(100% + 0.5rem);
   left: 50%;
@@ -928,7 +928,7 @@ kbd {
     visibility 0.18s;
 }
 
-.skill-picker[data-open="true"] {
+.panel[data-open="true"] {
   opacity: 1;
   visibility: visible;
   transform: translate(-50%, 0);
@@ -1079,6 +1079,166 @@ kbd {
   margin: 0;
   font-size: 0.85em;
   color: var(--target);
+}
+
+/* A person's own texts, and the form for one. */
+
+.counter {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.counter[data-over="true"] {
+  color: var(--error);
+}
+
+.counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+
+.text-list {
+  margin: 1rem 0 0 0.25rem;
+  padding: 0;
+  list-style: none;
+}
+
+.text-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid color-mix(in oklab, var(--border) 30%, transparent);
+}
+
+.text-row .picker-link {
+  flex: none;
+  padding: 0;
+}
+
+.text-row .picker-link[data-asking="true"] {
+  color: var(--error);
+}
+
+/* On a narrow screen the rest goes below the name. */
+.text-name {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.text-about {
+  flex: none;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.text-button {
+  font: inherit;
+  font-size: 0.875rem;
+  padding: 0.3em 0.9em;
+  color: var(--link);
+  background: transparent;
+  border: 1px solid color-mix(in oklab, var(--link) 60%, transparent);
+  border-radius: 0.35em;
+  cursor: pointer;
+}
+
+.text-button:hover:not(:disabled) {
+  color: var(--bg);
+  background: var(--link);
+}
+
+.text-button:disabled {
+  color: var(--muted);
+  border-color: color-mix(in oklab, var(--muted) 50%, transparent);
+  cursor: default;
+}
+
+.text-add {
+  margin: 1rem 0 0 0.25rem;
+}
+
+.text-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.text-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.text-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.text-field-name {
+  flex: 1 1 14rem;
+}
+
+.text-field-label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+  font-size: 0.875rem;
+}
+
+.text-input {
+  width: 100%;
+  font: inherit;
+  font-size: 0.875rem;
+  padding: 0.4em 0.6em;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  border-radius: 0.35em;
+}
+
+/* A select is a little taller than an input by itself. */
+:is(input, select).text-input {
+  height: 2.125rem;
+}
+
+.text-input::placeholder {
+  color: var(--muted);
+}
+
+.text-source {
+  line-height: 1.5;
+  tab-size: 4;
+  resize: vertical;
+}
+
+.text-form-end {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.text-problems {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  color: var(--error);
+}
+
+.panel :is(button, select, textarea, input[type="text"]):focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
 }
 
 .picker-footer {

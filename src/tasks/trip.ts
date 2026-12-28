@@ -34,7 +34,7 @@ import type { TaskStart, TripTask } from "./task";
 /** A trip, apart from the text it is on. */
 export type TripCandidate = Omit<
   TripTask,
-  "snippetId" | "lines" | "start" | "topline"
+  "snippetId" | "language" | "lines" | "start" | "topline"
 >;
 
 const GROUP: GroupId = "marks-jumplist";

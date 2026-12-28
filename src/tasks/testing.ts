@@ -1,22 +1,23 @@
 /** Tasks for tests, made from the keys that solve them. */
-import { snippetLanguage } from "@/content/snippets";
 import { createState, feedKeys, parseKeys, type Position } from "@/vim";
 import { practiceOptions } from "./movement";
 import type { EditTask } from "./task";
 
+const LANGUAGE = "typescript";
+
 /** The edit task whose hint is `keys`, typed at `start` on `lines`. */
 export function editTask(
-  snippetId: string,
   lines: readonly string[],
   start: Position,
   keys: string,
 ): EditTask {
-  const options = practiceOptions("neovim", snippetLanguage(snippetId));
+  const options = practiceOptions("neovim", LANGUAGE);
   const end = feedKeys(createState(lines, start, options), keys);
   const hint = [{ keys: parseKeys(keys), groups: [] }];
   return {
     kind: "edit",
-    snippetId,
+    snippetId: "",
+    language: LANGUAGE,
     lines,
     start,
     topline: 0,

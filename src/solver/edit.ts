@@ -20,7 +20,7 @@
  * Ties between solutions of the same length go to the one with fewer
  * commands, then to the lower total preference rank, as for movement.
  */
-import { MAX_LINES } from "@/content/corpus";
+import { MAX_LINES } from "@/content/snippet";
 import {
   COMMANDS,
   hintCountLimit,

@@ -13,7 +13,7 @@
  * copy planner types their outlines the shortest way. A task is only made
  * when the planner then finds no plan as short without the register.
  */
-import type { Snippet } from "@/content/corpus";
+import type { Snippet } from "@/content/snippet";
 import type { GroupId } from "@/skills/catalog";
 import {
   CopyPlanner,

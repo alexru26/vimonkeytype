@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CORPUS, type Snippet } from "@/content/corpus";
+import { CORPUS } from "@/content/corpus";
+import type { Snippet } from "@/content/snippet";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
 import { EditSolver } from "@/solver/edit";
 import { createState, feed, feedKeys, type Position } from "@/vim";

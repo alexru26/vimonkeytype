@@ -30,6 +30,7 @@ function task(
   return {
     kind: "move",
     snippetId: lines === LINES ? "t" : "u",
+    language: "english",
     topline: 0,
     // Every task gets its own copy, as tasks sent from a worker do.
     lines: [...lines],
@@ -52,6 +53,7 @@ function edit(
   return {
     kind: "edit",
     snippetId: "t",
+    language: "english",
     topline: 0,
     lines: [...lines],
     start: { line: start[0], col: start[1] },
@@ -74,6 +76,7 @@ function select(
   return {
     kind: "select",
     snippetId: "t",
+    language: "english",
     topline: 0,
     lines: [...LINES],
     start: { line: start[0], col: start[1] },
@@ -385,6 +388,7 @@ describe("session", () => {
     const trip: TripTask = {
       kind: "trip",
       snippetId: "u",
+      language: "english",
       topline: 0,
       lines,
       start: home,

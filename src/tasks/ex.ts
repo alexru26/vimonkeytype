@@ -11,7 +11,7 @@
  * command the skills have for it. A task is only made when the shortest is
  * the one practiced, so the hint is the way to practice.
  */
-import type { Snippet } from "@/content/corpus";
+import type { Snippet } from "@/content/snippet";
 import type { GroupId } from "@/skills/catalog";
 import { sameLines } from "@/solver/diff";
 import type { EditSolver } from "@/solver/edit";

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CORPUS } from "@/content/corpus";
-import { LONG_CORPUS } from "@/content/long";
+import { CORPUS, LONG_CORPUS } from "@/content/corpus";
 import {
   COMMANDS,
   PRACTICE_GROUPS,
@@ -268,7 +267,8 @@ describe("MovementSolver", { timeout: 60_000 }, () => {
   });
 
   it("keeps the window for hints that scroll on a long text", () => {
-    const lines = LONG_CORPUS[0]?.lines ?? [];
+    const lines =
+      LONG_CORPUS.find((s) => s.id === "long-ts-queue")?.lines ?? [];
     const groups: GroupId[] = [
       "basic-movement",
       "line-jumps",

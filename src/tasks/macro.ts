@@ -10,7 +10,7 @@
  * making each edit on every line before the next, with a count, `.` or a
  * blockwise selection. So the macro is the way to practice.
  */
-import type { Snippet } from "@/content/corpus";
+import type { Snippet } from "@/content/snippet";
 import type { GroupId } from "@/skills/catalog";
 import { moveStep, type EditSolver, type PlanStep } from "@/solver/edit";
 import { sameLines } from "@/solver/diff";

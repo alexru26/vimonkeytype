@@ -17,6 +17,7 @@ interface Made {
   readonly keys: readonly string[];
   readonly lines: readonly string[];
   readonly snippetId: string;
+  readonly language: string;
   readonly start: Position;
 }
 
@@ -56,34 +57,48 @@ function tasks(
     expect(task.optimal).toBeLessThanOrEqual(MAX_REGISTER_KEYS);
     expect(task.groups).toContain(focus);
     for (const g of task.groups) expect(groups).toContain(g);
-    found.push({ task, keys, lines, snippetId: snippet.id, start });
+    found.push({
+      task,
+      keys,
+      lines,
+      snippetId: snippet.id,
+      language: snippet.language,
+      start,
+    });
   }
   return found;
 }
 
-/** Solves tasks again from other cursors and types those hints. */
-function solveAgain(groups: readonly GroupId[], made: readonly Made[]): void {
+/**
+ * Solves tasks again from other cursors and types those hints, which it
+ * returns.
+ */
+function solveAgain(
+  groups: readonly GroupId[],
+  made: readonly Made[],
+): string[] {
   const random = seededRandom(1);
-  let solved = 0;
-  for (const { task, lines, snippetId, start } of made) {
+  const hints: string[] = [];
+  for (const { task, lines, snippetId, language, start } of made) {
     for (let n = 0; n < 4; n++) {
       const from = { ...randomStart(lines, random), topline: 0 };
       const again = resolveTask(
         groups,
-        { ...task, lines, snippetId, start, topline: 0 },
+        { ...task, lines, snippetId, language, start, topline: 0 },
         from,
       );
       if (!again) continue;
-      solved++;
       let state = createState(lines, from, OPTIONS);
       for (const key of again.hint.flatMap((s) => s.keys))
         state = step(state, key).state;
       const hint = again.hint.map((s) => s.keys.join("")).join(" ");
       expect(state.lines, hint).toEqual(task.target);
       expect(state.cursor, hint).toEqual(again.end);
+      hints.push(hint);
     }
   }
-  expect(solved).toBeGreaterThan(0);
+  expect(hints.length).toBeGreaterThan(0);
+  return hints;
 }
 
 describe("RegisterMaker", { timeout: 300_000 }, () => {
@@ -170,6 +185,7 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
       "insert-append",
       "insert-put",
     ];
-    solveAgain(groups, tasks(groups, "insert-put", 10, 161));
+    const hints = solveAgain(groups, tasks(groups, "insert-put", 30, 2670));
+    expect(hints.some((h) => /(^| )\d?[;,] /.test(h))).toBe(true);
   });
 });
