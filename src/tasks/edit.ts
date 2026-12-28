@@ -272,8 +272,8 @@ const REPEAT_MOTIONS = new Set<string>([";", ","]);
  * for brackets that would be needed after a name.
  */
 const PAIRED: Readonly<Record<Key, RegExp>> = {
-  ")": /(?<![\w.>\])])\([^()]*\)/g,
-  "]": /(?<![\w.>\])])\[[^[\]]*\]/g,
+  ")": /(?<![\w.>\])]|\w!)\([^()]*\)/g,
+  "]": /(?<![\w.>\])]|\w!)\[[^[\]]*\]/g,
   ">": /<[\w\s,.[\]:/@]+>/g,
   '"': /"[^"]*"/g,
   "`": /`[^`]*`/g,

@@ -8,6 +8,9 @@ import {
   type Key,
   type Selection,
 } from "@/vim";
+import { EditSolver } from "@/solver/edit";
+import { EditMaker } from "./edit";
+import { practiceOptions } from "./movement";
 import { seededRandom } from "./random";
 import { TaskStream } from "./stream";
 import { startEditor, type EditTask, type Task } from "./task";
@@ -129,6 +132,36 @@ describe("surround tasks", () => {
       if (!added) expect(apostrophes(text)).toBe(apostrophes(before));
     }
   });
+
+  it.each([
+    ["writeln!(f)?;", 9, /^[cd]s[()b]/, false],
+    ["let cells = vec![0; size];", 17, /^[cd]s[[\]r]/, false],
+    ["if !(a && b) {", 5, /^[cd]s[()b]/, true],
+    ["let cells = [0, size];", 13, /^[cd]s[[\]r]/, true],
+  ])(
+    "takes brackets off %s only when no call",
+    SLOW,
+    (line, col, keys, can) => {
+      const groups: GroupId[] = ["surround"];
+      const lines = [line];
+      const snippet = {
+        id: "test",
+        kind: "code",
+        language: "rust",
+        lines,
+      } as const;
+      const solver = new EditSolver(
+        allowedCommands(groups),
+        practiceOptions("neovim", "rust", groups),
+      );
+      const maker = new EditMaker(groups, solver, seededRandom(1));
+      const hints = Array.from({ length: 40 }, () =>
+        maker.make(snippet, lines, { line: 0, col }, "surround"),
+      ).flatMap((task) => task?.hint.map((s) => s.keys.join("")) ?? []);
+      expect(hints.length).toBeGreaterThan(20);
+      expect(hints.some((h) => keys.test(h))).toBe(can);
+    },
+  );
 
   it("repeats with .", SLOW, () => {
     const groups: GroupId[] = ["surround", "word-motions", "dot-repeat"];
