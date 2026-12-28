@@ -4,16 +4,18 @@
  *
  * A solution is a few segments, each a movement (from the movement solver)
  * followed by one editing command: an operator with its motion or text
- * object, a small edit like `x` or `J`, a put, `.`, or an insert or Replace
- * command with the text typed before `<Esc>`. Segments are searched best
- * first (Dijkstra) over whole editor states, and every candidate runs in the
- * real engine, so a solution always does what it claims.
+ * object, a small edit like `x` or `J`, a put, a surround, `.`, or an insert
+ * or Replace command with the text typed before `<Esc>`. Segments are
+ * searched best first (Dijkstra) over whole editor states, and every
+ * candidate runs in the real engine, so a solution always does what it
+ * claims.
  *
  * Two rules keep the search small without losing the solutions tasks need.
  * A segment that changes the text but is not the last must bring it closer
  * to the target (edit distance), or keep the distance while moving text into
  * a register that a later put can use. And edits only start on the lines
- * around where the text still differs; only yanks may start anywhere.
+ * around where the text still differs; only yanks and surrounds may start
+ * anywhere.
  *
  * Ties between solutions of the same length go to the one with fewer
  * commands, then to the lower total preference rank, as for movement.

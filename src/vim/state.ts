@@ -390,8 +390,10 @@ export interface SubstituteState {
 
 /**
  * The command line, open while a search pattern is typed after `/` or `?`,
- * or an ex command after `:`. The command that opened it waits in `command`
- * and runs with the text when the line is entered.
+ * an ex command after `:`, or the tag or function name a surround asks for.
+ * A command that `/`, `?` or `:` opened it for waits in `command` and runs
+ * with the text when the line is entered; a surround waits in
+ * `SurroundState.prompt`.
  */
 export interface Cmdline {
   /** `@` is a question a command asks, shown as `prompt`. */

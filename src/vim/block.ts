@@ -3,7 +3,6 @@
  * between two virtual columns. Ported from Neovim's `ops.c`, where a tab or a
  * wide character that the edge of a block cuts in two is replaced by spaces.
  */
-
 import type { Editor } from "./editor";
 import type { OpArg } from "./operators";
 import type { BlockInsert, Position, Register } from "./state";

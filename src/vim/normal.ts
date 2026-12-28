@@ -820,8 +820,6 @@ export function normalKey(
   // Every typed key closes the open undo block (Neovim's `may_sync_undo`);
   // keys replayed by `.` or a macro do not.
   if (editor.typed) editor.uSync();
-  // `:normal` updates the desired column before each command, even one that
-  // fails (Neovim's `exec_normal`).
   if (editor.surround.prompt !== null) {
     const keys = [...editor.pending, key];
     editor.pending = [];
@@ -830,6 +828,8 @@ export function normalKey(
     if (editor.surround.prompt === null) editor.checkPcmark();
     return null;
   }
+  // `:normal` updates the desired column before each command, even one that
+  // fails (Neovim's `exec_normal`).
   if (editor.normalDepth > 0 && editor.pending.length === 0)
     editor.updateCurswant();
   editor.pending = [...editor.pending, key];
