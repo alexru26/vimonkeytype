@@ -196,12 +196,15 @@ export function TestRunner({
       ? settings.test.count
       : Math.min(AHEAD + 1, goalCount(settings.test) ?? Infinity);
     requestedRef.current = count;
-    const stop = client.listen((message) => {
-      if (message.session !== id) return;
-      if (message.type === "tasks")
-        dispatch({ type: "tasks", tasks: message.tasks });
-      else if (message.type === "resolved") dispatch(message);
-      else dispatch({ type: "error", noTask: message.noTask });
+    const stop = client.listen({
+      onMessage: (message) => {
+        if (message.session !== id) return;
+        if (message.type === "tasks")
+          dispatch({ type: "tasks", tasks: message.tasks });
+        else if (message.type === "resolved") dispatch(message);
+        else dispatch({ type: "error", noTask: message.noTask });
+      },
+      onFail: () => dispatch({ type: "error", noTask: false }),
     });
     client.send({
       type: "start",

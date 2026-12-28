@@ -2,7 +2,11 @@
 
 import type { WorkerRequest, WorkerResponse } from "@/worker/protocol";
 
-type Listener = (message: WorkerResponse) => void;
+interface Listener {
+  onMessage(message: WorkerResponse): void;
+  /** The worker did not load, or broke. It answers nothing more. */
+  onFail(): void;
+}
 
 export interface TaskClient {
   send(request: WorkerRequest): void;
@@ -18,7 +22,10 @@ export function newSessionId(): number {
   return nextSession++;
 }
 
-/** The task worker, started on first use and kept for the page's life. */
+/**
+ * The task worker, started on first use and kept for the page's life. One
+ * that failed is dropped, so the next use starts another.
+ */
 export function taskClient(): TaskClient {
   if (client) return client;
   const worker = new Worker(
@@ -27,7 +34,13 @@ export function taskClient(): TaskClient {
   );
   const listeners = new Set<Listener>();
   worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-    for (const listener of listeners) listener(event.data);
+    for (const listener of listeners) listener.onMessage(event.data);
+  };
+  worker.onerror = (event) => {
+    console.warn("The task worker failed", event.message);
+    worker.terminate();
+    client = null;
+    for (const listener of listeners) listener.onFail();
   };
   client = {
     send: (request) => worker.postMessage(request),

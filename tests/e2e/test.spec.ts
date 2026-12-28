@@ -445,3 +445,21 @@ for (const [width, height] of [
     }
   });
 }
+
+test("a worker that does not load is told, and a restart tries again", async ({
+  page,
+}) => {
+  let broken = true;
+  await page.route(/worker[^/]*\.js/, (route) =>
+    broken ? route.abort() : route.continue(),
+  );
+  await presetSettings(page, {});
+  await page.goto("/");
+  await expect(page.getByTestId("notice")).toHaveText(
+    "something went wrong making tasks. alt+r tries again",
+  );
+  broken = false;
+  await press(page, "Alt+r");
+  await waitForReady(page);
+  await solveTask(page);
+});
