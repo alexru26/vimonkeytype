@@ -24,7 +24,7 @@ export function idleNotice(
   const byNeed = new Map<string, GroupId[]>();
   for (const g of idle) {
     for (const set of unmetPartners(g, groups)) {
-      const need = needOf(set, g);
+      const need = needOf(flavorGroups(set, flavor), g);
       byNeed.set(need, [...(byNeed.get(need) ?? []), g]);
     }
   }

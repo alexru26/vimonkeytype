@@ -6,6 +6,7 @@ import {
   searchHighlights,
   selectionOf,
   selectionRows,
+  surroundHighlights,
   type EditorState,
   type LineMatches,
   type Mode,
@@ -201,7 +202,7 @@ function LineText({
   tabstop: number;
   marks: ReadonlyMap<number, Mark> | undefined;
   region: SelectedRow | undefined;
-  selected: SelectedRow | undefined;
+  selected: readonly SelectedRow[];
   search: LineMatches | undefined;
   incsearched: LineMatches | undefined;
   diff: LineDiff | undefined;
@@ -213,7 +214,7 @@ function LineText({
   const highlightAt = (col: number): Highlight => ({
     mark: marks?.get(col),
     region: covers(region, col, text.length),
-    selected: covers(selected, col, text.length),
+    selected: selected.some((row) => covers(row, col, text.length)),
     search: matched(search, col),
     current: matched(incsearched, col),
   });
@@ -510,7 +511,11 @@ export function Buffer({
   const { tabstop } = state.options;
   const rowsOf = (selection: Selection | null | undefined) =>
     selection ? selectionRows(lines, selection, tabstop) : null;
-  const selectedRows = rowsOf(selectionOf(state));
+  // What a surround works on shows as selected, as in the plugin.
+  const selection = selectionOf(state);
+  const selectedRows = (
+    selection ? [selection] : surroundHighlights(state)
+  ).flatMap((selected) => rowsOf(selected) ?? []);
   const regionRows = rowsOf(region?.selection);
   const style = cursorStyle(state);
   const gutter = `${Math.max(3, String(lines.length).length) + 1}ch`;
@@ -593,7 +598,10 @@ export function Buffer({
                     tabstop={tabstop}
                     marks={byLine.get(index)}
                     region={regionRows?.get(index)}
-                    selected={selectedRows?.get(index)}
+                    selected={selectedRows.flatMap((rows) => {
+                      const row = rows.get(index);
+                      return row ? [row] : [];
+                    })}
                     search={search.get(index)}
                     incsearched={typed?.rows.get(index)}
                     diff={diff?.lines.get(index)}
@@ -619,7 +627,7 @@ export function Buffer({
         </span>
         {cmdline && (
           <span className="cmdline" data-testid="cmdline">
-            {cmdline.type}
+            {cmdline.prompt ?? cmdline.type}
             {printable(cmdline.text)}
             <span className="cmdline-cursor" aria-hidden="true">
               {" "}
