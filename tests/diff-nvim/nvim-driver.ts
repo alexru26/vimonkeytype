@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { attach } from "neovim";
 import { flavorOptions, type EditorOptions } from "@/vim";
 import {
@@ -15,11 +16,11 @@ import {
  * Sets the window size and options, removes Neovim's default mappings for
  * Vim flavor, loads matchit's autoload script for Neovim flavor, as in a
  * session where `%` was already used (the first load resets the cursor's
- * desired column), fills the buffer with `undolevels=-1`, so the setup itself
+ * desired column), loads nvim-surround when the case has it, fills the buffer with `undolevels=-1`, so the setup itself
  * cannot be undone by `u`, then places the cursor.
  */
 const SETUP_LUA = `
-local lines, row, byte_col, options, vim_flavor = ...
+local lines, row, byte_col, options, vim_flavor, surround = ...
 vim.o.lines = options.height + 2
 -- The preview of a :s hides the match 'incsearch' shows.
 vim.o.inccommand = ""
@@ -38,6 +39,12 @@ if vim_flavor then
   end
 else
   vim.cmd.runtime("autoload/matchit.vim")
+end
+if surround then
+  -- The practice editor has no insert mode surrounds.
+  vim.g.nvim_surround_no_insert_mappings = true
+  vim.opt.runtimepath:append(surround)
+  vim.cmd.runtime("plugin/nvim-surround.lua")
 end
 vim.bo.undolevels = -1
 vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
@@ -111,10 +118,16 @@ function markFromPos([, lnum, col]: [number, number, number, number]) {
 
 /** The engine's options as Neovim option names and values. */
 function nvimOptions(options: EditorOptions): Record<string, unknown> {
-  const { flavor, ...rest } = options;
+  const { flavor, surround, ...rest } = options;
   void flavor;
+  void surround;
   return rest;
 }
+
+/** The nvim-surround release `package.json` pins. */
+const SURROUND_PATH = fileURLToPath(
+  new URL("../../node_modules/nvim-surround", import.meta.url),
+);
 
 function byteColToCol(line: string, byteCol: number): number {
   return Buffer.from(line, "utf8").subarray(0, byteCol).toString("utf8").length;
@@ -179,6 +192,7 @@ async function runInFreshNvim({
       colToByteCol(startLine, cursor.col),
       nvimOptions(resolved),
       vimFlavor,
+      resolved.surround ? SURROUND_PATH : false,
     ]);
     // Keys go through nvim_input, exactly as if typed, so Neovim's default
     // mappings (such as `Y` and matchit's `%`) apply and a case may end in

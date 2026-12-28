@@ -41,7 +41,8 @@ function toplineNow(editor: Editor): number {
  */
 export function incsearch(state: EditorState): IncsearchMatch | null {
   const { cmdline } = state;
-  if (cmdline === null || cmdline.text === "") return null;
+  if (cmdline === null || cmdline.type === "@" || cmdline.text === "")
+    return null;
   const editor = new Editor(state);
   const searched: SearchitState = { wrapped: false };
   const options = {
@@ -136,9 +137,10 @@ export function searchHighlights(
   let pattern: SavedPattern | null = state.search.noHlsearch
     ? null
     : lastPattern(state);
-  if (cmdline !== null && cmdline.type !== ":") {
+  // A name typed at a prompt is no pattern.
+  if (cmdline?.type === "/" || cmdline?.type === "?") {
     pattern = { text: cmdline.text, noSmartcase: false };
-  } else if (cmdline !== null) {
+  } else if (cmdline?.type === ":") {
     const typed = typedPattern(new Editor(state), cmdline.text);
     if (typed !== null) {
       pattern =

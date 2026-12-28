@@ -22,6 +22,7 @@ import type {
   Recording,
   SearchState,
   SubstituteState,
+  SurroundState,
   View,
   VisualMode,
   VisualState,
@@ -60,6 +61,7 @@ export const NEOVIM_OPTIONS: EditorOptions = {
   hlsearch: true,
   ignorecase: false,
   smartcase: false,
+  surround: false,
 };
 
 /** Vim's defaults with `defaults.vim`, in a window 16 rows high. */
@@ -142,6 +144,15 @@ const NO_VISUAL: VisualState = {
   endVcol: 0,
 };
 
+/** Nothing surrounded yet. */
+export const NO_SURROUND: SurroundState = {
+  callback: "none",
+  normal: { count: 1, delimiters: null },
+  delete: { count: 1, char: null },
+  change: { count: 1, char: null, delimiters: null },
+  prompt: null,
+};
+
 export function isVisualMode(mode: Mode): mode is VisualMode {
   return mode === "visual" || mode === "visual-line" || mode === "visual-block";
 }
@@ -173,6 +184,7 @@ export class Editor {
   cmdline: Cmdline | null;
   recording: Recording | null;
   macro: MacroState;
+  surround: SurroundState;
   message: string | null;
   /** A register was run with `@` for the key being handled. */
   executing = false;
@@ -255,6 +267,7 @@ export class Editor {
     this.cmdline = state.cmdline;
     this.recording = state.recording;
     this.macro = state.macro;
+    this.surround = state.surround;
     this.message = state.message;
   }
 
@@ -284,6 +297,7 @@ export class Editor {
       cmdline: this.cmdline,
       recording: this.recording,
       macro: this.macro,
+      surround: this.surround,
       message: this.message,
     };
   }
@@ -360,7 +374,6 @@ export class Editor {
    * jumplist move to where the first deleted line was.
    */
   adjustMarks(line: number, count: number, added: number): void {
-    if (count === added) return;
     const keep = (pos: Position): Position => {
       if (pos.line < line) return pos;
       if (pos.line < line + count) return { line, col: pos.col };
@@ -857,6 +870,7 @@ export function createState(
     cmdline: null,
     recording: null,
     macro: { lastExecuted: null, lastRecorded: null },
+    surround: NO_SURROUND,
     message: null,
   });
   const line = lines[cursor.line];

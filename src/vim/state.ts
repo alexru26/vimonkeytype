@@ -292,6 +292,11 @@ export interface EditorOptions {
   readonly ignorecase: boolean;
   /** With 'ignorecase', a pattern with an uppercase letter matches case. */
   readonly smartcase: boolean;
+  /**
+   * The nvim-surround plugin is installed, with its default mappings: `ys`,
+   * `ds`, `cs`, and `S` in Visual mode.
+   */
+  readonly surround: boolean;
 }
 
 /**
@@ -389,7 +394,10 @@ export interface SubstituteState {
  * and runs with the text when the line is entered.
  */
 export interface Cmdline {
-  readonly type: "/" | "?" | ":";
+  /** `@` is a question a command asks, shown as `prompt`. */
+  readonly type: "/" | "?" | ":" | "@";
+  /** What is shown before the text, for `@`. */
+  readonly prompt?: string;
   /** The text typed so far; the cursor is always at its end. */
   readonly text: string;
   /**
@@ -410,6 +418,52 @@ export interface Cmdline {
   readonly visual?: true;
   /** The waiting command, as the engine parsed it (opaque here). */
   readonly command: unknown;
+}
+
+/** The text a surround puts on each side, as lines. */
+export interface Delimiters {
+  readonly left: readonly string[];
+  readonly right: readonly string[];
+}
+
+/** What a surround command waits for before it goes on. */
+export interface SurroundPrompt {
+  /** The key typed next says which delimiters to add, delete or change. */
+  readonly kind: "add" | "add-visual" | "delete" | "change" | "replace";
+  /** The tag or function name asked for on the command line, once it is. */
+  readonly input?: "tag" | "element" | "function" | "function-name";
+  /** For "replace", the key that found the delimiters to change. */
+  readonly char?: string;
+  /**
+   * For "add", the first and last character to surround; for "add-visual",
+   * those of the selection.
+   */
+  readonly first?: Position;
+  readonly last?: Position;
+  /** For "add-visual", the kind of selection, and whether `$` ended it. */
+  readonly mode?: VisualMode;
+  readonly toLineEnd?: boolean;
+  readonly count?: number;
+}
+
+/**
+ * What nvim-surround keeps to repeat its last command with `.`: the function
+ * the repeated operator runs, and what was typed for each (its `cache`).
+ */
+export interface SurroundState {
+  /** 'operatorfunc': the kind of command, or "none" for one that is over. */
+  readonly callback: "normal" | "delete" | "change" | "none";
+  readonly normal: {
+    readonly count: number;
+    readonly delimiters: Delimiters | null;
+  };
+  readonly delete: { readonly count: number; readonly char: string | null };
+  readonly change: {
+    readonly count: number;
+    readonly char: string | null;
+    readonly delimiters: Delimiters | null;
+  };
+  readonly prompt: SurroundPrompt | null;
 }
 
 /** A recording started with `q{reg}`. */
@@ -497,6 +551,7 @@ export interface EditorState {
   /** The keys being recorded with `q{reg}`, or null. */
   readonly recording: Recording | null;
   readonly macro: MacroState;
+  readonly surround: SurroundState;
   /**
    * The message the last key showed below the text, such as an error. The
    * next key clears it.

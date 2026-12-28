@@ -158,6 +158,7 @@ export {
   type Selection,
 } from "./selection";
 export { lastPattern } from "./search";
+export { surroundHighlights } from "./surround";
 export { MAXCOL } from "./text";
 export {
   incsearch,

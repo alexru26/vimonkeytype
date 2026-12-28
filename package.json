@@ -35,6 +35,7 @@
     "eslint-config-next": "16.5.1",
     "eslint-config-prettier": "^10.2.0",
     "neovim": "^5.5.0",
+    "nvim-surround": "github:kylechui/nvim-surround#2e93e154de9ff326def6480a4358bfc149d5da2c",
     "prettier": "^3.10.2",
     "serve": "^14.2.8",
     "typescript": "~6.0.3",
