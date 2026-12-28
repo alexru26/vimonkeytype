@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { TextChoice } from "@/content/sources";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
 import {
   selectionRows,
@@ -22,9 +23,10 @@ function make(
   groups: readonly GroupId[],
   count: number,
   seed = 1,
+  texts?: TextChoice,
 ): readonly Task[] {
   const allowed = allowedCommands(groups);
-  const stream = new TaskStream(groups, seededRandom(seed));
+  const stream = new TaskStream(groups, seededRandom(seed), "neovim", texts);
   return Array.from({ length: count }, () => {
     const task = stream.next();
     let state: EditorState = startEditor(task, "neovim", groups);
@@ -116,7 +118,9 @@ describe("surround tasks", () => {
     const hints = tasks.map(keysOf);
     for (const command of [/^yss/, /^ds/, /^cs/])
       expect(hints.filter((h) => command.test(h)).length).toBeGreaterThan(8);
-    expect(hints.some((h) => /^(yss|cs.)t\w+<CR>$/.test(h))).toBe(true);
+    const markup = { sources: ["html-jsx"], own: [] } as const;
+    const tagged = make(["surround"], 60, 1, markup).map(keysOf);
+    expect(tagged.some((h) => /^(yss|cs.)t\w+<CR>$/.test(h))).toBe(true);
     expect(hints.some((h) => /f\w+<CR>$/.test(h))).toBe(true);
   });
 

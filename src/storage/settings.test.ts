@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SOURCES } from "@/content/sources";
 import {
   DEFAULT_SETTINGS,
   SETTINGS_VERSION,
@@ -14,6 +15,7 @@ describe("migrateSettings", () => {
       test: { mode: "time", seconds: 30 },
       hints: true,
       flavor: "neovim",
+      sources: SOURCES.map((s) => s.id),
     });
   });
 
@@ -45,6 +47,15 @@ describe("migrateSettings", () => {
     expect(
       migrateSettings({ version: v, test: { mode: "time", seconds: 0 } }).test,
     ).toEqual(DEFAULT_SETTINGS.test);
+  });
+
+  it("keeps the text sources known, in order, or none", () => {
+    const read = (sources: unknown) =>
+      migrateSettings({ version: v, sources }).sources;
+    expect(read(["own", "bogus", "go", "own"])).toEqual(["go", "own"]);
+    expect(read([])).toEqual([]);
+    // Settings from before there were sources have them all.
+    expect(read(undefined)).toEqual(DEFAULT_SETTINGS.sources);
   });
 
   it("ignores an unknown version", () => {

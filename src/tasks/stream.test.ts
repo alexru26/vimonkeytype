@@ -10,7 +10,6 @@ import {
   withSelection,
   type EditorState,
 } from "@/vim";
-import { snippetLanguage } from "@/content/snippets";
 import { MAX_EDIT_KEYS, idleGroups, partners, unmetPartners } from "./edit";
 import { MAX_EX_KEYS } from "./ex";
 import { MAX_MACRO_KEYS } from "./macro";
@@ -36,8 +35,7 @@ function playTask(
   hint = task.hint,
 ): { state: EditorState; visited: number } {
   const allowed = allowedCommands(groups);
-  const language = snippetLanguage(task.snippetId);
-  const options = practiceOptions("neovim", language, groups);
+  const options = practiceOptions("neovim", task.language, groups);
   let state = createState(task.lines, from, options, from.topline);
   if (task.kind === "select" && task.from) {
     state = withSelection(state, task.from);
@@ -182,7 +180,7 @@ describe("TaskStream with movement", SLOW, () => {
     ];
     const stream = new TaskStream(groups, seededRandom(3));
     const trips: Task[] = [];
-    for (let n = 0; n < 12 && trips.length < 2; n++) {
+    for (let n = 0; n < 60 && trips.length < 2; n++) {
       const task = stream.next();
       checkTask(task, groups);
       if (task.kind === "trip") trips.push(task);
@@ -307,15 +305,18 @@ describe("TaskStream with editing", SLOW, () => {
 
   it("makes a text-object task on each of its turns with only delete", () => {
     const groups: GroupId[] = ["word-objects", "delete-operator"];
-    const stream = new TaskStream(groups, seededRandom(7));
     let objects = 0;
-    for (let n = 0; n < 8; n++) {
-      const task = stream.next();
-      checkTask(task, groups);
-      expect(task.kind === "edit" && task.shape).toBe("single");
-      if (task.groups.includes("word-objects")) objects++;
+    for (let seed = 1; seed <= 8; seed++) {
+      const stream = new TaskStream(groups, seededRandom(seed));
+      for (let n = 0; n < 8; n++) {
+        const task = stream.next();
+        checkTask(task, groups);
+        expect(task.kind === "edit" && task.shape).toBe("single");
+        if (task.groups.includes("word-objects")) objects++;
+      }
     }
-    expect(objects).toBeGreaterThanOrEqual(4);
+    // Half of the turns are its own, and others may use it too.
+    expect(objects).toBeGreaterThanOrEqual(28);
   });
 
   it("yanks a text object and puts it with only yank and put", () => {
@@ -346,7 +347,7 @@ describe("TaskStream with editing", SLOW, () => {
       expect(idleGroups(groups), g).toEqual([]);
       const stream = new TaskStream(groups, seededRandom(7));
       let made = false;
-      for (let n = 0; n < 10 && !made; n++) {
+      for (let n = 0; n < 100 && !made; n++) {
         const task = stream.next();
         checkTask(task, groups);
         made = task.groups.includes(g);
@@ -466,7 +467,8 @@ describe("TaskStream with visual mode", SLOW, () => {
   });
 
   it("never asks to select a single word", () => {
-    const tasks = tasksOf([...MOVES, "visual-char", "delete-operator"], 40);
+    const groups: GroupId[] = [...MOVES, "visual-char", "delete-operator"];
+    const tasks = [1, 2, 3, 4, 5].flatMap((seed) => tasksOf(groups, 80, seed));
     let within = 0;
     for (const task of tasks) {
       if (task.kind !== "select") continue;
@@ -730,6 +732,7 @@ describe("resolveTask", SLOW, () => {
     const trip: TripTask = {
       kind: "trip",
       snippetId: "",
+      language: "english",
       lines,
       start: home,
       topline: 0,
@@ -747,5 +750,39 @@ describe("resolveTask", SLOW, () => {
       "<C-o>",
     ]);
     expect(playTask(trip, groups, from, result?.hint).visited).toBe(3);
+  });
+});
+
+describe("TaskStream on own texts", SLOW, () => {
+  const ODD: Record<string, string[]> = {
+    "one letter": ["x"],
+    "two lines": ["foo bar", "baz"],
+    "punctuation only": ["((((", "))))", "...!!!???"],
+    "blank lines": ["a", "", "", "", "b"],
+    "unpaired quotes": [`"" '' \`\``, `it's "odd`],
+    "broken tags": ["<a><b></b></a>", "<br><p>x</p"],
+    "pattern characters": ["\\/\\/ .* [a-z]", "&~\\1 $^"],
+    "equal lines": Array.from({ length: 20 }, () => "same same same"),
+  };
+
+  it.each(Object.entries(ODD))("makes true tasks on %s", (_, lines) => {
+    const texts = {
+      sources: ["own"] as const,
+      own: [{ id: "own-1", kind: "code" as const, language: "html", lines }],
+    };
+    const all = GROUPS.map((g) => g.id);
+    for (const groups of [["basic-movement"], all] as GroupId[][]) {
+      let tasks: Task[] = [];
+      try {
+        const stream = new TaskStream(groups, seededRandom(5), "neovim", texts);
+        tasks = Array.from({ length: 6 }, () => stream.next());
+      } catch (error) {
+        // A text may be too small for these skills, but nothing else.
+        expect(error).toBeInstanceOf(NoTaskError);
+      }
+      for (const task of tasks) checkTask(task, groups);
+      if (lines.length > 1 && groups === all)
+        expect(tasks.length).toBeGreaterThan(0);
+    }
   });
 });

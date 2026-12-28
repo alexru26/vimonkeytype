@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { EVERY_SOURCE } from "@/content/sources";
 import type { GroupId } from "@/skills/catalog";
 import type { WorkerResponse } from "./protocol";
 import { SPARE_TASKS, TaskProducer } from "./producer";
@@ -25,6 +26,7 @@ describe("TaskProducer", () => {
     producer.handle({
       type: "start",
       flavor: "neovim",
+      texts: EVERY_SOURCE,
       session: 1,
       groups: ["basic-movement"],
       seed: 1,
@@ -47,6 +49,7 @@ describe("TaskProducer", () => {
       producer.handle({
         type: "start",
         flavor: "neovim",
+        texts: EVERY_SOURCE,
         session,
         groups: ["basic-movement"],
         seed: session,
@@ -66,6 +69,7 @@ describe("TaskProducer", () => {
     producer.handle({
       type: "start",
       flavor: "neovim",
+      texts: EVERY_SOURCE,
       session: 4,
       groups: ["word-motions"],
       seed: 3,
@@ -87,6 +91,7 @@ describe("TaskProducer", () => {
         producer.handle({
           type: "start",
           flavor: "neovim",
+          texts: EVERY_SOURCE,
           session,
           groups,
           seed: session,
@@ -124,6 +129,7 @@ describe("TaskProducer", () => {
     producer.handle({
       type: "start",
       flavor: "neovim",
+      texts: EVERY_SOURCE,
       session: 6,
       groups: ["basic-movement", "word-motions"],
       seed: 2,
@@ -154,6 +160,7 @@ describe("TaskProducer", () => {
     producer.handle({
       type: "start",
       flavor: "neovim",
+      texts: EVERY_SOURCE,
       session: 7,
       groups: ["word-objects", "dot-repeat"],
       seed: 1,
@@ -171,6 +178,7 @@ describe("TaskProducer", () => {
     producer.handle({
       type: "start",
       flavor: "neovim",
+      texts: EVERY_SOURCE,
       session: 5,
       groups: [],
       seed: 1,

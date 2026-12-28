@@ -30,6 +30,7 @@ function task(
   return {
     kind: "move",
     snippetId: lines === LINES ? "t" : "u",
+    language: "english",
     topline: 0,
     // Every task gets its own copy, as tasks sent from a worker do.
     lines: [...lines],
@@ -52,6 +53,7 @@ function edit(
   return {
     kind: "edit",
     snippetId: "t",
+    language: "english",
     topline: 0,
     lines: [...lines],
     start: { line: start[0], col: start[1] },
@@ -74,6 +76,7 @@ function select(
   return {
     kind: "select",
     snippetId: "t",
+    language: "english",
     topline: 0,
     lines: [...LINES],
     start: { line: start[0], col: start[1] },
@@ -354,6 +357,17 @@ describe("session", () => {
     expect(s.resolving).toEqual([]);
   });
 
+  it("starts a task the stream came to the text for where it was made", () => {
+    const tasks = [
+      task([0, 0], [0, 4], "w"),
+      { ...task([1, 5], [1, 0], "b"), arrives: true },
+    ];
+    let s = addTasks(newSession({ mode: "unlimited" }, GROUPS, true), tasks);
+    s = type(s, "w", 0);
+    expect(s.editor?.cursor).toEqual({ line: 1, col: 5 });
+    expect(staleHint(s)).toBeNull();
+  });
+
   it("takes in a task solved again", () => {
     const tasks = [
       edit([0, 0], EDITED, [0, 5], "wwhD"),
@@ -385,6 +399,7 @@ describe("session", () => {
     const trip: TripTask = {
       kind: "trip",
       snippetId: "u",
+      language: "english",
       topline: 0,
       lines,
       start: home,

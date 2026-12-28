@@ -1,3 +1,5 @@
+import { MAX_LINES } from "@/content/snippet";
+import { EVERY_SOURCE, type TextChoice } from "@/content/sources";
 import {
   CATEGORIES,
   GROUPS,
@@ -7,32 +9,56 @@ import {
   type GroupId,
 } from "@/skills/catalog";
 import { idleGroups, unmetPartners } from "@/tasks/edit";
+import { needs, unsuitedGroups } from "@/tasks/suits";
 import type { Flavor } from "@/vim";
 
+/** Why the chosen texts leave nothing to practice on, or null. */
+export function noTextNotice({ sources, own }: TextChoice): string | null {
+  if (sources.length === 0) return "choose at least one kind of text";
+  if (sources.some((s) => s !== "own") || own.length > 0) return null;
+  return "you have no texts of your own yet. add one under texts";
+}
+
+/** What a text must have for a group none of the chosen ones suits. */
+function textNeed(id: GroupId): string {
+  if (needs(id).includes("long"))
+    return `a text with more than ${MAX_LINES} lines`;
+  const example = needs(id).includes("tags") ? ", such as HTML and JSX" : "";
+  return `a text with ${listOf(needs(id), "or")}${example}`;
+}
+
 /**
- * Says which selected groups make no tasks and what they need, or null.
- * Groups needing the same partners are named together. Groups the flavor
- * does not have are left out, as tests leave them out.
+ * Says which selected groups make no tasks and what they need, or null: a
+ * text of another kind, or partners. Groups needing the same are named
+ * together. Groups the flavor does not have are left out, as tests leave
+ * them out.
  */
 export function idleNotice(
   selected: readonly GroupId[],
   flavor: Flavor = "neovim",
+  texts: TextChoice = EVERY_SOURCE,
 ): string | null {
-  const groups = flavorGroups(selected, flavor);
+  const usable = flavorGroups(selected, flavor);
+  const unsuited = noTextNotice(texts) ? [] : unsuitedGroups(usable, texts);
+  const groups = usable.filter((g) => !unsuited.includes(g));
   const idle = idleGroups(groups);
-  if (idle.length === 0) return null;
   const byNeed = new Map<string, GroupId[]>();
+  for (const g of unsuited) {
+    const need = textNeed(g);
+    byNeed.set(need, [...(byNeed.get(need) ?? []), g]);
+  }
   for (const g of idle) {
     for (const set of unmetPartners(g, groups)) {
-      const need = needOf(flavorGroups(set, flavor), g);
+      const need = `${needOf(flavorGroups(set, flavor), g)} too`;
       byNeed.set(need, [...(byNeed.get(need) ?? []), g]);
     }
   }
+  if (byNeed.size === 0) return null;
   return [...byNeed]
     .map(([need, list]) => {
       const names = list.map((g) => group(g).name);
       const verb = list.length > 1 ? "need" : "needs";
-      return `${listOf(names, "and")} ${verb} ${need} too`;
+      return `${listOf(names, "and")} ${verb} ${need}`;
     })
     .join(". ");
 }

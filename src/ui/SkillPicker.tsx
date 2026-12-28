@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import type { TextChoice } from "@/content/sources";
 import {
   CATEGORIES,
   PRACTICE_GROUPS,
@@ -10,6 +11,7 @@ import {
   type SkillGroup,
 } from "@/skills/catalog";
 import type { Flavor } from "@/vim";
+import { Panel, PanelCheck, PanelHeader } from "./Panel";
 import { idleNotice } from "./idle";
 
 /** The groups of a category under their section headings, in catalog order. */
@@ -23,14 +25,12 @@ function sections(groups: readonly SkillGroup[]): [string, SkillGroup[]][] {
   return [...bySection];
 }
 
-/**
- * The skills of one category, dropped down below the test bar. Escape, a
- * click outside or the category's button again closes it.
- */
+/** The skills of one category, in a panel below the test bar. */
 export function SkillPicker({
   category,
   selected,
   flavor,
+  texts,
   onChange,
   onClose,
 }: {
@@ -39,132 +39,63 @@ export function SkillPicker({
   selected: readonly GroupId[];
   /** The editor flavor, which decides the skills offered. */
   flavor: Flavor;
+  /** The chosen texts, which may have nothing for a skill. */
+  texts: TextChoice;
   onChange: (groups: GroupId[]) => void;
   onClose: () => void;
 }) {
-  const panelRef = useRef<HTMLDivElement>(null);
-  const open = category !== null;
-
-  // Take focus from the editor, so keys work the panel rather than vim.
-  useEffect(() => {
-    if (category !== null) panelRef.current?.focus({ preventScroll: true });
-  }, [category]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onMouseDown = (event: MouseEvent): void => {
-      const target = event.target as Node;
-      if (panelRef.current?.contains(target)) return;
-      // The category buttons switch or close the panel themselves.
-      if (target instanceof Element && target.closest(".bar-categories")) {
-        return;
-      }
-      // Focus goes back to the editor, not to whatever was clicked.
-      if (!(target instanceof HTMLInputElement)) event.preventDefault();
-      onClose();
-    };
-    document.addEventListener("mousedown", onMouseDown);
-    return () => document.removeEventListener("mousedown", onMouseDown);
-  }, [open, onClose]);
-
   const [last, setLast] = useState(category);
   if (category !== null && category !== last) setLast(category);
   const shown = CATEGORIES.find((c) => c.id === (category ?? last));
   const groups = shown ? practiceGroups(shown.id, flavor) : [];
   const chosen = new Set(selected);
-  const idle = idleNotice(selected, flavor);
+  const idle = idleNotice(selected, flavor, texts);
   const ordered = (ids: Set<GroupId>): GroupId[] =>
     PRACTICE_GROUPS.map((g) => g.id).filter((id) => ids.has(id));
 
   return (
-    <div
-      ref={panelRef}
-      className="skill-picker"
-      role="dialog"
-      aria-label={shown ? `${shown.name} skills` : "skills"}
-      data-open={open}
-      inert={!open}
-      tabIndex={-1}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Tab") {
-          event.preventDefault();
-          const items = [
-            ...event.currentTarget.querySelectorAll<HTMLElement>(
-              "button, input",
-            ),
-          ];
-          const at = items.indexOf(document.activeElement as HTMLElement);
-          const step = event.shiftKey ? -1 : 1;
-          const next =
-            at === -1
-              ? event.shiftKey
-                ? items.length - 1
-                : 0
-              : (at + step + items.length) % items.length;
-          items[next]?.focus();
-          return;
-        }
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        onClose();
-      }}
+    <Panel
+      view={category}
+      label={shown ? `${shown.name} skills` : "skills"}
+      onClose={onClose}
     >
       {shown && (
         <div className="picker-body" key={shown.id}>
-          <header className="picker-header">
-            <h2>{shown.name}</h2>
-            <span className="picker-links">
-              <button
-                type="button"
-                className="picker-link"
-                onClick={() =>
-                  onChange(
-                    ordered(new Set([...selected, ...groups.map((g) => g.id)])),
-                  )
-                }
-              >
-                all
-              </button>
-              <button
-                type="button"
-                className="picker-link"
-                onClick={() =>
-                  onChange(
-                    selected.filter((id) => !groups.some((g) => g.id === id)),
-                  )
-                }
-              >
-                none
-              </button>
-            </span>
-          </header>
+          <PanelHeader
+            title={shown.name}
+            onAll={() =>
+              onChange(
+                ordered(new Set([...selected, ...groups.map((g) => g.id)])),
+              )
+            }
+            onNone={() =>
+              onChange(
+                selected.filter((id) => !groups.some((g) => g.id === id)),
+              )
+            }
+          />
           {sections(groups).map(([section, list]) => (
             <section key={section} className="picker-section">
               <h3>{section}</h3>
               <ul className="picker-grid">
                 {list.map((g) => (
                   <li key={g.id}>
-                    <label className="picker-group">
-                      <input
-                        type="checkbox"
-                        className="picker-input"
-                        checked={chosen.has(g.id)}
-                        onChange={(event) => {
-                          const next = new Set(selected);
-                          if (event.target.checked) next.add(g.id);
-                          else next.delete(g.id);
-                          onChange(ordered(next));
-                        }}
-                      />
-                      <span className="picker-check" aria-hidden="true" />
-                      <span className="picker-name">{g.name}</span>
+                    <PanelCheck
+                      name={g.name}
+                      checked={chosen.has(g.id)}
+                      onChange={(checked) => {
+                        const next = new Set(selected);
+                        if (checked) next.add(g.id);
+                        else next.delete(g.id);
+                        onChange(ordered(next));
+                      }}
+                    >
                       <span className="picker-keys">
                         {g.keys.map((k) => (
                           <kbd key={k}>{k}</kbd>
                         ))}
                       </span>
-                    </label>
+                    </PanelCheck>
                   </li>
                 ))}
               </ul>
@@ -181,6 +112,6 @@ export function SkillPicker({
           </footer>
         </div>
       )}
-    </div>
+    </Panel>
   );
 }

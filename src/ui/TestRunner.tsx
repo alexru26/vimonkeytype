@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import type { TextChoice } from "@/content/sources";
 import { flavorGroups } from "@/skills/catalog";
 import { sameLines } from "@/solver/diff";
 import { saveResult } from "@/storage/results";
@@ -39,7 +40,7 @@ import {
 import { selectionRows, substitutePreview, type Key } from "@/vim";
 import { Buffer, type Mark } from "./Buffer";
 import { textDiff } from "./diffView";
-import { idleNotice } from "./idle";
+import { idleNotice, noTextNotice } from "./idle";
 import { HintStrip } from "./HintStrip";
 import { ResultsView } from "./ResultsView";
 import { toVimKey } from "./keyboard";
@@ -55,6 +56,7 @@ const AHEAD = TASKS_PER_TEXT + 1;
 interface RunState {
   readonly session: Session;
   readonly now: number;
+  /** Why no more tasks come. The ones made before are still there to do. */
   readonly error: { readonly noTask: boolean } | null;
 }
 
@@ -101,7 +103,12 @@ function reducer(state: RunState, action: Action): RunState {
   }
 }
 
-function init(settings: Settings): RunState {
+interface Setup {
+  readonly settings: Settings;
+  readonly texts: TextChoice;
+}
+
+function init({ settings, texts }: Setup): RunState {
   return {
     session: newSession(
       settings.test,
@@ -110,13 +117,26 @@ function init(settings: Settings): RunState {
       settings.flavor,
     ),
     now: 0,
-    error: playable(settings) ? null : { noTask: true },
+    error: nothingToDo({ settings, texts }) ? { noTask: true } : null,
   };
 }
 
-/** Whether the flavor has any of the chosen skills. */
-function playable(settings: Settings): boolean {
-  return flavorGroups(settings.groups, settings.flavor).length > 0;
+/** Why no test can be made with these skills and texts, or null. */
+function nothingToDo({ settings, texts }: Setup): string | null {
+  const { groups, flavor } = settings;
+  if (groups.length === 0) return "choose at least one skill to practice";
+  if (flavorGroups(groups, flavor).length === 0)
+    return "vim does not have these skills. choose another skill or switch to neovim";
+  return noTextNotice(texts);
+}
+
+/** Why the worker found no task to make. */
+function noTaskNotice({ settings, texts }: Setup): string {
+  const idle = idleNotice(settings.groups, settings.flavor, texts);
+  if (idle) return idle;
+  return texts.sources.every((s) => s === "own")
+    ? "your own texts are too small for these skills. choose more texts or other skills"
+    : "these skills cannot make tasks on their own. add another skill";
 }
 
 /** The tasks to have made by now: a few past the current one. */
@@ -141,21 +161,24 @@ function liveText(state: RunState): string {
 /** One practice test, from the first task to the results. */
 export function TestRunner({
   settings,
+  texts,
   captureRef,
   onRestart,
 }: {
   settings: Settings;
+  /** The texts to practice on. */
+  texts: TextChoice;
   /** The element that holds keyboard focus, shared with the test bar. */
   captureRef: RefObject<HTMLTextAreaElement | null>;
   onRestart: () => void;
 }) {
-  const [state, dispatch] = useReducer(reducer, settings, init);
+  const [state, dispatch] = useReducer(reducer, { settings, texts }, init);
   const [focused, setFocused] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
   const sessionRef = useRef(0);
   const requestedRef = useRef(0);
   const savedRef = useRef(false);
-  const { session } = state;
+  const { session, error } = state;
 
   const focus = useCallback(
     () => captureRef.current?.focus({ preventScroll: true }),
@@ -164,7 +187,7 @@ export function TestRunner({
 
   // Start making tasks for this test.
   useEffect(() => {
-    if (!playable(settings)) return;
+    if (nothingToDo({ settings, texts })) return;
     const client = taskClient();
     const id = newSessionId();
     sessionRef.current = id;
@@ -174,31 +197,35 @@ export function TestRunner({
       ? settings.test.count
       : Math.min(AHEAD + 1, goalCount(settings.test) ?? Infinity);
     requestedRef.current = count;
-    const stop = client.listen((message) => {
-      if (message.session !== id) return;
-      if (message.type === "tasks")
-        dispatch({ type: "tasks", tasks: message.tasks });
-      else if (message.type === "resolved") dispatch(message);
-      else dispatch({ type: "error", noTask: message.noTask });
+    const stop = client.listen({
+      onMessage: (message) => {
+        if (message.session !== id) return;
+        if (message.type === "tasks")
+          dispatch({ type: "tasks", tasks: message.tasks });
+        else if (message.type === "resolved") dispatch(message);
+        else dispatch({ type: "error", noTask: message.noTask });
+      },
+      onFail: () => dispatch({ type: "error", noTask: false }),
     });
     client.send({
       type: "start",
       session: id,
       groups: settings.groups,
       flavor: settings.flavor,
+      texts,
       seed: Math.floor(Math.random() * 2 ** 32),
       count,
       document: makeDocument,
     });
     return stop;
-  }, [settings]);
+  }, [settings, texts]);
 
   // Keep a few tasks ready ahead of the current one.
   const want = wanted(session);
   const isDocument =
     session.test.mode === "goal" && session.test.kind === "document";
   useEffect(() => {
-    if (isDocument || sessionRef.current === 0) return;
+    if (isDocument || error || sessionRef.current === 0) return;
     if (requestedRef.current >= want) return;
     taskClient().send({
       type: "more",
@@ -206,7 +233,7 @@ export function TestRunner({
       count: want - requestedRef.current,
     });
     requestedRef.current = want;
-  }, [want, isDocument]);
+  }, [want, isDocument, error]);
 
   // Solve a task again when the cursor starts it from somewhere unplanned.
   const resolving = session.resolving;
@@ -256,12 +283,13 @@ export function TestRunner({
       groups: session.groups,
       hints: session.hints,
       flavor: session.flavor,
+      sources: settings.sources,
       results: scores,
       tasks: session.records,
     }).catch((error: unknown) => {
       console.warn("Could not save the result", error);
     });
-  }, [finished, session]);
+  }, [finished, session, settings.sources]);
 
   // Keys from anywhere on the page, unless another control has focus.
   useEffect(() => {
@@ -291,6 +319,7 @@ export function TestRunner({
   }, [focus, onRestart, captureRef]);
 
   const task = currentTask(session);
+  const failure = finished || task ? null : error;
   const marks = new Map<string, Mark>();
   if (isDocument && task) {
     // The cells still to come on this text, up to the next edit. Regions
@@ -336,8 +365,8 @@ export function TestRunner({
     return textDiff(shownLines, editTarget, { region, typedOver });
   }, [shownLines, editTarget, editRegion, tabstop, typedOver]);
   const idle = useMemo(
-    () => idleNotice(settings.groups, settings.flavor),
-    [settings.groups, settings.flavor],
+    () => idleNotice(settings.groups, settings.flavor, texts),
+    [settings.groups, settings.flavor, texts],
   );
   const stale = staleHint(session) !== null;
 
@@ -347,17 +376,13 @@ export function TestRunner({
       ?.snippetId ?? "";
 
   let stage: ReactNode;
-  if (state.error) {
+  if (failure) {
     stage = (
       <p className="notice" data-testid="notice">
-        {settings.groups.length === 0
-          ? "choose at least one skill to practice"
-          : !playable(settings)
-            ? "vim does not have these skills. choose another skill or switch to neovim"
-            : state.error.noTask
-              ? (idle ??
-                "these skills cannot make tasks on their own. add another skill")
-              : "something went wrong making tasks. alt+r tries again"}
+        {nothingToDo({ settings, texts }) ??
+          (failure.noTask
+            ? noTaskNotice({ settings, texts })
+            : "something went wrong making tasks. alt+r tries again")}
       </p>
     );
   } else if (finished) {
@@ -421,7 +446,7 @@ export function TestRunner({
     <section
       ref={sectionRef}
       className="practice"
-      data-phase={state.error ? "error" : session.phase}
+      data-phase={failure ? "error" : session.phase}
       data-task={session.index}
       onMouseDown={(event) => {
         if (event.target instanceof HTMLInputElement) return;

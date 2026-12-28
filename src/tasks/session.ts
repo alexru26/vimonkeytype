@@ -6,7 +6,8 @@
  * change to repeat from earlier tasks) in normal mode, with the cursor and
  * the window where the last task left them. When that is not where the task
  * was made to start, the task is solved again from there (see `resolved`).
- * Only a task that starts with a selection to fix always starts the same.
+ * Only a task that starts with a selection to fix, or one the stream came to
+ * the text for, always starts the same.
  */
 import {
   COMMANDS,
@@ -28,7 +29,6 @@ import {
   type NormalCommand,
   type Position,
 } from "@/vim";
-import { snippetLanguage } from "@/content/snippets";
 import { practiceOptions } from "./movement";
 import type { Resolved } from "./stream";
 import { startEditor, targetLines, type Task, type TaskStart } from "./task";
@@ -177,8 +177,9 @@ export function goalCount(test: TestConfig): number | null {
 
 /**
  * The editor at the start of `task`: nothing remembered from earlier tasks,
- * and the cursor and window where the last task left them on the same text,
- * or as the task starts on a new one.
+ * and the cursor and window where the last task left them on the same text.
+ * A task that starts with a selection, or that the stream came to a text for,
+ * starts as it was made to.
  */
 function editorFor(
   task: Task,
@@ -186,12 +187,17 @@ function editorFor(
   { flavor, groups }: Session,
 ): EditorState {
   const selected = task.kind === "select" && task.from !== null;
-  if (selected || !previous || !sameLines(previous.lines, task.lines))
+  if (
+    selected ||
+    task.arrives ||
+    !previous ||
+    !sameLines(previous.lines, task.lines)
+  )
     return startEditor(task, flavor, groups);
   return createState(
     task.lines,
     previous.cursor,
-    practiceOptions(flavor, snippetLanguage(task.snippetId), groups),
+    practiceOptions(flavor, task.language, groups),
     previous.view.topline,
   );
 }

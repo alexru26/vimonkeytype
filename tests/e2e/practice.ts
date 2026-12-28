@@ -12,6 +12,7 @@ export interface SettingsInput {
   test?: TestSetting;
   hints?: boolean;
   flavor?: "neovim" | "vim";
+  sources?: string[];
 }
 
 /** Saves settings as the site stores them, before any page script runs. */

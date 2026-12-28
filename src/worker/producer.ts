@@ -5,11 +5,12 @@
  * Tasks on a new text are the slow ones: the solvers start cold, which takes
  * a second or more with many skills selected. So when the session has all it
  * asked for, the idle turns prepare the opening of the next test with the
- * same skills, and a restart can start at once.
+ * same skills and texts, and a restart can start at once.
  *
  * Solving a task again, for a cursor that ended somewhere unplanned, comes
  * first: the person is looking at that task.
  */
+import type { TextChoice } from "@/content/sources";
 import type { GroupId } from "@/skills/catalog";
 import { seededRandom } from "@/tasks/random";
 import { TaskStream, resolveTask, taskDocument } from "@/tasks/stream";
@@ -23,15 +24,20 @@ export const SPARE_TASKS = 2;
 /** Mixed into a session's seed for its spare, so the two differ. */
 const SPARE_SALT = 0x5bd1e995;
 
-/** A stream made ahead of time for the next test with the same skills. */
+/** A stream made ahead for the next test with the same skills and texts. */
 interface Spare {
   readonly key: string;
   readonly stream: TaskStream;
   readonly tasks: Task[];
 }
 
-function streamKey(groups: readonly GroupId[], flavor: Flavor): string {
-  return `${flavor}:${[...groups].sort().join(",")}`;
+/** What tells the streams of two tests apart, but for their seeds. */
+function streamKey(
+  groups: readonly GroupId[],
+  flavor: Flavor,
+  texts: TextChoice,
+): string {
+  return JSON.stringify([flavor, [...groups].sort(), texts]);
 }
 
 export class TaskProducer {
@@ -44,11 +50,12 @@ export class TaskProducer {
   private wanted = 0;
   /** A document to make on the next turn, for the current session. */
   private document: (() => void) | null = null;
-  /** The skills, flavor and seed the next spare is made from. */
+  /** The skills, flavor, texts and seed the next spare is made from. */
   private spareFor: {
     readonly key: string;
     readonly groups: readonly GroupId[];
     readonly flavor: Flavor;
+    readonly texts: TextChoice;
     readonly seed: number;
   } | null = null;
   private spare: Spare | null = null;
@@ -81,8 +88,8 @@ export class TaskProducer {
     this.stream = null;
     this.wanted = 0;
     this.document = null;
-    const { flavor } = request;
-    const key = streamKey(request.groups, flavor);
+    const { flavor, texts } = request;
+    const key = streamKey(request.groups, flavor, texts);
     try {
       if (request.document) {
         // A document is made whole, since all its targets show at once.
@@ -94,6 +101,7 @@ export class TaskProducer {
               request.count,
               random,
               flavor,
+              texts,
             );
             this.post({ type: "tasks", session, tasks });
           });
@@ -108,6 +116,7 @@ export class TaskProducer {
           request.groups,
           seededRandom(request.seed),
           flavor,
+          texts,
         );
         this.wanted = request.count;
       }
@@ -116,6 +125,7 @@ export class TaskProducer {
         key,
         groups: request.groups,
         flavor,
+        texts,
         seed: request.seed,
       };
     } catch (error) {
@@ -185,6 +195,7 @@ export class TaskProducer {
           spareFor.groups,
           seededRandom((spareFor.seed ^ SPARE_SALT) >>> 0),
           spareFor.flavor,
+          spareFor.texts,
         ),
         tasks: [],
       };

@@ -7,7 +7,7 @@
  * hint is the best way that goes through a selection, which the editor asks
  * for by showing the region and the mode.
  */
-import { MAX_COLUMNS, MAX_LINES, type Snippet } from "@/content/corpus";
+import { MAX_COLUMNS, MAX_LINES, type Snippet } from "@/content/snippet";
 import {
   COMMANDS,
   allowedCommands,
@@ -56,7 +56,7 @@ import type { SelectTask } from "./task";
 /** A select task, apart from the text it is on. */
 export type SelectCandidate = Omit<
   SelectTask,
-  "snippetId" | "lines" | "start" | "topline"
+  "snippetId" | "language" | "lines" | "start" | "topline"
 >;
 
 /** The group that starts each kind of selection. */

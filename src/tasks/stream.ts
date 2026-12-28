@@ -4,14 +4,14 @@
  * except that marks make round trips; the visual groups make select tasks and
  * edits made through a selection; and the others make edit tasks, with makers
  * of their own for registers, macros and ex commands. Edits change the text
- * the following tasks work on. The text switches every few tasks.
+ * the following tasks work on. The text switches every few tasks, and when
+ * it has nothing for the group whose turn it is.
  *
  * Each task starts where the last one's hint ends, so the stream can run
  * ahead of the person typing.
  */
-import { CORPUS, type Snippet } from "@/content/corpus";
-import { LONG_CORPUS } from "@/content/long";
-import { snippetLanguage } from "@/content/snippets";
+import { featureSet, type Snippet } from "@/content/snippet";
+import { EVERY_SOURCE, type TextChoice } from "@/content/sources";
 import {
   allowedCommands,
   flavorGroups,
@@ -46,12 +46,12 @@ import {
   FocusCycle,
   MAX_KEYS,
   TASKS_PER_TEXT,
-  fittingSnippets,
   pickTarget,
   practiceOptions,
   randomStart,
 } from "./movement";
-import { pick, shuffle, type Random } from "./random";
+import type { Random } from "./random";
+import { suits, unsuitedGroups } from "./suits";
 import {
   NoTaskError,
   startEditor,
@@ -63,6 +63,7 @@ import {
 import { ExMaker, MAX_EX_KEYS, planned } from "./ex";
 import { MacroMaker } from "./macro";
 import { RegisterMaker } from "./registers";
+import { TextPool } from "./texts";
 import { TripMaker, addLeg, type Leg } from "./trip";
 import { VisualMaker, normalCursor } from "./visual";
 
@@ -77,35 +78,54 @@ interface Place {
   readonly topline: number;
 }
 
-/** A text as the stream comes to it, with the cursor somewhere on it. */
-function arrive(snippet: Snippet, random: Random, flavor: Flavor): Place {
-  const cursor = randomStart(snippet.lines, random);
+/** How often a text is started on a line that has what the turn needs. */
+const NEAR = 0.8;
+
+/**
+ * A text as the stream comes to it, with the cursor somewhere on it, mostly
+ * on a line that has something for the group whose turn it is.
+ */
+function arrive(
+  snippet: Snippet,
+  random: Random,
+  flavor: Flavor,
+  turn: GroupId | undefined,
+): Place {
+  const near = turn !== undefined && random() < NEAR;
+  const cursor = randomStart(
+    snippet.lines,
+    random,
+    (line) => !near || suits(turn, featureSet([line])),
+  );
   const options = practiceOptions(flavor, snippet.language);
   const state = createState(snippet.lines, cursor, options);
   return { snippet, lines: snippet.lines, cursor, topline: state.view.topline };
 }
 
 /**
- * The groups that make tasks: the selected ones the flavor has, minus any
- * left idle.
+ * The most starts tried for a task before giving up on the skills, on one
+ * text after another or again on the only one.
+ */
+const MAX_STARTS = 45;
+/** The most texts tried for a document, and starts on all of them together. */
+const MAX_DOCUMENTS = 15;
+const MAX_DOCUMENT_STARTS = 45;
+
+/**
+ * The groups that make tasks: the selected ones the flavor and the chosen
+ * texts have something for, minus any left idle.
  */
 export function workingGroups(
   groups: readonly GroupId[],
   flavor: Flavor = "neovim",
+  texts: TextChoice = EVERY_SOURCE,
 ): GroupId[] {
   for (const g of groups) group(g);
   const usable = flavorGroups(groups, flavor);
-  const idle = idleGroups(usable);
-  return usable.filter((g) => !idle.includes(g));
-}
-
-/**
- * The texts tasks are made on: long ones that scroll when the screen
- * commands are practiced, for every group's tasks then, and otherwise short
- * ones the window shows whole.
- */
-function corpusFor(working: readonly GroupId[]): readonly Snippet[] {
-  return working.includes("screen-scrolling") ? LONG_CORPUS : CORPUS;
+  const unsuited = unsuitedGroups(usable, texts);
+  const suited = usable.filter((g) => !unsuited.includes(g));
+  const idle = idleGroups(suited);
+  return suited.filter((g) => !idle.includes(g));
 }
 
 interface Solvers {
@@ -240,7 +260,13 @@ class TaskMaker {
     const makers = this.makersFor(snippet.language);
     const moves = order.filter(isMovement);
     for (const focus of order) {
-      const common = { snippetId: snippet.id, lines, start: cursor, topline };
+      const common = {
+        snippetId: snippet.id,
+        language: snippet.language,
+        lines,
+        start: cursor,
+        topline,
+      };
       const built =
         focus === "macros" || focus === "neovim-mappings"
           ? () => makers.macros.make(snippet, lines, cursor)
@@ -289,7 +315,7 @@ class TaskMaker {
 export class TaskStream {
   private readonly maker: TaskMaker;
   private readonly focus: FocusCycle;
-  private readonly snippets: Snippet[];
+  private readonly pool: TextPool;
   private place: Place | null = null;
   private onText = 0;
 
@@ -297,40 +323,46 @@ export class TaskStream {
     groups: readonly GroupId[],
     private readonly random: Random,
     private readonly flavor: Flavor = "neovim",
+    texts: TextChoice = EVERY_SOURCE,
   ) {
-    const working = workingGroups(groups, flavor);
+    const working = workingGroups(groups, flavor, texts);
     if (working.length === 0) throw new NoTaskError();
     this.maker = new TaskMaker(groups, random, flavor);
     this.focus = new FocusCycle(working, random);
-    this.snippets = fittingSnippets(working, corpusFor(working));
+    this.pool = new TextPool(working, texts, random);
   }
 
-  private switchText(): Place {
-    const current = this.place?.snippet;
-    const others = this.snippets.filter((s) => s !== current);
-    const snippet = pick(
-      this.random,
-      others.length > 0 ? others : this.snippets,
-    );
+  /** Moves to a text that suits the group whose turn it is and the next. */
+  private switchText(turn: GroupId | undefined): Place {
+    const next = this.focus.upcoming(TASKS_PER_TEXT - 1);
+    const turns = turn ? [turn, ...next] : next;
+    const snippet = this.pool.next(turns, this.place?.snippet.id ?? null);
+    if (!snippet) throw new NoTaskError();
     this.onText = 0;
-    return arrive(snippet, this.random, this.flavor);
+    return arrive(snippet, this.random, this.flavor, turn);
   }
 
   next(): Task {
     const order = this.focus.next();
-    for (let attempt = 0; attempt < this.snippets.length * 3; attempt++) {
-      if (!this.place || this.onText >= TASKS_PER_TEXT) {
-        this.place = this.switchText();
+    const [turn] = order;
+    for (let start = 0; start < MAX_STARTS; start++) {
+      if (
+        !this.place ||
+        this.onText >= TASKS_PER_TEXT ||
+        (turn && !suits(turn, featureSet(this.place.snippet.lines)))
+      ) {
+        this.place = this.switchText(turn);
       }
       const task = this.maker.make(this.place, order, new Set());
       if (!task) {
-        // Nothing to do from here: try another text.
+        // Nothing to do from here: try another text, or another start.
         this.onText = TASKS_PER_TEXT;
         continue;
       }
+      const arrives = this.onText === 0;
       this.place = { ...this.place, ...after(task, this.flavor) };
       this.onText++;
-      return task;
+      return { ...task, arrives };
     }
     throw new NoTaskError();
   }
@@ -354,11 +386,7 @@ export function resolveTask(
   from: TaskStart,
   flavor: Flavor = "neovim",
 ): Resolved | null {
-  const { edits, selections } = solversFor(
-    groups,
-    flavor,
-    snippetLanguage(task.snippetId),
-  );
+  const { edits, selections } = solversFor(groups, flavor, task.language);
   const movement = edits.movement(task.lines);
   const cursor = placedCursor(from.line, from.col);
   if (task.kind === "trip") {
@@ -446,7 +474,7 @@ function resolveTrip(
   from: TaskStart,
   flavor: Flavor,
 ): Resolved | null {
-  const options = practiceOptions(flavor, snippetLanguage(task.snippetId));
+  const options = practiceOptions(flavor, task.language);
   const begin = createState(task.lines, from, options, from.topline);
   let legs: readonly Leg[] = [];
   for (const target of task.targets) {
@@ -494,14 +522,18 @@ export function taskDocument(
   count: number,
   random: Random,
   flavor: Flavor = "neovim",
+  texts: TextChoice = EVERY_SOURCE,
 ): Task[] {
-  const working = workingGroups(groups, flavor);
+  const working = workingGroups(groups, flavor, texts);
   if (working.length === 0) throw new NoTaskError();
   const maker = new TaskMaker(groups, random, flavor);
   const focus = new FocusCycle(working, random);
-  const texts = fittingSnippets(working, corpusFor(working));
-  for (const snippet of shuffle(random, texts)) {
-    let place = arrive(snippet, random, flavor);
+  const pool = new TextPool(working, texts, random);
+  const documents = pool.ranked(working, MAX_DOCUMENTS);
+  for (let start = 0; start < MAX_DOCUMENT_STARTS; start++) {
+    const snippet = documents[start % documents.length];
+    if (!snippet) break;
+    let place = arrive(snippet, random, flavor, focus.upcoming(1)[0]);
     const used = new Set<string>([`${place.cursor.line}:${place.cursor.col}`]);
     const tasks: Task[] = [];
     while (tasks.length < count) {

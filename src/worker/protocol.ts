@@ -1,4 +1,5 @@
 /** Messages between the page and the task worker. */
+import type { TextChoice } from "@/content/sources";
 import type { GroupId } from "@/skills/catalog";
 import type { Resolved } from "@/tasks/stream";
 import type { Task, TaskStart } from "@/tasks/task";
@@ -11,6 +12,8 @@ export type WorkerRequest =
       readonly session: number;
       readonly groups: readonly GroupId[];
       readonly flavor: Flavor;
+      /** The texts to make tasks on. */
+      readonly texts: TextChoice;
       readonly seed: number;
       /** Tasks to make right away. */
       readonly count: number;

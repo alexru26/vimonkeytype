@@ -5,7 +5,7 @@
  * from the start to that text, which is the hint. The draft is only a way
  * to pick a target: the solver often finds a shorter way there.
  */
-import { features, type Snippet } from "@/content/corpus";
+import { features, type Snippet } from "@/content/snippet";
 import {
   COMMANDS,
   GROUPS,
@@ -178,7 +178,7 @@ interface SurroundDraft {
 /** An edit task, apart from the text it is on. */
 export type EditCandidate = Omit<
   EditTask,
-  "snippetId" | "lines" | "start" | "topline"
+  "snippetId" | "language" | "lines" | "start" | "topline"
 >;
 
 /** How many tries a task gets before the focus group is given up on. */

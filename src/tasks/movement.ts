@@ -7,12 +7,7 @@
  * so tasks can be made ahead of time and the hint is right whatever path
  * the user took.
  */
-import {
-  CORPUS,
-  commentstring,
-  features,
-  type Snippet,
-} from "@/content/corpus";
+import { commentstring } from "@/content/snippet";
 import type { GroupId } from "@/skills/catalog";
 import { moveStep } from "@/solver/edit";
 import {
@@ -69,43 +64,10 @@ const LENGTH_WEIGHTS = new Map<number, number>([
   [8, 6],
 ]);
 
-/** What a group needs from a text to have something to practice. */
-function suits(groupId: GroupId, snippet: Snippet): boolean {
-  const f = features(snippet.lines);
-  switch (groupId) {
-    case "sentences-paragraphs":
-    case "sentence-objects":
-      return f.paragraphs || f.sentences;
-    case "matching-pair":
-    case "bracket-objects":
-      return f.brackets;
-    case "quote-objects":
-      return f.quotes;
-    case "surround":
-      return f.quotes || f.brackets;
-    case "tag-objects":
-      return f.tags;
-    case "increment":
-      return f.numbers;
-    default:
-      return true;
-  }
-}
-
-/** Texts that suit the most selected groups, for variety among equals. */
-export function fittingSnippets(
-  groups: readonly GroupId[],
-  corpus: readonly Snippet[] = CORPUS,
-): Snippet[] {
-  const score = (s: Snippet) => groups.filter((g) => suits(g, s)).length;
-  const top = Math.max(...corpus.map(score));
-  return corpus.filter((s) => score(s) === top);
-}
-
 /** A move task, apart from the text it is on. */
 export type MoveCandidate = Omit<
   MoveTask,
-  "snippetId" | "lines" | "start" | "topline"
+  "snippetId" | "language" | "lines" | "start" | "topline"
 >;
 
 /**
@@ -158,10 +120,14 @@ export function pickTarget(
   );
 }
 
-/** A random non-blank cell to start a text from. */
+/**
+ * A random non-blank cell to start a text from, on a line that `fits` when
+ * there is one.
+ */
 export function randomStart(
   lines: readonly string[],
   random: Random,
+  fits: (line: string) => boolean = () => true,
 ): Position {
   const cells: Position[] = [];
   lines.forEach((text, line) => {
@@ -169,7 +135,9 @@ export function randomStart(
       if (text.charAt(col) !== " ") cells.push({ line, col });
     }
   });
-  return cells.length > 0 ? pick(random, cells) : { line: 0, col: 0 };
+  const fitting = cells.filter(({ line }) => fits(lines[line] ?? ""));
+  const from = fitting.length > 0 ? fitting : cells;
+  return from.length > 0 ? pick(random, from) : { line: 0, col: 0 };
 }
 
 /** Cycles through the selected groups in a shuffled order. */
@@ -181,9 +149,16 @@ export class FocusCycle {
     private readonly random: Random,
   ) {}
 
+  /** The groups whose turns are the next `count`, without taking them. */
+  upcoming(count: number): GroupId[] {
+    while (this.order.length < count && this.groups.length > 0)
+      this.order.push(...shuffle(this.random, this.groups));
+    return this.order.slice(0, count);
+  }
+
   /** The groups in turn order, starting with the one whose turn it is. */
   next(): GroupId[] {
-    if (this.order.length === 0) this.order = shuffle(this.random, this.groups);
+    this.upcoming(1);
     const first = this.order.shift();
     return first === undefined
       ? [...this.groups]

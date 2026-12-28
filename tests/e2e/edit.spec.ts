@@ -37,20 +37,28 @@ test("an editing test shows each change to make, and typing the hints is perfect
 test("a change away from the target flashes as a mistake, and undo does not", async ({
   page,
 }) => {
-  // A fixed task, to delete a line. Text typed where a task inserts can stand
-  // in for that insert, so the distance need not grow and it is no mistake.
-  await seedRandom(page, 3);
   await presetSettings(page, {
     groups: ["delete-operator", "insert-append"],
     test: { mode: "goal", kind: "tasks", count: 3 },
   });
   await open(page);
-  await expect
-    .poll(async () => (await page.locator(".row.removed").count()) === 1)
-    .toBe(true);
-  await expect(page.locator(".row.removed .text")).toHaveText(
-    "from functools import wraps",
-  );
+  // Find a task that only deletes a whole line. Text typed where a task
+  // inserts can stand in for that insert, so the distance need not grow and
+  // it is no mistake.
+  const fits = () =>
+    page.evaluate(() => {
+      const count = (what: string) => document.querySelectorAll(what).length;
+      return (
+        count(".row.removed") === 1 &&
+        count('[data-testid="ghost"], [data-testid="added"]') === 0 &&
+        count('.row:not(.removed) [data-testid="deleted"]') === 0
+      );
+    });
+  for (let tries = 0; tries < 40 && !(await fits()); tries++) {
+    await press(page, "Alt+r");
+    await waitForReady(page);
+  }
+  expect(await fits()).toBe(true);
   const text = await page.locator(".lines").textContent();
   const buffer = page.locator(".buffer");
   await expect(buffer).toHaveAttribute("data-mistakes", "0");

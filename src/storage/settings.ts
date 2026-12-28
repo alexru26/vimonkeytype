@@ -1,8 +1,9 @@
 /**
  * Settings kept in localStorage: the skill selection, the test type, the
- * hints toggle and the editor flavor. Stored with a schema version; anything
- * unreadable falls back to the default, field by field.
+ * hints toggle, the editor flavor and the text sources. Stored with a schema
+ * version; anything unreadable falls back to the default, field by field.
  */
+import { SOURCES, type SourceId } from "@/content/sources";
 import {
   DEFAULT_GROUPS,
   PRACTICE_GROUPS,
@@ -30,6 +31,8 @@ export interface Settings {
   readonly hints: boolean;
   /** Which editor's defaults to practice: Neovim's, or Vim's. */
   readonly flavor: Flavor;
+  /** Where the texts to practice on come from. May be none. */
+  readonly sources: readonly SourceId[];
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -37,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   test: DEFAULT_TEST,
   hints: true,
   flavor: "neovim",
+  sources: SOURCES.map((s) => s.id),
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -92,6 +96,11 @@ function readGroups(value: unknown): GroupId[] | null {
   return ordered.length > 0 ? ordered : null;
 }
 
+function readSources(value: unknown): SourceId[] | null {
+  if (!Array.isArray(value)) return null;
+  return SOURCES.map((s) => s.id).filter((id) => value.includes(id));
+}
+
 /** Reads stored settings of any known version into the current shape. */
 export function migrateSettings(raw: unknown): Settings {
   if (!isRecord(raw) || raw.version !== SETTINGS_VERSION) {
@@ -105,6 +114,7 @@ export function migrateSettings(raw: unknown): Settings {
       raw.flavor === "vim" || raw.flavor === "neovim"
         ? raw.flavor
         : DEFAULT_SETTINGS.flavor,
+    sources: readSources(raw.sources) ?? DEFAULT_SETTINGS.sources,
   };
 }
 

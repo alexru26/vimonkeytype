@@ -3,15 +3,20 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CategoryId } from "@/skills/catalog";
+import { ownSnippet } from "@/content/own";
+import type { TextChoice } from "@/content/sources";
 import type { Settings } from "@/storage/settings";
 import { SkillPicker } from "./SkillPicker";
-import { TestBar } from "./TestBar";
+import { TestBar, type PanelId } from "./TestBar";
 import { TestRunner } from "./TestRunner";
+import { TextPicker } from "./TextPicker";
+import { idleNotice, noTextNotice } from "./idle";
+import { useOwnTexts } from "./ownTextsStore";
 import { updateSettings, useSettings } from "./settingsStore";
 
 /** How long the old test fades out before the next one starts. */
@@ -31,6 +36,7 @@ function useHydrated(): boolean {
 interface Shown {
   readonly key: string;
   readonly settings: Settings;
+  readonly texts: TextChoice;
 }
 
 /** The practice screen: test settings, the test itself and its results. */
@@ -38,25 +44,34 @@ export function PracticeScreen() {
   const settings = useSettings();
   const hydrated = useHydrated();
   const [restarts, setRestarts] = useState(0);
-  const [category, setCategory] = useState<CategoryId | null>(null);
-  const picking = category !== null;
+  const [panel, setPanel] = useState<PanelId | null>(null);
+  const picking = panel !== null;
   const captureRef = useRef<HTMLTextAreaElement>(null);
+  const own = useOwnTexts();
+  const { sources } = settings;
+  const withOwn = sources.includes("own");
+  // The first test waits for the person's own texts, unless they are off.
+  const ready = hydrated && (own !== null || !withOwn);
+  const texts = useMemo<TextChoice>(
+    () => ({ sources, own: withOwn ? (own?.texts ?? []).map(ownSnippet) : [] }),
+    [sources, withOwn, own],
+  );
 
   // A new test whenever the settings change or a restart is asked for. The
   // test on screen fades out first, and quick changes in a row start one
-  // test, not one each. Skill changes wait for the panel to close.
-  const wanted = `${JSON.stringify(settings)}#${restarts}`;
+  // test, not one each. Skill and text changes wait for the panel to close.
+  const wanted = `${JSON.stringify(settings)}#${withOwn ? own?.revision : ""}#${restarts}`;
   const [shown, setShown] = useState<Shown | null>(null);
-  if (hydrated && shown === null) setShown({ key: wanted, settings });
+  if (ready && shown === null) setShown({ key: wanted, settings, texts });
   const fading = !picking && shown !== null && shown.key !== wanted;
   useEffect(() => {
     if (!fading) return;
     const timer = setTimeout(
-      () => setShown({ key: wanted, settings }),
+      () => setShown({ key: wanted, settings, texts }),
       FADE_MS,
     );
     return () => clearTimeout(timer);
-  }, [fading, wanted, settings]);
+  }, [fading, wanted, settings, texts]);
 
   const restart = useCallback(() => setRestarts((n) => n + 1), []);
   const change = useCallback((c: Partial<Settings>) => updateSettings(c), []);
@@ -64,10 +79,10 @@ export function PracticeScreen() {
     () => captureRef.current?.focus({ preventScroll: true }),
     [],
   );
-  const closePicker = useCallback(() => setCategory(null), []);
-  const toggleCategory = useCallback(
-    (id: CategoryId) => setCategory(category === id ? null : id),
-    [category],
+  const closePanel = useCallback(() => setPanel(null), []);
+  const togglePanel = useCallback(
+    (id: PanelId) => setPanel(panel === id ? null : id),
+    [panel],
   );
   useEffect(() => {
     if (!picking) focus();
@@ -76,23 +91,35 @@ export function PracticeScreen() {
   return (
     <div
       className="practice-screen"
-      data-hydrated={hydrated}
+      data-hydrated={ready}
       data-picking={picking}
     >
       <div className="bar-area">
         <TestBar
           settings={settings}
           onChange={change}
-          openCategory={category}
-          onToggleCategory={toggleCategory}
+          openPanel={panel}
+          onTogglePanel={togglePanel}
           onDone={focus}
         />
         <SkillPicker
-          category={category}
+          category={panel === "texts" ? null : panel}
           selected={settings.groups}
           flavor={settings.flavor}
+          texts={texts}
           onChange={(groups) => change({ groups })}
-          onClose={closePicker}
+          onClose={closePanel}
+        />
+        <TextPicker
+          open={panel === "texts"}
+          sources={sources}
+          own={own?.texts ?? []}
+          notice={
+            noTextNotice(texts) ??
+            idleNotice(settings.groups, settings.flavor, texts)
+          }
+          onChange={(next) => change({ sources: next })}
+          onClose={closePanel}
         />
       </div>
       <div className="runner" data-fading={fading} inert={picking}>
@@ -100,6 +127,7 @@ export function PracticeScreen() {
           <TestRunner
             key={shown.key}
             settings={shown.settings}
+            texts={shown.texts}
             captureRef={captureRef}
             onRestart={restart}
           />

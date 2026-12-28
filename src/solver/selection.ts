@@ -12,7 +12,7 @@
  * a text object after a motion, and going both ways from the middle of the
  * region (`v`, a motion, `o`, a motion) after a movement.
  */
-import { MAX_LINES } from "@/content/corpus";
+import { MAX_LINES } from "@/content/snippet";
 import {
   COMMANDS,
   hintCountLimit,

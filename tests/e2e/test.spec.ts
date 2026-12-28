@@ -339,9 +339,10 @@ test("the test bar stays balanced whatever is chosen", async ({ page }) => {
   const middle = page.viewportSize()!.width / 2;
   const box = async (selector: string) =>
     (await bar(page).locator(selector).boundingBox())!;
-  const hints = bar(page)
-    .getByRole("button", { name: "hints", exact: true })
-    .locator("..");
+  const pill = (name: string) =>
+    bar(page).getByRole("button", { name, exact: true }).locator("..");
+  const hints = pill("hints");
+  const texts = pill("texts");
   const skills = await box(".bar-categories");
   expect(skills.x + skills.width / 2).toBeCloseTo(middle, 0);
   const gaps: Record<string, number> = {};
@@ -358,22 +359,27 @@ test("the test bar stays balanced whatever is chosen", async ({ page }) => {
       )
       .toBe(true);
     const modes = await box(".bar-modes");
-    const last = (await hints.boundingBox())!;
+    const beside = (await hints.boundingBox())!;
+    const last = (await texts.boundingBox())!;
     // The settings are centered as a whole, in one row above the skills.
     expect((modes.x + last.x + last.width) / 2, name).toBeCloseTo(middle, 0);
     expect(last.y).toBeCloseTo(modes.y, 0);
     expect(modes.y + modes.height).toBeLessThan(skills.y);
     expect(await box(".bar-categories")).toEqual(skills);
-    // Hints follows whatever options show, or the types when there are none.
+    // Hints follows whatever options show, or the types when there are none,
+    // and texts follows hints.
     const after = name === "unlimited" ? modes : await box(".bar-options");
-    gaps[name] = last.x - (after.x + after.width);
+    gaps[name] = beside.x - (after.x + after.width);
+    expect(last.x - (beside.x + beside.width), name).toBeCloseTo(gaps[name], 0);
   }
   for (const gap of Object.values(gaps)) expect(gap).toBeCloseTo(gaps.time!, 0);
   expect(gaps.time).toBeGreaterThan(0);
 
   // Vim has fewer skills, which stay centered too.
   await page.getByRole("radio", { name: "vim", exact: true }).click();
-  await expect(bar(page).locator(".bar-category")).toHaveCount(7);
+  await expect(bar(page).locator(".bar-categories .bar-category")).toHaveCount(
+    7,
+  );
   const fewer = await box(".bar-categories");
   expect(fewer.width).toBeLessThan(skills.width);
   expect(fewer.x + fewer.width / 2).toBeCloseTo(middle, 0);
@@ -445,3 +451,71 @@ for (const [width, height] of [
     }
   });
 }
+
+test("a worker that does not load is told, and a restart tries again", async ({
+  page,
+}) => {
+  let broken = true;
+  await page.route(/worker[^/]*\.js/, (route) =>
+    broken ? route.abort() : route.continue(),
+  );
+  await presetSettings(page, {});
+  await page.goto("/");
+  await expect(page.getByTestId("notice")).toHaveText(
+    "something went wrong making tasks. alt+r tries again",
+  );
+  broken = false;
+  await press(page, "Alt+r");
+  await waitForReady(page);
+  await solveTask(page);
+});
+
+/** Makes the worker answer that no task can be made after its first `count`. */
+async function failAfter(page: Page, count: number): Promise<void> {
+  await page.addInitScript((most) => {
+    const RealWorker = window.Worker;
+    window.Worker = class extends RealWorker {
+      private made = 0;
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", (event: MessageEvent) => {
+          const message = event.data as { type: string; session: number };
+          if (message.type !== "tasks") return;
+          if (++this.made <= most) return;
+          event.stopImmediatePropagation();
+          if (this.made > most + 1) return;
+          const data = {
+            type: "error",
+            session: message.session,
+            noTask: true,
+            message: "",
+          };
+          this.dispatchEvent(new MessageEvent("message", { data }));
+        });
+      }
+    };
+  }, count);
+}
+
+test("a task that cannot be made is told only once it is reached", async ({
+  page,
+}) => {
+  await failAfter(page, 2);
+  await open(page);
+  await solveTask(page);
+  await expect(page.getByTestId("hint-step").first()).toBeVisible();
+  await expect(page.getByTestId("notice")).toHaveCount(0);
+  await press(page, ...(await hintKeys(page)));
+  await expect(page.getByTestId("notice")).toBeVisible();
+});
+
+test("a finished test keeps its results when a later task cannot be made", async ({
+  page,
+}) => {
+  await failAfter(page, 2);
+  await presetSettings(page, { test: { mode: "time", seconds: 15 } });
+  await open(page);
+  await solveTask(page);
+  await expect(page.getByTestId("results")).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId("notice")).toHaveCount(0);
+});

@@ -132,7 +132,7 @@ test("the flavor toggle switches to Vim, which has no Neovim skills", async ({
 }) => {
   await presetSettings(page, { groups: ["basic-movement", "commenting"] });
   await open(page);
-  const categories = page.locator(".bar-category");
+  const categories = page.locator(".bar-categories .bar-category");
   await expect(categories.filter({ hasText: /^neovim$/ })).toHaveCount(1);
   const toggle = page.getByTestId("flavor-toggle");
   await toggle.getByRole("radio", { name: "vim", exact: true }).click();
