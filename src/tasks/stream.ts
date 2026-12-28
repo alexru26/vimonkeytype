@@ -152,7 +152,7 @@ function solversFor(
   const key = `${flavor}:${[...usable].sort().join(",")}`;
   if (shared?.key !== key)
     shared = { key, solvers: new Map(), movers: new Map() };
-  const options = practiceOptions(flavor, language);
+  const options = practiceOptions(flavor, language, usable);
   // Texts of languages that comment alike share solvers.
   const found = shared.solvers.get(options.commentstring);
   if (found) return found;

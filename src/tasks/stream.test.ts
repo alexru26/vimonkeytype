@@ -36,7 +36,8 @@ function playTask(
   hint = task.hint,
 ): { state: EditorState; visited: number } {
   const allowed = allowedCommands(groups);
-  const options = practiceOptions("neovim", snippetLanguage(task.snippetId));
+  const language = snippetLanguage(task.snippetId);
+  const options = practiceOptions("neovim", language, groups);
   let state = createState(task.lines, from, options, from.topline);
   if (task.kind === "select" && task.from) {
     state = withSelection(state, task.from);

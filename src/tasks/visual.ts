@@ -41,6 +41,8 @@ import {
 import {
   MAKE_RUNS,
   MAX_EDIT_KEYS,
+  hasTags,
+  isBalanced,
   isMovement,
   typedText,
   type EditCandidate,
@@ -109,7 +111,8 @@ type Operation =
   | "move"
   | "insert"
   | "append"
-  | "append-end";
+  | "append-end"
+  | "surround";
 
 /** Commands that work on whole lines whatever part of them is selected. */
 const ON_LINES = new Set<Operation>(["indent", "join"]);
@@ -417,6 +420,7 @@ export class VisualMaker {
     if (this.allows("c")) out.push("change");
     if (this.allows("gu")) out.push("case");
     if (this.allows("<C-a>") && mode !== "visual") out.push("increment");
+    if (this.allows("v_S")) out.push("surround");
     if (this.allows("y") && lines) {
       out.push("copy");
       if (this.allows("d")) out.push("move");
@@ -536,6 +540,21 @@ export class VisualMaker {
       const region = this.region(lines, start, "visual-line");
       return region && { ...region, mode };
     }
+    if (operation === "surround" && mode !== "visual-block") {
+      const region = this.region(lines, start, mode);
+      if (!region) return null;
+      if (mode === "visual") {
+        const rows = selectionRows(lines, region, PRACTICE_OPTIONS.tabstop);
+        const text = [...rows].map(([line, { from, to }]) =>
+          (lines[line] ?? "").slice(from, to),
+        );
+        return isBalanced(text.join("\n")) ? region : null;
+      }
+      // The new lines are not indented, so neither is the text.
+      const { top, bottom } = selectedLines(region);
+      const flat = [top, bottom].every((n) => /^\S/.test(lines[n] ?? ""));
+      return flat ? region : null;
+    }
     if (mode !== "visual-block") return this.region(lines, start, mode, true);
     const count = pickWeighted(this.random, BLOCK_LINES);
     const top = this.lineNear(lines, start.line);
@@ -571,6 +590,7 @@ export class VisualMaker {
     operation: Operation,
   ): Key[][] | null {
     const typed = (text: readonly Key[]): Key[] => [...text, "<Esc>"];
+    const lineMode = region.mode === "visual-line";
     switch (operation) {
       case "delete":
       case "move":
@@ -611,6 +631,15 @@ export class VisualMaker {
         return [
           roll < 0.5 ? [String(2 + Math.floor(roll * 12)), command] : [command],
         ];
+      }
+      case "surround": {
+        const tags = hasTags(snippet);
+        const key =
+          tags && this.random() < 0.6
+            ? "t"
+            : pick(this.random, [")", "}", "]", ...(lineMode ? [] : ['"'])]);
+        const name = key === "t" ? pick(this.random, ["b", "p", "div"]) : "";
+        return [["S", key, ...(key === "t" ? [...name, "<CR>"] : [])]];
       }
       case "insert":
         return [["I"], typed(this.insertText(snippet, PREFIXES))];

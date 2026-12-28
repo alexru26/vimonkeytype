@@ -32,11 +32,13 @@ import type { MoveTask, TaskStart } from "./task";
 
 /**
  * The practice editor's options: the flavor's, indenting with four spaces,
- * and commenting as the text's language does.
+ * and commenting as the text's language does. It has nvim-surround only when
+ * surrounds are practiced, as the plugin takes over keys such as Visual `S`.
  */
 export function practiceOptions(
   flavor: Flavor = "neovim",
   language = "",
+  groups: readonly GroupId[] = [],
 ): EditorOptions {
   return flavorOptions({
     flavor,
@@ -44,6 +46,7 @@ export function practiceOptions(
     shiftwidth: 4,
     expandtab: true,
     commentstring: commentstring(language),
+    surround: flavor === "neovim" && groups.includes("surround"),
   });
 }
 
@@ -78,6 +81,8 @@ function suits(groupId: GroupId, snippet: Snippet): boolean {
       return f.brackets;
     case "quote-objects":
       return f.quotes;
+    case "surround":
+      return f.quotes || f.brackets;
     case "tag-objects":
       return f.tags;
     case "increment":

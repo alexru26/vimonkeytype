@@ -5,7 +5,7 @@
  * from the start to that text, which is the hint. The draft is only a way
  * to pick a target: the solver often finds a shorter way there.
  */
-import type { Snippet } from "@/content/corpus";
+import { features, type Snippet } from "@/content/corpus";
 import {
   COMMANDS,
   GROUPS,
@@ -55,6 +55,7 @@ export const OPERATOR_GROUPS: readonly GroupId[] = [
   "yank-put",
   "case-operators",
   "indent",
+  "surround",
 ];
 /** Operator groups whose changes `.` can repeat: all but yanking. */
 const CHANGING_GROUPS = OPERATOR_GROUPS.filter((g) => g !== "yank-put");
@@ -208,12 +209,120 @@ const OBJECT_LINES: Partial<Record<GroupId, RegExp>> = {
   "quote-objects": /(["'`])[^"'`]*\1/,
   "bracket-objects": /[([{<][^)\]}>]*[)\]}>]/,
   "tag-objects": /<([A-Za-z][\w-]*)[^<>]*>.*<\/\1>/,
+  surround: /(["'`])[^"'`]+\1|(?<!\w)\([^()]+\)|\[[^[\]]+\]|\{[^{}]+\}/,
 };
+
+/** Keys that delete a surround, and what a text needs for them. */
+const REMOVED: readonly { key: Key; in?: "code" | "tags" | "no-tags" }[] = [
+  { key: ")" },
+  { key: "]" },
+  { key: "}" },
+  { key: ">", in: "no-tags" },
+  { key: '"' },
+  { key: "'" },
+  { key: "`" },
+  { key: "f", in: "code" },
+  { key: "t", in: "tags" },
+];
+/** New surrounds: mostly closing brackets, which add no blanks. */
+const ADDED_IN_CODE = new Map<Key, number>([
+  [")", 8],
+  ["]", 4],
+  ["}", 4],
+  ['"', 6],
+  ["'", 4],
+  ["`", 3],
+  ["(", 1],
+  ["{", 2],
+  ["f", 4],
+]);
+const ADDED_IN_PROSE = new Map<Key, number>([
+  [")", 6],
+  ["]", 3],
+  ['"', 6],
+  ["'", 3],
+  ["*", 3],
+  ["_", 3],
+]);
+const ADDED_IN_TAGS = new Map<Key, number>([...ADDED_IN_CODE, ["t", 20]]);
+const TAG_NAMES = ["b", "p", "em", "li", "div", "span"] as const;
+const FUNCTION_NAMES = ["log", "len", "max", "str", "load", "wrap"] as const;
+/** Motions whose text on one line is worth surrounding. */
+const SURROUND_MOTIONS = new Set<string>(
+  "w e b W E B $ ^ 0 g_ f F t T %".split(" "),
+);
+/** The most lines between the two sides of a surround to delete or change. */
+const SURROUND_LINES = 5;
+/** Tries at keys for one surround, which cost no solving. */
+const SURROUND_TRIES = 12;
 
 /** Motions that need a following character. */
 const CHAR_MOTIONS = new Set<string>(["f", "F", "t", "T"]);
 /** Motions that depend on an earlier search. */
 const REPEAT_MOTIONS = new Set<string>([";", ","]);
+
+/**
+ * What a pair on one line looks like, for keys that are also other signs and
+ * for brackets that would be needed after a name.
+ */
+const PAIRED: Readonly<Record<Key, RegExp>> = {
+  ")": /(?<![\w.>\])])\([^()]*\)/g,
+  "]": /(?<![\w.>\])])\[[^[\]]*\]/g,
+  ">": /<[\w\s,.[\]:/@]+>/g,
+  '"': /"[^"]*"/g,
+  "`": /`[^`]*`/g,
+  // Not an apostrophe.
+  "'": /(?<!\w)'[^']*'(?!\w)/g,
+};
+
+/**
+ * Whether deleting the surround of `key` turned `before` into `after` by
+ * taking a string or a name in angle brackets out of its delimiters, not
+ * the text between two of them.
+ */
+function isPaired(before: string, after: string, key: Key): boolean {
+  const pairs = before.matchAll(PAIRED[key] ?? /$^/g);
+  return [...pairs].some(
+    ({ 0: whole, index }) =>
+      after ===
+      before.slice(0, index) +
+        whole.slice(1, -1) +
+        before.slice(index + whole.length),
+  );
+}
+
+/**
+ * Whether the text a `ys` waits to surround, on one line, has words and none
+ * of them cut, and both or neither of every pair of brackets and quotes.
+ */
+function isWhole({ lines, surround }: EditorState): boolean {
+  const { first, last } = surround.prompt ?? {};
+  if (!first || !last) return false;
+  if (first.line !== last.line || first.col > last.col) return false;
+  const line = lines[first.line] ?? "";
+  const cuts = (col: number) => /^\w\w$/.test(line.slice(col - 1, col + 1));
+  if (cuts(first.col) || cuts(last.col + 1)) return false;
+  const text = line.slice(first.col, last.col + 1);
+  return /\w/.test(text) && isBalanced(text);
+}
+
+/** Whether brackets nest in `text` and quotes, but apostrophes, are paired. */
+export function isBalanced(text: string): boolean {
+  let left = text.replace(/=>|->|\w'(?=\w)/g, "");
+  for (const quote of ['"', "'", "`"])
+    if (left.split(quote).length % 2 === 0) return false;
+  left = left.replace(/[^()[\]{}]/g, "");
+  for (let before = ""; before !== left;) {
+    before = left;
+    left = left.replace(/\(\)|\[\]|\{\}/g, "");
+  }
+  return left === "";
+}
+
+/** Whether a text is markup, where surrounds are mostly tags. */
+export function hasTags(snippet: Snippet): boolean {
+  return features(snippet.lines).tags;
+}
 
 function keysOf(command: string): Key[] {
   if (command.startsWith("<") && command.length > 1) return [command];
@@ -367,6 +476,8 @@ export class EditMaker {
         return this.putDraft(reach, at, this.takeKeys(at));
       case "dot-repeat":
         return this.repeatDraft(snippet, reach, at);
+      case "surround":
+        return single(this.surroundKeys(snippet, at));
       default:
         if (group(focus).category === "text-objects") {
           return this.objectDraft(snippet, focus, reach, at);
@@ -423,9 +534,13 @@ export class EditMaker {
    * A selected motion as keys, with a count now and then; `f`-style ones
    * get a character from the line. Null when no motion is selected.
    */
-  private motionKeys(state: EditorState, operand: boolean): Key[] | null {
-    if (this.motions.length === 0) return null;
-    const motion = pick(this.random, this.motions);
+  private motionKeys(
+    state: EditorState,
+    operand: boolean,
+    motions = this.motions,
+  ): Key[] | null {
+    if (motions.length === 0) return null;
+    const motion = pick(this.random, motions);
     const count = operand ? 1 : this.count();
     if (CHAR_MOTIONS.has(motion)) {
       const line = state.lines[state.cursor.line] ?? "";
@@ -540,13 +655,18 @@ export class EditMaker {
     reach: Key[],
     state: EditorState,
   ): Draft | null {
-    const op = this.pickOf([...this.operators, "y"]);
+    const op = this.pickOf([...this.operators, "y", "ys"]);
     const objects = TEXT_OBJECTS.filter(
       (o) => COMMANDS[o].group === focus && this.allowed.has(o),
     );
     if (!op || objects.length === 0) return null;
     const keys = [...keysOf(op), ...keysOf(pick(this.random, objects))];
     if (op === "y") return this.putDraft(reach, state, keys);
+    if (op === "ys") {
+      if (!isWhole(typeKeys(state, keys))) return null;
+      const all = [...reach, ...keys, ...this.addedKeys(snippet)];
+      return { keys: all, shape: "single", edits: 1 };
+    }
     const edit = op === "c" ? [...keys, ...this.typed(snippet), "<Esc>"] : keys;
     return { keys: [...reach, ...edit], shape: "single", edits: 1 };
   }
@@ -581,9 +701,12 @@ export class EditMaker {
     reach: Key[],
     state: EditorState,
   ): Draft | null {
-    const op = this.pickOf(this.operators);
+    const op = this.pickOf([...this.operators, "ys"]);
     if (!op) return null;
-    const change = this.operatorKeys(state, op);
+    const change =
+      op === "ys"
+        ? this.surroundKeys(snippet, state)
+        : this.operatorKeys(state, op);
     if (!change) return null;
     const first =
       op === "c" ? [...change, ...this.typed(snippet, 4), "<Esc>"] : change;
@@ -603,6 +726,94 @@ export class EditMaker {
       at = next;
     }
     return { keys, shape: "repeat", edits };
+  }
+
+  /** Adding, changing or deleting a surround where the cursor is. */
+  private surroundKeys(snippet: Snippet, state: EditorState): Key[] | null {
+    const roll = this.random();
+    const add = () => this.addKeys(snippet, state);
+    const remove = (changes: boolean) => () => {
+      const found = this.removable(snippet, state);
+      if (found.length === 0) return null;
+      const key = pick(this.random, found);
+      if (!changes) return ["d", "s", key];
+      const added = this.addedKeys(snippet, key);
+      return key === added[0] ? null : ["c", "s", key, ...added];
+    };
+    const makers =
+      roll < 0.45
+        ? [add]
+        : [remove(roll < 0.75), remove(true), remove(false), add];
+    for (const make of makers) {
+      const keys = make();
+      if (keys) return keys;
+    }
+    return null;
+  }
+
+  /** The keys whose surround around or near the cursor can go. */
+  private removable(snippet: Snippet, state: EditorState): Key[] {
+    const tags = hasTags(snippet);
+    return REMOVED.filter(({ key, in: where }) => {
+      if (where === "code" && (snippet.kind !== "code" || tags)) return false;
+      if (where === "tags" && !tags) return false;
+      if (where === "no-tags" && tags) return false;
+      const { lines } = typeKeys(state, ["d", "s", key]);
+      if (lines.length !== state.lines.length) return false;
+      const changed = lines.flatMap((line, row) =>
+        line === state.lines[row] ? [] : [row],
+      );
+      const [first] = changed;
+      const last = changed.at(-1);
+      return (
+        first !== undefined &&
+        last !== undefined &&
+        last - first <= SURROUND_LINES &&
+        // A line of its own for a bracket would be left blank.
+        changed.every((row) => (lines[row] ?? "").trim() !== "") &&
+        (key in PAIRED
+          ? isPaired(state.lines[first] ?? "", lines[first] ?? "", key)
+          : true)
+      );
+    }).map(({ key }) => key);
+  }
+
+  /** `ys` around some words, without cutting one in two. */
+  private addKeys(snippet: Snippet, state: EditorState): Key[] | null {
+    const objects = TEXT_OBJECTS.filter(
+      (o) => this.allowed.has(o) && hintable(o) && o !== "ip" && o !== "ap",
+    );
+    const motions = this.motions.filter((m) => SURROUND_MOTIONS.has(m));
+    const operand = (): Key[] => {
+      const roll = this.random();
+      if (objects.length > 0 && roll < (motions.length > 0 ? 0.5 : 0.8))
+        return keysOf(pick(this.random, objects));
+      if (motions.length === 0 || roll > 0.88) return ["s"];
+      return this.motionKeys(state, true, motions) ?? ["s"];
+    };
+    for (let n = 0; n < SURROUND_TRIES; n++) {
+      const keys: Key[] = ["y", "s", ...operand()];
+      if (isWhole(typeKeys(state, keys)))
+        return [...keys, ...this.addedKeys(snippet)];
+    }
+    return null;
+  }
+
+  /** The keys that say what to surround with, in place of `old` if given. */
+  private addedKeys(snippet: Snippet, old?: Key): Key[] {
+    const tags = hasTags(snippet);
+    const weights =
+      snippet.kind !== "code"
+        ? ADDED_IN_PROSE
+        : tags
+          ? ADDED_IN_TAGS
+          : ADDED_IN_CODE;
+    const letter = old === "t" || old === "f" ? old : null;
+    const key = letter ?? pickWeighted(this.random, weights);
+    if (key !== "t" && key !== "f") return [key];
+    const name = pick(this.random, key === "t" ? TAG_NAMES : FUNCTION_NAMES);
+    // Changing a tag or a call asks for the name at once.
+    return [...(letter ? [] : [key]), ...Array.from(name), "<CR>"];
   }
 
   private typed(snippet: Snippet, most?: number): Key[] {
