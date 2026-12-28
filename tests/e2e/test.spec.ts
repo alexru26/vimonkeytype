@@ -339,9 +339,10 @@ test("the test bar stays balanced whatever is chosen", async ({ page }) => {
   const middle = page.viewportSize()!.width / 2;
   const box = async (selector: string) =>
     (await bar(page).locator(selector).boundingBox())!;
-  const hints = bar(page)
-    .getByRole("button", { name: "hints", exact: true })
-    .locator("..");
+  const pill = (name: string) =>
+    bar(page).getByRole("button", { name, exact: true }).locator("..");
+  const hints = pill("hints");
+  const texts = pill("texts");
   const skills = await box(".bar-categories");
   expect(skills.x + skills.width / 2).toBeCloseTo(middle, 0);
   const gaps: Record<string, number> = {};
@@ -358,22 +359,27 @@ test("the test bar stays balanced whatever is chosen", async ({ page }) => {
       )
       .toBe(true);
     const modes = await box(".bar-modes");
-    const last = (await hints.boundingBox())!;
+    const beside = (await hints.boundingBox())!;
+    const last = (await texts.boundingBox())!;
     // The settings are centered as a whole, in one row above the skills.
     expect((modes.x + last.x + last.width) / 2, name).toBeCloseTo(middle, 0);
     expect(last.y).toBeCloseTo(modes.y, 0);
     expect(modes.y + modes.height).toBeLessThan(skills.y);
     expect(await box(".bar-categories")).toEqual(skills);
-    // Hints follows whatever options show, or the types when there are none.
+    // Hints follows whatever options show, or the types when there are none,
+    // and texts follows hints.
     const after = name === "unlimited" ? modes : await box(".bar-options");
-    gaps[name] = last.x - (after.x + after.width);
+    gaps[name] = beside.x - (after.x + after.width);
+    expect(last.x - (beside.x + beside.width), name).toBeCloseTo(gaps[name], 0);
   }
   for (const gap of Object.values(gaps)) expect(gap).toBeCloseTo(gaps.time!, 0);
   expect(gaps.time).toBeGreaterThan(0);
 
   // Vim has fewer skills, which stay centered too.
   await page.getByRole("radio", { name: "vim", exact: true }).click();
-  await expect(bar(page).locator(".bar-category")).toHaveCount(7);
+  await expect(bar(page).locator(".bar-categories .bar-category")).toHaveCount(
+    7,
+  );
   const fewer = await box(".bar-categories");
   expect(fewer.width).toBeLessThan(skills.width);
   expect(fewer.x + fewer.width / 2).toBeCloseTo(middle, 0);
