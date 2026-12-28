@@ -14,6 +14,16 @@ export interface Cell {
 
 const CONTROL = /^[\x00-\x1f\x7f]$/;
 
+/** A control character as Neovim shows it, such as `^A`. */
+function caret(ch: string): string {
+  return `^${String.fromCharCode((ch.charCodeAt(0) + 0x40) % 0x80)}`;
+}
+
+/** `text` on the command line, with its control characters made visible. */
+export function printable(text: string): string {
+  return Array.from(text, (ch) => (CONTROL.test(ch) ? caret(ch) : ch)).join("");
+}
+
 /** Splits a line into cells the way Neovim draws it. */
 export function layoutLine(line: string, tabstop: number): Cell[] {
   const cells: Cell[] = [];
@@ -25,8 +35,7 @@ export function layoutLine(line: string, tabstop: number): Cell[] {
     const tab = ch === "\t";
     let text = ch;
     if (tab) text = " ".repeat(width);
-    else if (CONTROL.test(ch))
-      text = `^${String.fromCharCode((ch.charCodeAt(0) + 0x40) % 0x80)}`;
+    else if (CONTROL.test(ch)) text = caret(ch);
     cells.push({ col, text, width, tab });
     vcol += width;
     col = next;

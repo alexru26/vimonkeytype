@@ -47,7 +47,7 @@ export function setMark(editor: Editor, name: string): boolean {
  * set, "unknown" for a name that is no mark. `{`, `}`, `(` and `)` are
  * where those motions would go, without setting the jump mark.
  */
-function markPosition(
+export function markPosition(
   editor: Editor,
   name: string,
 ): Position | null | "unknown" {

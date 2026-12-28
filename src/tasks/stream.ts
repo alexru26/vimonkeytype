@@ -3,8 +3,8 @@
  * groups, one group's turn after another. Movement groups make move tasks,
  * except that marks make round trips; the visual groups make select tasks and
  * edits made through a selection; and the others make edit tasks, with makers
- * of their own for registers and macros. Edits change the text the following
- * tasks work on. The text switches every few tasks.
+ * of their own for registers, macros and ex commands. Edits change the text
+ * the following tasks work on. The text switches every few tasks.
  *
  * Each task starts where the last one's hint ends, so the stream can run
  * ahead of the person typing.
@@ -25,6 +25,7 @@ import {
   moveStep,
   type EditPlan,
 } from "@/solver/edit";
+import { ExPlanner } from "@/solver/ex";
 import {
   movementCommands,
   placedCursor,
@@ -59,6 +60,7 @@ import {
   type TaskStart,
   type TripTask,
 } from "./task";
+import { ExMaker, MAX_EX_KEYS, planned } from "./ex";
 import { MacroMaker } from "./macro";
 import { RegisterMaker } from "./registers";
 import { TripMaker, addLeg, type Leg } from "./trip";
@@ -175,6 +177,7 @@ interface Makers {
   readonly macros: MacroMaker;
   /** Named register and insert-mode put tasks. */
   readonly registers: RegisterMaker;
+  readonly ex: ExMaker;
 }
 
 /** Makes one task at a place, trying the groups in turn order. */
@@ -210,6 +213,7 @@ class TaskMaker {
         trips: new TripMaker(allowed, selections.options, this.random),
         macros: new MacroMaker(allowed, edits, this.random),
         registers: new RegisterMaker(allowed, edits, this.random),
+        ex: new ExMaker(allowed, edits, this.random),
       };
       this.makers.set(key, makers);
     }
@@ -244,7 +248,9 @@ class TaskMaker {
             ? () => makers.registers.registers(lines, cursor)
             : focus === "insert-put"
               ? () => makers.registers.insertPut(snippet, lines, cursor)
-              : null;
+              : group(focus).category === "ex"
+                ? () => makers.ex.make(snippet, lines, cursor, focus)
+                : null;
       if (built) {
         const task = built();
         if (task) return { ...common, ...task };
@@ -369,6 +375,18 @@ export function resolveTask(
       groups: [...new Set(plan.steps.map((s) => s.group))],
       end: task.target,
     };
+  }
+  if (task.kind === "edit" && task.ex) {
+    const allowed = allowedCommands(flavorGroups(groups, flavor));
+    const plan = new ExPlanner(allowed, edits).solve(
+      task.lines,
+      cursor,
+      task.ex.ways,
+      task.target,
+      // Far from the lines, their addresses take a few keys more.
+      MAX_EX_KEYS + MAX_KEYS,
+    );
+    return plan && planned(plan);
   }
   if (task.kind === "edit" && task.fixed) {
     // A built hint: the way to where its built part starts, then that.

@@ -9,12 +9,14 @@ import {
   type EditorState,
   type LineMatches,
   type Mode,
+  type Position,
   type SelectedRow,
   type Selection,
+  type SubstitutePreview,
   type VisualMode,
 } from "@/vim";
 import { BREAK, type LineDiff, type TextDiff } from "./diffView";
-import { layoutLine, lineNumber, ruler, type Cell } from "./layout";
+import { layoutLine, lineNumber, printable, ruler, type Cell } from "./layout";
 
 const MODE_NAMES: Record<Mode, string> = {
   normal: "NORMAL",
@@ -76,9 +78,9 @@ interface Highlight {
   readonly region: boolean;
   /** Part of the live selection. */
   readonly selected: boolean;
-  /** Part of a match 'hlsearch' shows. */
+  /** Part of a match 'hlsearch' shows, or of a `:s` preview. */
   readonly search: boolean;
-  /** Part of the match 'incsearch' shows while a search is typed. */
+  /** Part of the match 'incsearch' shows while a pattern is typed. */
   readonly current: boolean;
 }
 
@@ -393,7 +395,7 @@ function regionTag(mode: VisualMode, purpose: RegionToSelect["purpose"]) {
 }
 
 /**
- * The match 'incsearch' shows while a search is typed, by line, and the
+ * The match 'incsearch' shows while a pattern is typed, by line, and the
  * window that shows it; nulls otherwise.
  */
 function typedMatch(state: EditorState): {
@@ -403,14 +405,30 @@ function typedMatch(state: EditorState): {
   const match = incsearch(state);
   if (!match) return null;
   const rows = new Map<number, LineMatches>();
-  const { start, end } = match;
+  addSpan(rows, state.lines, match.start, match.end);
+  return { rows, topline: match.topline };
+}
+
+/** Adds the text from `start` up to `end` to the matches of its lines. */
+function addSpan(
+  rows: Map<number, LineMatches>,
+  lines: readonly string[],
+  start: Position,
+  end: Position,
+): void {
   for (let line = start.line; line <= end.line; line++) {
     const from = line === start.line ? start.col : 0;
-    const to =
-      line === end.line ? end.col : (state.lines[line] ?? "").length + 1;
-    if (to > from) rows.set(line, [[from, to]]);
+    const to = line === end.line ? end.col : (lines[line] ?? "").length + 1;
+    if (to > from) rows.set(line, [...(rows.get(line) ?? []), [from, to]]);
   }
-  return { rows, topline: match.topline };
+}
+
+/** What a `:s` being typed puts in, by line. */
+function previewRows(preview: SubstitutePreview): Map<number, LineMatches> {
+  const rows = new Map<number, LineMatches>();
+  for (const { start, end } of preview.changed)
+    addSpan(rows, preview.lines, start, end);
+  return rows;
 }
 
 /**
@@ -449,14 +467,17 @@ function Message({ text }: { text: string }) {
  * Neovim window it shows `height` rows from the first line in the window,
  * and rows past the end of the text show `~`, so the editor keeps its size
  * from text to text. Lines to add take the place of `~` rows, and once those
- * run out the editor grows rather than hide text. While a search is typed,
- * the statusline shows it.
+ * run out the editor grows rather than hide text. While a search or an ex
+ * command is typed, the statusline shows it, and the text shows what a `:s`
+ * would make of it.
  */
 export function Buffer({
   state,
   focused,
   marks,
   region,
+  exCommand,
+  preview,
   diff,
   textId,
   flash = 0,
@@ -466,14 +487,19 @@ export function Buffer({
   marks?: Marks;
   /** The region the task asks to select. */
   region?: RegionToSelect | null;
-  /** How the text differs from an edit task's target. */
+  /** The ex command the task asks to use, such as `:s`. */
+  exCommand?: string | undefined;
+  /** What the `:s` being typed would do, shown in place of the text. */
+  preview?: SubstitutePreview | null;
+  /** How the text shown differs from an edit task's target. */
   diff?: TextDiff;
   /** Names the text; a new one fades in. */
   textId?: string;
   /** Changes on each mistake, which flashes the editor. */
   flash?: number;
 }) {
-  const { lines, cursor, mode, cmdline, recording } = state;
+  const { cursor, mode, cmdline, recording } = state;
+  const lines = preview?.lines ?? state.lines;
   const byLine = new Map<number, Map<number, Mark>>();
   for (const [key, mark] of marks ?? []) {
     const [line = 0, col = 0] = key.split(":").map(Number);
@@ -490,11 +516,13 @@ export function Buffer({
   const gutter = `${Math.max(3, String(lines.length).length) + 1}ch`;
   const current = lines[cursor.line] ?? "";
   const { height } = state.options;
-  // While a search is typed the window shows its match, as in Neovim.
-  const typed = cmdline ? typedMatch(state) : null;
-  const top = typed?.topline ?? state.view.topline;
+  // While a pattern is typed the window shows its match, as in Neovim.
+  const typed = cmdline && !preview ? typedMatch(state) : null;
+  const top = preview?.topline ?? typed?.topline ?? state.view.topline;
   const shown = lines.slice(top, top + height);
-  const search = searchHighlights(state, top, top + height - 1);
+  const search = preview
+    ? previewRows(preview)
+    : searchHighlights(state, top, top + height - 1);
   // New lines show next to either of the lines they go between.
   const addedAt = (line: number) => diff?.added.get(line) ?? [];
   const bottom = top + shown.length;
@@ -592,7 +620,7 @@ export function Buffer({
         {cmdline && (
           <span className="cmdline" data-testid="cmdline">
             {cmdline.type}
-            {cmdline.text}
+            {printable(cmdline.text)}
             <span className="cmdline-cursor" aria-hidden="true">
               {" "}
             </span>
@@ -606,6 +634,11 @@ export function Buffer({
         {region && !cmdline && (
           <span className="region-tag" data-testid="region-tag">
             {regionTag(region.selection.mode, region.purpose)}
+          </span>
+        )}
+        {exCommand && !cmdline && (
+          <span className="region-tag" data-testid="region-tag">
+            edit with {exCommand}
           </span>
         )}
         {state.message && !cmdline && <Message text={state.message} />}

@@ -11,6 +11,7 @@
 import { snippetLanguage } from "@/content/snippets";
 import type { GroupId } from "@/skills/catalog";
 import type { PlanShape, PlanStep } from "@/solver/edit";
+import type { ExName, ExWay } from "@/solver/ex";
 import type { SelectionGoal, VisualChange } from "@/solver/selection";
 import { sameLines } from "@/solver/diff";
 import {
@@ -37,7 +38,10 @@ interface TaskBase {
   readonly start: Position;
   /** The first line in the window at the start, which `H` and `L` go by. */
   readonly topline: number;
-  /** The fewest-keystroke solution, shown as the hint. */
+  /**
+   * The fewest-keystroke solution, shown as the hint. For an ex task it is
+   * the shortest with its command, even when other keys are fewer.
+   */
   readonly hint: readonly PlanStep[];
   readonly optimal: number;
   /** The groups the hint uses, for the per-skill breakdown. */
@@ -82,12 +86,22 @@ export interface EditTask extends TaskBase {
    * the edit solver cannot search, such as a macro.
    */
   readonly shape: PlanShape | "fixed";
-  /** The built part of a "fixed" task's hint. */
+  /** The built part of a "fixed" task's hint, unless `ex` gives the ways. */
   readonly fixed?: FixedHint;
   /** For a repeat task, how many times the change is made. */
   readonly edits: number;
   /** The change to make through a selection, or null for any other way. */
   readonly visual: VisualChange | null;
+  /** The ex command to make the change with. */
+  readonly ex?: ExChange;
+}
+
+/** An edit to make with an ex command. */
+export interface ExChange {
+  /** The command the statusline names, such as `:s`. */
+  readonly command: ExName;
+  /** The ways to make the change with it, from any cursor. */
+  readonly ways: readonly ExWay[];
 }
 
 export type Task = MoveTask | TripTask | SelectTask | EditTask;

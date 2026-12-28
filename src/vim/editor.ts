@@ -21,6 +21,7 @@ import type {
   MacroState,
   Recording,
   SearchState,
+  SubstituteState,
   View,
   VisualMode,
   VisualState,
@@ -168,6 +169,7 @@ export class Editor {
   jumps: Jumps;
   view: MutableView;
   search: SearchState;
+  substitute: SubstituteState;
   cmdline: Cmdline | null;
   recording: Recording | null;
   macro: MacroState;
@@ -178,6 +180,20 @@ export class Editor {
   stuffedKeys = 0;
   /** How many `:normal` commands are running, one inside the other. */
   normalDepth = 0;
+  /** How many error messages were given (Neovim's `did_emsg`). */
+  errors = 0;
+  /**
+   * Neovim's `global_busy`: 0, or 1 while `:g` runs its command, and more
+   * once an error stops it.
+   */
+  globalBusy = 0;
+  /** The lines `:g` still has to visit, one flag for each line. */
+  globalLines: boolean[] | null = null;
+  /**
+   * How much `:s` replaced: matches and lines (Neovim's `sub_nsubs` and
+   * `sub_nlines`). `:g` adds up those of the commands it runs.
+   */
+  substituted = { matches: 0, lines: 0 };
   /** Neovim's `no_smartcase`, set while `*` and `#` search. */
   searchNoSmartcase = false;
   /**
@@ -197,8 +213,8 @@ export class Editor {
    */
   stuffQueue: Key[] = [];
   /**
-   * Keys of a register run with `@` (Neovim's typeahead buffer), run once
-   * no stuffed keys are left.
+   * Keys of a register run with `@`, or those `:norm` types (Neovim's
+   * typeahead buffer), run once no stuffed keys are left.
    */
   macroQueue: Key[] = [];
   /**
@@ -235,6 +251,7 @@ export class Editor {
     this.jumps = state.jumps;
     this.view = { ...state.view };
     this.search = state.search;
+    this.substitute = state.substitute;
     this.cmdline = state.cmdline;
     this.recording = state.recording;
     this.macro = state.macro;
@@ -263,6 +280,7 @@ export class Editor {
       jumps: this.jumps,
       view: { ...this.view },
       search: this.search,
+      substitute: this.substitute,
       cmdline: this.cmdline,
       recording: this.recording,
       macro: this.macro,
@@ -425,6 +443,8 @@ export class Editor {
    * mark and goes on the jumplist.
    */
   setPcmark(at: Position = this.cursor): void {
+    // `:g` sets it once, before the first command it runs.
+    if (this.globalBusy > 0) return;
     const pcmark = this.inBytes(at);
     let list = [...this.jumps.list, pcmark];
     if (list.length > JUMPLIST_SIZE) list = list.slice(1);
@@ -490,6 +510,42 @@ export class Editor {
     return this.jumps.list[at] ?? null;
   }
 
+  /**
+   * Puts `texts` in the place of `count` lines from line `at`, and nothing
+   * else. Returns the lines taken out. `:g` does not visit lines put in.
+   */
+  spliceLines(at: number, count: number, texts: readonly string[]): string[] {
+    this.globalLines?.splice(at, count, ...texts.map(() => false));
+    return this.lines.splice(at, count, ...texts);
+  }
+
+  /** Moves every mark to the line `to` gives for its line. */
+  mapMarks(to: (line: number) => number): void {
+    const move = ({ line, col }: Position): Position => ({
+      line: to(line),
+      col,
+    });
+    const maybe = (pos: Position | null) => (pos === null ? null : move(pos));
+    const last = this.visual.last;
+    if (last)
+      this.visual.last = {
+        ...last,
+        start: move(last.start),
+        end: move(last.end),
+      };
+    const marks: Record<string, Position> = {};
+    for (const [name, pos] of Object.entries(this.marks))
+      if (pos) marks[name] = move(pos);
+    this.marks = marks;
+    const { jumps } = this;
+    this.jumps = {
+      pcmark: maybe(jumps.pcmark),
+      prevPcmark: maybe(jumps.prevPcmark),
+      list: jumps.list.map(move),
+      index: jumps.index,
+    };
+  }
+
   /** Inserts lines before line `at` (Neovim's `ml_append` after `at - 1`). */
   insertLines(
     at: number,
@@ -497,7 +553,7 @@ export class Editor {
     marksFrom: number = at,
   ): void {
     if (texts.length === 0) return;
-    this.lines.splice(at, 0, ...texts);
+    this.spliceLines(at, 0, texts);
     this.emptyBuffer = false;
     this.adjustMarks(marksFrom, 0, texts.length);
     this.changedLine(at);
@@ -509,9 +565,9 @@ export class Editor {
    */
   deleteLines(at: number, count: number): void {
     if (count <= 0) return;
-    this.lines.splice(at, count);
+    this.spliceLines(at, count, []);
     if (this.lines.length === 0) {
-      this.lines.push("");
+      this.spliceLines(0, 0, [""]);
       this.emptyBuffer = true;
     }
     this.adjustMarks(at, count, 0);
@@ -529,6 +585,8 @@ export class Editor {
    */
   emsg(message: string): void {
     this.message = message;
+    this.errors++;
+    if (this.globalBusy > 0) this.globalBusy++;
     this.beepFlush();
   }
 
@@ -785,10 +843,16 @@ export function createState(
       wrow: 0,
     },
     search: {
-      pattern: null,
-      noSmartcase: false,
+      search: null,
+      substitute: null,
+      last: "search",
       offset: { dir: "/", line: false, end: false, off: 0 },
       noHlsearch: false,
+    },
+    substitute: {
+      replacement: null,
+      tilde: "",
+      flags: { all: false, error: true, count: false, ignoreCase: null },
     },
     cmdline: null,
     recording: null,

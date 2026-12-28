@@ -27,6 +27,7 @@ import type {
   VisualSize,
 } from "./state";
 import {
+  colForByte,
   byteLength,
   charAt,
   charWidth,
@@ -489,7 +490,7 @@ function truncateLine(editor: Editor, fixpos: boolean): void {
  * a linewise change kept the indent for insert mode to remove if nothing is
  * typed (Neovim's `did_ai`).
  */
-function opDelete(editor: Editor, oap: OpArg): boolean {
+export function opDelete(editor: Editor, oap: OpArg): boolean {
   if (editor.emptyBuffer) return false;
   if (oap.empty) {
     editor.uSaveCursor();
@@ -867,13 +868,22 @@ export function swapChars(editor: Editor, count: number): boolean {
  * `>` and `<`: Neovim's `op_shift` with `shift_line` or `shift_block`, no
  * 'shiftround', shifting by `amount` times 'shiftwidth'.
  */
-function opShift(editor: Editor, oap: OpArg, amount: number): void {
+export function opShift(
+  editor: Editor,
+  oap: OpArg,
+  amount: number,
+  cursorTop = true,
+): void {
   const { tabstop, shiftwidth, expandtab } = editor.options;
   const block = oap.motionType === "block";
   editor.uSave(oap.start.line, oap.end.line + 2);
+  let lastByte = editor.inBytes(editor.cursor).col;
   for (let line = oap.start.line; line <= oap.end.line; line++) {
     const text = editor.lines[line] ?? "";
-    if (text === "") continue;
+    if (text === "") {
+      lastByte = 0;
+      continue;
+    }
     if (block) {
       shiftBlock(editor, blockArea(oap), line, amount);
       continue;
@@ -883,7 +893,18 @@ function opShift(editor: Editor, oap: OpArg, amount: number): void {
     const shifted = oap.op === "<" ? Math.max(width - by, 0) : width + by;
     const updated =
       makeIndent(shifted, tabstop, expandtab) + text.slice(indentLength(text));
-    if (updated !== text) editor.setText(updated, line);
+    if (updated === text) continue;
+    editor.setText(updated, line);
+    lastByte = indentLength(updated);
+  }
+  if (!cursorTop) {
+    // `:>` leaves the cursor on the last line, in the column after the last
+    // indent it changed. That is past the end of a line of only blanks.
+    // A column further out becomes 0 (Neovim's `mb_adjust_cursor`).
+    const text = editor.lines[oap.end.line] ?? "";
+    const col = lastByte > byteLength(text) ? 0 : colForByte(text, lastByte);
+    editor.cursor = { line: oap.end.line, col };
+    return;
   }
   editor.cursor.line = oap.start.line;
   // After a block the cursor keeps its column, even on the end of a line that

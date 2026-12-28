@@ -362,12 +362,13 @@ kbd {
   background: var(--search);
 }
 
-.incsearch {
+.incsearch,
+.incsearch .deleted {
   color: var(--bg);
   background: var(--incsearch);
 }
 
-/* A search being typed, in the statusline where Neovim's command line is. */
+/* A search or an ex command being typed, in the statusline where Neovim's command line is. */
 .cmdline {
   color: var(--fg);
   white-space: pre;
@@ -724,6 +725,8 @@ kbd {
 
 .hint-step {
   display: inline-flex;
+  /* An ex command can be longer than a narrow screen. */
+  flex-wrap: wrap;
   gap: 0.2em;
 }
 

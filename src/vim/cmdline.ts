@@ -1,6 +1,6 @@
 /**
- * The command line a search pattern is typed on after `/` or `?`, ported
- * from Neovim's `ex_getln.c` (`command_line_execute`,
+ * The command line a search pattern is typed on after `/` or `?`, or an ex
+ * command after `:`, ported from Neovim's `ex_getln.c` (`command_line_execute`,
  * `command_line_handle_key`, `command_line_erase_chars`,
  * `command_line_insert_reg`, `cmdline_paste_reg`).
  *
@@ -11,6 +11,8 @@
 import type { Editor } from "./editor";
 import type { Key } from "./keys";
 import { putRegister, isRegisterChar } from "./registers";
+import { recordedText } from "./macro";
+import { lastPattern } from "./search";
 import type { Cmdline } from "./state";
 import { charClass, prevCol, nextCol } from "./text";
 
@@ -62,25 +64,32 @@ function deleteWord(text: string): string {
  * character the line would act on is escaped, so it lands as it is.
  */
 function registerText(editor: Editor, name: string): string | null {
-  if (name === "/") return editor.search.pattern;
+  if (name === "/") return lastPattern(editor)?.text ?? null;
   if (!isRegisterChar(name)) return null;
   const register = putRegister(editor, name);
   return register ? register.lines.join("\r") : null;
 }
 
-/** Opens the command line for `type`, with `command` waiting for it. */
+/**
+ * Opens the command line for `type`, with `command` waiting for it. `typed`
+ * is how many keys were typed for that so far, and `text` is on the line from
+ * the start (the range `:` gets from a count or a selection).
+ */
 export function openCmdline(
   editor: Editor,
-  type: "/" | "?",
+  type: Cmdline["type"],
   count: number,
   command: unknown,
+  typed: number,
+  text = "",
 ): void {
   editor.cmdline = {
     type,
-    text: "",
+    text,
     waiting: null,
     mode: editor.mode,
     count,
+    typed,
     command,
   };
   editor.mode = "cmdline";
@@ -100,13 +109,18 @@ export function cmdlineKey(editor: Editor, key: Key): CmdlineResult {
     text: string,
     waiting: Cmdline["waiting"] = null,
   ): CmdlineResult => {
-    editor.cmdline = { ...cmdline, text, waiting };
+    editor.cmdline = {
+      ...cmdline,
+      text,
+      waiting,
+      typed: cmdline.typed + 1,
+    };
     return OPEN;
   };
   const { text, waiting } = cmdline;
   if (waiting === "<C-v>") {
-    const ch = keyText(key);
-    return set(ch === null ? text : text + ch);
+    // Keys like `<Esc>` go on the line as they are, for `:norm`.
+    return set(text + recordedText([key]));
   }
   if (waiting === "<C-r>" && (key === "<C-r>" || key === "<C-o>"))
     return set(text, "<C-r><C-r>");
@@ -144,7 +158,7 @@ export function cmdlineKey(editor: Editor, key: Key): CmdlineResult {
       return set(text, key === "<C-r>" ? "<C-r>" : "<C-v>");
     default: {
       const ch = keyText(key);
-      return ch === null ? OPEN : set(text + ch);
+      return set(ch === null ? text : text + ch);
     }
   }
 }

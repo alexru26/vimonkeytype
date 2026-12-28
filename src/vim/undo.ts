@@ -51,17 +51,17 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
       }
     }
 
-    const saved = lines.splice(top, oldsize);
+    const saved = editor.spliceLines(top, oldsize, []);
     // Deleting every line leaves one empty line, which the first restored
     // line then replaces, as in Neovim.
     const emptyBuffer = lines.length === 0;
     if (emptyBuffer) {
-      lines.push("");
+      editor.spliceLines(0, 0, [""]);
       editor.emptyBuffer = true;
     }
     if (emptyBuffer && top === 0 && newsize > 0)
-      lines.splice(0, 1, ...uep.lines);
-    else lines.splice(top, 0, ...uep.lines);
+      editor.spliceLines(0, 1, uep.lines);
+    else editor.spliceLines(top, 0, uep.lines);
     if (newsize > 0) editor.emptyBuffer = false;
     editor.adjustMarks(top, oldsize, newsize);
     reversed.unshift({

@@ -165,9 +165,25 @@ export const INSERT_KEYS = [
 export const VISUAL_KEYS = ["v_o", "v_O", "v_I", "v_A"] as const;
 
 /**
+ * Ex commands, written `:<name>` with the shortest name in use. Typed on the
+ * command line that `:` opens, so a filter sees them once it is entered.
+ */
+export const EX_PARTS = [
+  ":s",
+  ":d",
+  ":m",
+  ":t",
+  ":>",
+  ":<",
+  ":g",
+  ":v",
+  ":norm",
+] as const;
+
+/**
  * Every command the engine knows, by the keys that run it: normal-mode
- * commands, text objects, and the insert-mode and Visual mode keys skills
- * cover.
+ * commands, text objects, the insert-mode and Visual mode keys skills cover,
+ * and ex commands.
  */
 export const NORMAL_COMMANDS = [
   ...MOTIONS,
@@ -206,6 +222,8 @@ export const NORMAL_COMMANDS = [
   "q",
   "@",
   "Q",
+  ":",
+  "&",
   // A register named before a command (`"a`), as skills see it.
   '"',
   ...SCROLL_COMMANDS,
@@ -214,6 +232,7 @@ export const NORMAL_COMMANDS = [
   ...TEXT_OBJECTS,
   ...INSERT_KEYS,
   ...VISUAL_KEYS,
+  ...EX_PARTS,
 ] as const;
 
 export type NormalCommand = (typeof NORMAL_COMMANDS)[number];
@@ -565,7 +584,7 @@ function cmdlineKeys(text: string): Key[] {
   return keys;
 }
 
-/** True for a command that opens the command line: `/` and `?`. */
+/** True for `/` and `?`, which open the command line for a pattern. */
 export function isSearchCommand(command: string): command is "/" | "?" {
   return command === "/" || command === "?";
 }
@@ -638,6 +657,7 @@ export type VisualCommand =
   | "q"
   | "@"
   | "Q"
+  | ":"
   | "<Esc>";
 
 export function isVisualOperation(
@@ -689,7 +709,7 @@ export function parseVisual(
       ...(char !== undefined && { char }),
     },
   });
-  if (first === "<Esc>") return complete(first);
+  if (first === "<Esc>" || first === ":") return complete(first);
   if (first === "q" || first === "Q") {
     const read = readCommand(keys, i, context);
     if (read === "incomplete") return { status: "incomplete" };
