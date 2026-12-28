@@ -4,16 +4,18 @@
  *
  * A solution is a few segments, each a movement (from the movement solver)
  * followed by one editing command: an operator with its motion or text
- * object, a small edit like `x` or `J`, a put, `.`, or an insert or Replace
- * command with the text typed before `<Esc>`. Segments are searched best
- * first (Dijkstra) over whole editor states, and every candidate runs in the
- * real engine, so a solution always does what it claims.
+ * object, a small edit like `x` or `J`, a put, a surround, `.`, or an insert
+ * or Replace command with the text typed before `<Esc>`. Segments are
+ * searched best first (Dijkstra) over whole editor states, and every
+ * candidate runs in the real engine, so a solution always does what it
+ * claims.
  *
  * Two rules keep the search small without losing the solutions tasks need.
  * A segment that changes the text but is not the last must bring it closer
  * to the target (edit distance), or keep the distance while moving text into
  * a register that a later put can use. And edits only start on the lines
- * around where the text still differs; only yanks may start anywhere.
+ * around where the text still differs; only yanks and surrounds may start
+ * anywhere.
  *
  * Ties between solutions of the same length go to the one with fewer
  * commands, then to the lower total preference rank, as for movement.
@@ -35,11 +37,12 @@ import {
   type EditorState,
   type Key,
   type NormalCommand,
+  type Position,
 } from "@/vim";
-import { Editor, createState } from "@/vim/editor";
-import { insertKey } from "@/vim/insert";
-import { normalKey, runStuffed } from "@/vim/normal";
-import type { Registers } from "@/vim/state";
+import { SURROUND_REPEAT } from "@/vim/commands";
+import { Editor, NO_SURROUND, createState } from "@/vim/editor";
+import { anyKey, runStuffed } from "@/vim/normal";
+import type { Registers, SurroundState } from "@/vim/state";
 import { TextCache } from "./cache";
 import {
   commonPrefix,
@@ -61,6 +64,12 @@ import {
   type CursorState,
   type MoveStep,
 } from "./movement";
+import {
+  placesAround,
+  surroundEdits,
+  type Around,
+  type SurroundEdit,
+} from "./surround";
 
 /** One command of a plan, as the keys that type it. */
 export interface PlanStep {
@@ -75,6 +84,8 @@ export interface EditState {
   readonly cursor: CursorState;
   readonly registers: Registers;
   readonly redo: readonly Key[] | null;
+  /** What `.` repeats when the last change was a surround. */
+  readonly surround: SurroundState;
 }
 
 export interface EditPlan {
@@ -131,6 +142,12 @@ function editLimit(limits: SolveLimits): number {
 const MAX_TYPED = 12;
 /** The most keys of `<BS>`, `<C-w>` and `<C-u>` before typing. */
 const MAX_ERASE_KEYS = 6;
+const BRACKET_OBJECTS: ReadonlySet<string> = new Set(
+  TEXT_OBJECTS.filter((o) => COMMANDS[o].group === "bracket-objects"),
+);
+/** The largest counts on what a surround is made around. */
+const MAX_OPERAND_COUNT = 9;
+const MAX_OBJECT_COUNT = 3;
 /** Characters of context that place typed text in the target. */
 const CONTEXT = 6;
 const FIND_MOTIONS = new Set<string>(["f", "F", "t", "T"]);
@@ -166,7 +183,7 @@ function commandKeyList(command: string): Key[] {
 
 /** Groups and rank of the commands a normal-mode key sequence types. */
 function describe(keys: readonly Key[]): { groups: GroupId[]; rank: number } {
-  const result = parseNormal(keys);
+  const result = parseNormal(keys, { surround: true });
   if (result.status !== "complete") return { groups: [], rank: 0 };
   const groups: GroupId[] = [];
   let rank = 0;
@@ -310,7 +327,7 @@ interface Spot {
   readonly steps: readonly PlanStep[];
   readonly keys: number;
   readonly cost: number;
-  /** Edits may start here; otherwise only yanks. */
+  /** Any edit may start here; otherwise only yanks and surrounds. */
   readonly near: boolean;
 }
 
@@ -586,6 +603,7 @@ export class EditSolver {
   private readonly singles: string[];
   private readonly eraseKeys: Key[];
   private readonly puts: boolean;
+  private readonly surrounds: ReadonlySet<SurroundEdit["op"]>;
   private readonly movers: TextCache<MovementSolver>;
   private readonly emptyRegisters: Registers;
   private runs = 0;
@@ -642,12 +660,23 @@ export class EditSolver {
     if (allowed.has("i_<C-w>")) this.eraseKeys.push("<C-w>");
     if (allowed.has("i_<C-u>")) this.eraseKeys.push("<C-u>");
     this.puts = allowed.has("p") || allowed.has("P");
+    this.surrounds = new Set(
+      options?.surround
+        ? (["ys", "ds", "cs"] as const).filter((c) => allowed.has(c))
+        : [],
+    );
     this.emptyRegisters = createState([""], { line: 0, col: 0 }).registers;
   }
 
   /** The state a task starts in: nothing in the registers, nothing to repeat. */
   startState(lines: readonly string[], cursor: CursorState): EditState {
-    return { lines, cursor, registers: this.emptyRegisters, redo: null };
+    return {
+      lines,
+      cursor,
+      registers: this.emptyRegisters,
+      redo: null,
+      surround: NO_SURROUND,
+    };
   }
 
   /**
@@ -806,6 +835,11 @@ export class EditSolver {
       approaches: new Map(),
       movement: this.movement(state.lines),
       regions: new Map(),
+      // Only an edit made with nothing to follow or repeat it is a surround.
+      surrounds:
+        followUp === null && !putShape && this.surrounds.size > 0
+          ? this.surroundsFor(text, targetText, lastEdit, differing)
+          : [],
     };
     const window = diffWindow(state.lines, target);
     const expansion: Expansion = {
@@ -819,12 +853,70 @@ export class EditSolver {
     return expansion;
   }
 
+  /** The surrounds that could make the change, with where `ys` makes it. */
+  private surroundsFor(
+    text: string,
+    target: string,
+    lastEdit: boolean,
+    differing: readonly Place[],
+  ): PlannedSurround[] {
+    const out: PlannedSurround[] = [];
+    for (const edit of surroundEdits(text, target)) {
+      const { op, left, right, times } = edit;
+      if (!this.surrounds.has(op)) continue;
+      if (op !== "ys") {
+        out.push({ ...edit, around: [] });
+        continue;
+      }
+      let around: Around[] = [];
+      if (lastEdit) {
+        // With a count the delimiters go in each other.
+        const pre = commonPrefix(text, target);
+        const end = text.length - commonSuffix(text, target);
+        around = placesAround(
+          text,
+          target,
+          left.repeat(times),
+          right.repeat(times),
+          pre,
+          Math.max(end, 0),
+        );
+      } else {
+        // The first of several, around any text the target has it around.
+        for (const place of differing) {
+          for (let by = 0; by <= left.length; by++) {
+            for (let past = 0; past <= right.length; past++) {
+              const from = place.start - by;
+              const to = place.end + past;
+              if (from < 0 || to > text.length) continue;
+              if (around.some((a) => a.from === from && a.to === to)) continue;
+              if (target.includes(left + text.slice(from, to) + right))
+                around.push({ from, to });
+            }
+          }
+        }
+      }
+      if (around.length > 0)
+        out.push({ ...edit, times: lastEdit ? times : 1, around });
+    }
+    return out;
+  }
+
   /**
    * A lower bound on the keys of an edit that alone turns the text into the
    * target. Typing text takes the text, a command to start and `<Esc>`;
    * only a few commands change text without typing it.
    */
   private minEdit(context: SegmentContext): number {
+    const typing = this.minTyping(context);
+    return context.surrounds.reduce(
+      (least, { op, keys }) =>
+        Math.min(least, keys.length + (op === "ys" ? 3 : 2)),
+      typing,
+    );
+  }
+
+  private minTyping(context: SegmentContext): number {
     if (context.caseOnly || context.indentOnly) return 1;
     const { registers, redo } = context.state;
     if (redo !== null && this.singles.includes(".")) return 1;
@@ -851,15 +943,22 @@ export class EditSolver {
       expansion.context.state,
       budget,
       expansion.window,
+      // A yank is of use anywhere, and a surround around the cursor may
+      // have its sides many lines away.
+      this.puts || expansion.context.surrounds.length > 0,
     );
     expansion.spotBudget = budget;
   }
 
-  /** Cursors reachable in up to `budget` keys, cheapest first. */
+  /**
+   * Cursors reachable in up to `budget` keys, cheapest first. `far` asks for
+   * those away from the lines that differ too.
+   */
   private spots(
     state: EditState,
     budget: number,
     window: { from: number; to: number },
+    far: boolean,
   ): Spot[] {
     const solver = this.movement(state.lines);
     const reached = solver.explore(state.cursor, Math.max(0, budget));
@@ -869,7 +968,7 @@ export class EditSolver {
       if (!node) continue;
       const near =
         node.state.line >= window.from && node.state.line <= window.to;
-      if (!near && !this.puts) continue;
+      if (!near && !far) continue;
       const plan = planTo(reached, id);
       let cost = 0;
       for (const step of plan.steps) {
@@ -1020,6 +1119,7 @@ export class EditSolver {
         }
       }
     }
+    out.push(...this.surroundTemplates(context, spot));
     if (!spot.near) return out;
     const fromCursor = (count: number): Region =>
       span(at, Math.min(lineEnd(row), at + 2 * count) + 1);
@@ -1145,7 +1245,124 @@ export class EditSolver {
     return out;
   }
 
-  /** Whether a command changing at most `region` could be of use. */
+  /**
+   * The surrounds at a spot. `ys` takes the operands whose region, without
+   * blanks at its ends, is the text to surround.
+   */
+  private surroundTemplates(context: SegmentContext, spot: Spot): Template[] {
+    const out: Template[] = [];
+    const add = (edit: PlannedSurround, operand: readonly Key[] = []) =>
+      out.push({
+        kind: "other",
+        keys: [...Array.from(edit.op), ...operand, ...edit.keys],
+        maxCount: edit.times,
+        region: null,
+      });
+    for (const edit of context.surrounds) {
+      if (edit.op !== "ys") add(edit);
+      const operands = new Map<string, Key[]>();
+      for (const around of edit.around)
+        for (const keys of this.operandsFor(context, spot, around))
+          operands.set(keys.join(" "), keys);
+      for (const keys of operands.values()) add(edit, keys);
+    }
+    return out;
+  }
+
+  /** The operands of `ys` at a spot that surround `[from, to)`. */
+  private operandsFor(
+    context: SegmentContext,
+    spot: Spot,
+    { from, to }: Around,
+  ): Key[][] {
+    const { text, starts, movement, state } = context;
+    const { lines } = state;
+    const { cursor } = spot;
+    const offset = ({ line, col }: Position): number =>
+      (starts[line] ?? 0) + col;
+    const lineEnd = (line: number): number =>
+      (starts[line] ?? 0) + (lines[line] ?? "").length;
+    /** Only blanks are in `[a, b)`, which the plugin leaves out. */
+    const blank = (a: number, b: number): boolean =>
+      a <= b && text.slice(a, b).trim() === "";
+    const covers = (a: number, b: number): boolean =>
+      blank(a, from) && blank(to, b);
+    /** A motion may or may not take the character it goes to. */
+    const coversTo = (a: number, b: number): boolean =>
+      covers(a, b) || (a <= b && covers(a, Math.min(b + 1, text.length)));
+    const at = offset(cursor);
+    const out: Key[][] = [];
+    if (covers(starts[cursor.line] ?? 0, lineEnd(cursor.line))) out.push(["s"]);
+
+    const takes = (motion: string, count: number, char?: string): boolean => {
+      const there = movement.goesTo(
+        cursor,
+        motion as NormalCommand,
+        count,
+        char,
+      );
+      if (LINEWISE_MOTIONS.has(motion)) {
+        const first = Math.min(cursor.line, there.line);
+        const last = Math.max(cursor.line, there.line);
+        return covers(starts[first] ?? 0, lineEnd(last));
+      }
+      const goal = offset(there);
+      return coversTo(Math.min(at, goal), Math.max(at, goal));
+    };
+    // From inside the text only motions over whole lines and objects do.
+    const atEnd = blank(at, from) || blank(to, at) || at + 1 === to;
+    const wholeLines = this.isWholeLines(context, { from, to });
+    for (const motion of this.motions) {
+      if (LINEWISE_MOTIONS.has(motion) ? !wholeLines : !atEnd) continue;
+      const info = COMMANDS[motion as NormalCommand];
+      const most =
+        info.count === "repeat" ? hintCountLimit(motion as NormalCommand) : 1;
+      for (let count = 1; count <= Math.min(most, MAX_OPERAND_COUNT); count++) {
+        if (takes(motion, count))
+          out.push([
+            ...digits(count === 1 ? 0 : count),
+            ...commandKeyList(motion),
+          ]);
+      }
+    }
+    if (atEnd) {
+      const line = lines[cursor.line] ?? "";
+      for (const find of this.finds)
+        for (const { char, count } of findTargets(line, cursor.col, find))
+          if (takes(find, count, char))
+            out.push([...digits(count === 1 ? 0 : count), find, char]);
+    }
+    // An object is around the cursor, which can be on its last bracket or
+    // tag, or after it: a bracket's on any line, a string's on the same one.
+    if (at >= to && !/^\s*(<\/[^>]*)?$/.test(text.slice(to, at))) return out;
+    const later = lineEnd(cursor.line) < from;
+    for (const object of this.objects) {
+      if (later && !BRACKET_OBJECTS.has(object)) continue;
+      const info = COMMANDS[object as NormalCommand];
+      const most = info.count === "none" ? 1 : MAX_OBJECT_COUNT;
+      for (let count = 1; count <= most; count++) {
+        const region = this.objectRegion(context, spot, object, count);
+        if (!region) break;
+        if (covers(region[0], region[1] - 1))
+          out.push([...digits(count === 1 ? 0 : count), ...Array.from(object)]);
+      }
+    }
+    return out;
+  }
+
+  /** Whether only blanks are next to `[from, to)` on its lines. */
+  private isWholeLines(
+    { text }: SegmentContext,
+    { from, to }: Around,
+  ): boolean {
+    const start = from === 0 ? 0 : text.lastIndexOf("\n", from - 1) + 1;
+    const next = text.indexOf("\n", to);
+    const end = next < 0 ? text.length : next;
+    return (
+      text.slice(start, from).trim() === "" && text.slice(to, end).trim() === ""
+    );
+  }
+
   /** Whether a command of this kind can be the last edit. */
   private canFinish(context: SegmentContext, kind: EditKind): boolean {
     if (!context.lastEdit) return true;
@@ -1291,7 +1508,11 @@ export class EditSolver {
       const start =
         register.type === "line"
           ? (context.starts[row] ?? 0)
-          : (context.starts[row] ?? 0) + editor.cursor.col;
+          : (context.starts[row] ?? 0) +
+            // From the line break on, the cursor cannot be on the start.
+            (register.lines.length > 1 && register.lines[0] === ""
+              ? (editor.lines[row] ?? "").length
+              : editor.cursor.col);
       region =
         register.type === "line"
           ? [start, start + length + 1, 0, length + 1]
@@ -1364,7 +1585,12 @@ export class EditSolver {
   ): void {
     this.runs++;
     const editor = this.editorAt(context, spot.cursor);
-    for (const key of keys) press(editor, key);
+    for (const [i, key] of keys.entries()) {
+      // Without its surround, the keys left would run as other commands.
+      if (i > 0 && editor.mode === "normal" && editor.pending.length === 0)
+        return;
+      press(editor, key);
+    }
     if (editor.mode !== "normal") {
       this.typeInto(context, spot, keys, editor, left - keys.length, out);
       return;
@@ -1476,6 +1702,7 @@ export class EditSolver {
     editor.lastFind = cursor.lastFind;
     editor.registers = context.state.registers;
     editor.redo = context.state.redo;
+    editor.surround = context.state.surround;
     return editor;
   }
 
@@ -1549,6 +1776,7 @@ export class EditSolver {
         },
         registers: editor.registers,
         redo: editor.redo,
+        surround: editor.surround,
       },
       steps,
       keys: steps.reduce((n, s) => n + s.keys.length, 0),
@@ -1600,11 +1828,17 @@ interface SegmentContext {
   /** Knows where motions alone go, to bound what operators change. */
   readonly movement: MovementSolver;
   readonly regions: Map<string, Region | null>;
+  /** The surrounds that could make the edit. */
+  readonly surrounds: readonly PlannedSurround[];
+}
+
+/** A surround to try, and for `ys` the text it could go around. */
+interface PlannedSurround extends SurroundEdit {
+  readonly around: readonly Around[];
 }
 
 export function press(editor: Editor, key: Key): void {
-  if (editor.inserting) insertKey(editor, key);
-  else normalKey(editor, key);
+  anyKey(editor, key);
   runStuffed(editor);
 }
 
@@ -1614,7 +1848,16 @@ function eraseKey(editor: Editor): string {
 
 function stateKey(state: EditState): string {
   const register = registerText(state.registers) ?? "";
-  return `${flatText(state.lines)}\u0000${state.cursor.line}:${state.cursor.col}\u0000${register}\u0000${state.redo?.join("") ?? ""}`;
+  return `${flatText(state.lines)}\u0000${state.cursor.line}:${state.cursor.col}\u0000${register}\u0000${state.redo?.join("") ?? ""}${surroundKey(state)}`;
+}
+
+/** What `.` repeats when the last change was a surround. */
+function surroundKey({ redo, surround }: EditState): string {
+  if (!redo?.includes(SURROUND_REPEAT)) return "";
+  const { callback } = surround;
+  return callback === "none"
+    ? callback
+    : callback + JSON.stringify(surround[callback]);
 }
 
 /**

@@ -105,8 +105,11 @@ interface Node {
 }
 
 /** Groups and cost of a Visual mode command. */
-function describe(keys: readonly Key[]): { step: PlanStep; cost: number } {
-  const result = parseVisual(keys);
+function describe(
+  keys: readonly Key[],
+  surround = false,
+): { step: PlanStep; cost: number } {
+  const result = parseVisual(keys, { surround });
   const part = result.status === "complete" ? visualPart(result.parsed) : null;
   const info = part === null ? null : COMMANDS[part];
   return {
@@ -204,7 +207,7 @@ export class SelectionSolver {
     limits: SelectionLimits & { readonly maxRuns?: number },
   ): EditPlan | null {
     const steps = change.commands.map((keys, i): PlanStep => {
-      if (i === 0) return describe(keys).step;
+      if (i === 0) return describe(keys, this.options.surround).step;
       return { keys, groups: [] };
     });
     const typed = steps.reduce((n, s) => n + s.keys.length, 0);
@@ -232,6 +235,7 @@ export class SelectionSolver {
           cursor: cursorOf(editor),
           registers: editor.registers,
           redo: null,
+          surround: editor.surround,
         },
         target,
         {

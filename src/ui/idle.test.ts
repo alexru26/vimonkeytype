@@ -10,7 +10,7 @@ describe("idleNotice", () => {
 
   it("does not take yank and put as a change for dot repeat", () => {
     expect(idleNotice(["dot-repeat", "yank-put", "basic-movement"])).toBe(
-      "dot repeat needs delete operator, change operator, case operators or indent too",
+      "dot repeat needs delete operator, change operator, case operators, indent or surround too",
     );
     expect(idleNotice(["word-objects", "yank-put"])).toBeNull();
   });
@@ -31,10 +31,10 @@ describe("idleNotice", () => {
 
   it("names what groups without their partners need", () => {
     expect(idleNotice(["word-objects", "quote-objects"])).toBe(
-      "word objects and quote objects need delete operator, change operator, yank and put, case operators, indent or characterwise visual too",
+      "word objects and quote objects need delete operator, change operator, yank and put, case operators, indent, surround or characterwise visual too",
     );
     expect(idleNotice(["word-objects", "dot-repeat"])).toBe(
-      "word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too. dot repeat needs delete operator, change operator, case operators or indent too. dot repeat needs a movement skill other than marks and jumplist or screen and scrolling too",
+      "word objects needs delete operator, change operator, yank and put, case operators, indent, surround or characterwise visual too. dot repeat needs delete operator, change operator, case operators, indent or surround too. dot repeat needs a movement skill other than marks and jumplist or screen and scrolling too",
     );
     expect(idleNotice(["insert-editing", "basic-movement"])).toBe(
       "insert-mode editing needs insert and append, open line or change operator too",
@@ -117,6 +117,10 @@ describe("idleNotice", () => {
 
   it("leaves out what the flavor does not have", () => {
     expect(idleNotice(["commenting"], "vim")).toBeNull();
+    expect(idleNotice(["surround"], "vim")).toBeNull();
+    expect(idleNotice(["word-objects"], "vim")).toBe(
+      "word objects needs delete operator, change operator, yank and put, case operators, indent or characterwise visual too",
+    );
     expect(idleNotice(["neovim-mappings", "basic-movement"], "vim")).toBeNull();
   });
 });

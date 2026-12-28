@@ -3,9 +3,8 @@
  * between two virtual columns. Ported from Neovim's `ops.c`, where a tab or a
  * wide character that the edge of a block cuts in two is replaced by spaces.
  */
-import type { Operator } from "./commands";
 import type { Editor } from "./editor";
-import type { VisualOperator } from "./operators";
+import type { OpArg } from "./operators";
 import type { BlockInsert, Position, Register } from "./state";
 import {
   charAt,
@@ -21,7 +20,7 @@ import {
 
 /** The columns of a block and the operator at work on it. */
 export interface BlockArea {
-  readonly op: Operator | VisualOperator | null;
+  readonly op: OpArg["op"];
   readonly startVcol: number;
   readonly endVcol: number;
 }

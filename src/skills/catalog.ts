@@ -58,7 +58,8 @@ export type GroupId =
   | "ex-global"
   | "ex-normal"
   | "commenting"
-  | "neovim-mappings";
+  | "neovim-mappings"
+  | "surround";
 
 export interface SkillGroup {
   readonly id: GroupId;
@@ -69,7 +70,7 @@ export interface SkillGroup {
   readonly section: string;
   /** The keys listed next to the group, in vim notation. */
   readonly keys: readonly string[];
-  /** Only Neovim has the group, by its default mappings. */
+  /** Only Neovim has the group, by a default mapping or a plugin. */
   readonly neovimOnly?: true;
 }
 
@@ -88,6 +89,7 @@ export const CATEGORIES: readonly Category[] = [
   { id: "registers", name: "registers" },
   { id: "ex", name: "ex commands" },
   { id: "neovim", name: "neovim" },
+  { id: "plugins", name: "plugins" },
 ];
 
 /** Groups in catalog order. Later milestones add the rest of the plan's catalog. */
@@ -399,6 +401,14 @@ export const GROUPS: readonly SkillGroup[] = [
     name: "neovim mappings",
     section: "mappings",
     keys: ["Q"],
+    neovimOnly: true,
+  },
+  {
+    id: "surround",
+    category: "plugins",
+    name: "surround",
+    section: "nvim-surround",
+    keys: ["ys{motion}", "yss", "ds", "cs", "visual S"],
     neovimOnly: true,
   },
 ];
@@ -726,6 +736,10 @@ export const COMMANDS: Readonly<Record<NormalCommand, CommandInfo>> = {
   ":g": { group: "ex-global", count: "none", rank: 3 },
   ":v": { group: "ex-global", count: "none", rank: 3 },
   ":norm": { group: "ex-normal", count: "none", rank: 3 },
+  ys: { group: "surround", count: "repeat", rank: 2 },
+  ds: { group: "surround", count: "repeat", rank: 2 },
+  cs: { group: "surround", count: "repeat", rank: 2 },
+  v_S: { group: "surround", count: "repeat", rank: 2 },
 };
 
 /** True for a command hints may use: no alias, and not only the view. */
@@ -736,7 +750,7 @@ export function hintable(command: NormalCommand): boolean {
 
 /**
  * The selected groups the flavor has: Vim has none of Neovim's default
- * mappings.
+ * mappings, nor its plugins.
  */
 export function flavorGroups(
   groups: readonly GroupId[],
@@ -763,7 +777,7 @@ export const PRACTICE_GROUPS: readonly SkillGroup[] = GROUPS;
 
 /**
  * The groups of a category that tasks can practice today, in the flavor:
- * Vim has none of Neovim's default mappings.
+ * Vim has none of Neovim's default mappings, nor its plugins.
  */
 export function practiceGroups(
   category: CategoryId,

@@ -72,8 +72,11 @@ export function newVisualRegion(selected: VisualMode): VisualRegion {
 
 /** Neovim's `oparg_T`: the operator and the region a motion gave it. */
 export interface OpArg {
-  /** The pending operator, or null when a motion runs on its own. */
-  op: Operator | VisualOperator | null;
+  /**
+   * The pending operator, or null when a motion runs on its own. What `g@`
+   * does with its region is up to the caller.
+   */
+  op: Operator | VisualOperator | "g@" | null;
   /** The register typed after `"`, or null for none. */
   regname: string | null;
   motionType: "char" | "line" | "block";
@@ -382,6 +385,7 @@ export function doPendingOperator(
     case "gc":
       if (!opComment(editor, oap)) editor.beepFlush();
       break;
+    case "g@":
     case null:
       break;
   }

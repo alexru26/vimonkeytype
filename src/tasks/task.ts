@@ -125,9 +125,17 @@ export function targetLines(task: Task): readonly string[] {
   return task.kind === "edit" ? task.target : task.lines;
 }
 
-/** The editor as `task` was made to start: its window, and any selection. */
-export function startEditor(task: Task, flavor: Flavor): EditorState {
-  const options = practiceOptions(flavor, snippetLanguage(task.snippetId));
+/**
+ * The editor as `task` was made to start: its window, and any selection.
+ * `groups` are the skills practiced, by default those the hint uses.
+ */
+export function startEditor(
+  task: Task,
+  flavor: Flavor,
+  groups: readonly GroupId[] = task.groups,
+): EditorState {
+  const language = snippetLanguage(task.snippetId);
+  const options = practiceOptions(flavor, language, groups);
   const placed = createState(task.lines, task.start, options, task.topline);
   return task.kind === "select" && task.from
     ? withSelection(placed, task.from)

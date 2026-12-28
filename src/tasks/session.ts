@@ -183,15 +183,15 @@ export function goalCount(test: TestConfig): number | null {
 function editorFor(
   task: Task,
   previous: EditorState | null,
-  flavor: Flavor,
+  { flavor, groups }: Session,
 ): EditorState {
   const selected = task.kind === "select" && task.from !== null;
   if (selected || !previous || !sameLines(previous.lines, task.lines))
-    return startEditor(task, flavor);
+    return startEditor(task, flavor, groups);
   return createState(
     task.lines,
     previous.cursor,
-    practiceOptions(flavor, snippetLanguage(task.snippetId)),
+    practiceOptions(flavor, snippetLanguage(task.snippetId), groups),
     previous.view.topline,
   );
 }
@@ -244,7 +244,7 @@ function begin(session: Session, previous: EditorState | null): Session {
   for (;;) {
     const task = session.tasks[index];
     if (!task) return { ...session, index };
-    const editor = editorFor(task, previous, session.flavor);
+    const editor = editorFor(task, previous, session);
     if (task.kind === "move" && isDone(task, editor)) {
       index++;
       continue;

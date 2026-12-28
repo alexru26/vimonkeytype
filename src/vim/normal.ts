@@ -7,11 +7,14 @@ import {
   INSERT_KEYS,
   MAX_COUNT,
   MOTION_SET,
+  SURROUND_REPEAT,
   TEXT_OBJECT_SET,
   charKey,
+  cmdlineKeys,
   commandKeys,
   commandParts,
   countKeys,
+  motionKeys,
   nameKeys,
   parseNormal,
   parseVisual,
@@ -55,8 +58,15 @@ import {
   type OpArg,
 } from "./operators";
 import { visualSearchKeys } from "./search";
+import {
+  startSurround,
+  surroundInput,
+  surroundKey,
+  surroundOperator,
+  surroundVisual,
+} from "./surround";
 import { selectObject } from "./textobjects";
-import { nextCol } from "./text";
+import { MAXCOL, nextCol } from "./text";
 import { redo, undo } from "./undo";
 import { reselect, runVisual, startVisual } from "./visual";
 
@@ -78,16 +88,19 @@ function totalCount(count0: number, motionCount0: number): number {
   return Math.min(count0 * motionCount0, MAX_COUNT);
 }
 
-/** Runs an operator with its motion, text object or line. */
+/**
+ * Runs an operator with its motion, text object or line. A surround is the
+ * operator `g@`, whose function takes the region.
+ */
 function runOperator(
   editor: Editor,
-  op: Operator,
+  op: Operator | "ys",
   motion: ParsedMotion,
   total0: number,
   oldCol: number,
   register: string | undefined,
 ): void {
-  const oap = newOpArg(op, editor.cursor);
+  const oap = newOpArg(op === "ys" ? "g@" : op, editor.cursor);
   oap.regname = register ?? null;
   const count1 = Math.max(total0, 1);
   let ok: boolean;
@@ -115,6 +128,17 @@ function runOperator(
   }
   if (!ok) {
     editor.beepFlush();
+    return;
+  }
+  if (op === "ys") {
+    if (motion.linewise) oap.motionType = "line";
+    doPendingOperator(editor, oap, oldCol, [
+      ...countKeys(total0),
+      SURROUND_REPEAT,
+      ...(motion.linewise ? ["V"] : []),
+      ...motionKeys(motion),
+    ]);
+    surroundOperator(editor, oap);
     return;
   }
   const keys = commandKeys({
@@ -215,7 +239,8 @@ export function runStuffed(
     if (editor.flushed) stuffed.length = waiting.length = 0;
   }
   // A command a macro leaves unfinished waits for the keys typed next.
-  if (!editor.executing) editor.pending = [];
+  // So does a surround `.` repeats that still waits for its character.
+  if (!editor.executing && editor.surround.prompt === null) editor.pending = [];
   editor.flushed = false;
   editor.typed = wasTyped;
   editor.stuffed = wasStuffed;
@@ -326,10 +351,18 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
   const registerKeys: Key[] =
     parsed.register !== undefined ? ['"', parsed.register] : [];
 
+  if (parsed.times !== undefined) startSurround(editor, "normal", parsed.times);
+  if (command === "ds" || command === "cs") {
+    startSurround(editor, command === "ds" ? "delete" : "change", count1);
+    const motion: ParsedMotion = { count0: 0, command: "l" };
+    runOperator(editor, "ys", motion, count0, oldCol, undefined);
+    editor.checkCursor();
+    return;
+  }
   if (parsed.motion) {
     runOperator(
       editor,
-      command as Operator,
+      command as Operator | "ys",
       parsed.motion,
       totalCount(count0, parsed.motion.count0),
       oldCol,
@@ -494,7 +527,12 @@ export function runNormal(editor: Editor, parsed: ParsedCommand): void {
 
 /** A command waiting for the command line, kept in `Cmdline.command`. */
 type WaitingCommand =
-  | { readonly visual: false; readonly parsed: ParsedCommand }
+  | {
+      readonly visual: false;
+      readonly parsed: ParsedCommand;
+      /** The keys typed for it, up to the one that opened the line. */
+      readonly keys: readonly Key[];
+    }
   | { readonly visual: true; readonly parsed: ParsedVisual };
 
 /** The key that opens the command line for `parsed`, or null. */
@@ -504,24 +542,31 @@ function opensCmdline(parsed: ParsedCommand): "/" | "?" | ":" | null {
   return isSearchCommand(command) || command === ":" ? command : null;
 }
 
-/** Runs a normal-mode command, then checks the jump it made. */
-function runChecked(editor: Editor, parsed: ParsedCommand, typed = 0): void {
+/** Runs the command `keys` typed, then checks the jump it made. */
+function runChecked(
+  editor: Editor,
+  parsed: ParsedCommand,
+  keys: readonly Key[],
+): void {
   const type = opensCmdline(parsed);
   if (type !== null) {
-    const waiting: WaitingCommand = { visual: false, parsed };
+    const waiting: WaitingCommand = { visual: false, parsed, keys };
     const count0 = parsed.motion
       ? totalCount(parsed.count0, parsed.motion.count0)
       : parsed.count0;
     // Neovim's `nv_colon`: `3:` starts with the range of three lines.
     const range = type === ":" && count0 > 0 ? lineRange(count0) : "";
     const count1 = Math.max(count0, 1);
-    openCmdline(editor, type, count1, waiting, typed, range);
+    openCmdline(editor, type, count1, waiting, keys.length, range);
     return;
   }
   runNormal(editor, parsed);
   // Insert mode runs inside the command that starts it, so the command
-  // ends, and checks the jump, only when insert mode does.
-  if (!editor.inserting) editor.checkPcmark();
+  // ends, and checks the jump, only when insert mode does. So does what is
+  // typed for a surround.
+  if (!editor.inserting && editor.surround.prompt === null)
+    editor.checkPcmark();
+  keepPending(editor, keys);
 }
 
 /** The range of `count` lines from the cursor, as `nv_colon` types it. */
@@ -557,6 +602,12 @@ function cmdlineInput(
   const waiting = editor.cmdline?.command as WaitingCommand | undefined;
   const type = editor.cmdline?.type;
   const result = cmdlineKey(editor, key);
+  if (type === "@") {
+    if (result.done === false) return null;
+    surroundInput(editor, result.done === "execute" ? result.text : null);
+    if (editor.surround.prompt === null) editor.checkPcmark();
+    return null;
+  }
   if (result.done !== "execute" || waiting === undefined) return null;
   const { text } = result;
   if (waiting.visual) {
@@ -570,6 +621,7 @@ function cmdlineInput(
     parsed.motion
       ? { ...parsed, motion: { ...parsed.motion, text } }
       : { ...parsed, text },
+    [...waiting.keys, ...cmdlineKeys(text)],
   );
   return null;
 }
@@ -678,12 +730,19 @@ function macroOnLines(editor: Editor, regname: string | null): void {
 export function parseContext(editor: {
   readonly recording: unknown;
   readonly typed?: boolean;
-  readonly options: { readonly flavor: Flavor };
+  readonly options: { readonly flavor: Flavor; readonly surround: boolean };
 }): ParseContext {
   return {
     bareQ: editor.recording !== null || editor.typed === false,
     flavor: editor.options.flavor,
+    surround: editor.options.surround,
   };
+}
+
+/** Keeps `keys` pending while a surround waits for its character. */
+function keepPending(editor: Editor, keys: readonly Key[]): void {
+  if (editor.surround.prompt === null || editor.mode === "cmdline") return;
+  editor.pending = keys.includes(SURROUND_REPEAT) ? ["."] : [...keys];
 }
 
 /** Handles one key in Visual mode, once `editor.pending` has it. */
@@ -691,7 +750,8 @@ function visualKey(
   editor: Editor,
   allows: CommandFilter,
 ): NormalCommand | null {
-  const typed = editor.pending.length;
+  const keys = editor.pending;
+  const typed = keys.length;
   const result = parseVisual(editor.pending, parseContext(editor));
   if (result.status === "incomplete") return null;
   editor.pending = [];
@@ -708,8 +768,19 @@ function visualKey(
     // The range of the selected lines is there to type after.
     leaveVisual(editor);
     const parsed: ParsedCommand = { count0: 0, command };
-    openCmdline(editor, ":", 1, { visual: false, parsed }, typed, "'<,'>");
+    const waiting: WaitingCommand = { visual: false, parsed, keys };
+    openCmdline(editor, ":", 1, waiting, typed, "'<,'>");
     if (editor.cmdline) editor.cmdline = { ...editor.cmdline, visual: true };
+    return null;
+  }
+  if (command === "v_S") {
+    // The mapping runs an ex command, after reading the desired column.
+    editor.updateCurswant();
+    const mode = editor.mode as VisualMode;
+    const toLineEnd = editor.curswant === MAXCOL;
+    leaveVisual(editor);
+    surroundVisual(editor, mode, Math.max(count0, 1), toLineEnd);
+    keepPending(editor, keys);
     return null;
   }
   if (
@@ -749,24 +820,34 @@ export function normalKey(
   // Every typed key closes the open undo block (Neovim's `may_sync_undo`);
   // keys replayed by `.` or a macro do not.
   if (editor.typed) editor.uSync();
+  if (editor.surround.prompt !== null) {
+    const keys = [...editor.pending, key];
+    editor.pending = [];
+    surroundKey(editor, key);
+    keepPending(editor, keys);
+    if (editor.surround.prompt === null) editor.checkPcmark();
+    return null;
+  }
   // `:normal` updates the desired column before each command, even one that
   // fails (Neovim's `exec_normal`).
   if (editor.normalDepth > 0 && editor.pending.length === 0)
     editor.updateCurswant();
   editor.pending = [...editor.pending, key];
   if (isVisualMode(editor.mode)) return visualKey(editor, allows);
-  const typed = editor.pending.length;
+  const keys = editor.pending;
   const result = parseNormal(editor.pending, parseContext(editor));
   if (result.status === "incomplete") return null;
   editor.pending = [];
   if (result.status === "invalid") {
+    if (result.surround !== undefined && allows("ys"))
+      startSurround(editor, "normal", result.surround);
     if (result.setCurswant) editor.setCurswant = true;
     else if (key !== "<Esc>" && !result.quiet) editor.beepFlush();
     return null;
   }
   const blocked = commandParts(result.parsed).find((part) => !allows(part));
   if (blocked !== undefined) return blocked;
-  runChecked(editor, result.parsed, typed);
+  runChecked(editor, result.parsed, keys);
   return null;
 }
 

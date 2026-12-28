@@ -63,7 +63,7 @@ function undoRedo(editor: Editor, header: UndoHeader): UndoHeader {
       editor.spliceLines(0, 1, uep.lines);
     else editor.spliceLines(top, 0, uep.lines);
     if (newsize > 0) editor.emptyBuffer = false;
-    editor.adjustMarks(top, oldsize, newsize);
+    if (oldsize !== newsize) editor.adjustMarks(top, oldsize, newsize);
     reversed.unshift({
       top,
       bot: top + newsize + 1,

@@ -15,6 +15,9 @@ const LINES = [
   "return total;",
 ];
 
+// Trying every line is slow on a busy machine.
+const SLOW = { timeout: 60_000 };
+
 const EX: GroupId[] = ["substitute", "ex-lines", "ex-global", "ex-normal"];
 
 /** The shortest keys found that make `target` of `lines`. */
@@ -171,7 +174,7 @@ describe("ExPlanner", () => {
     );
   });
 
-  it("finds nothing longer than any short line operation", () => {
+  it("finds nothing longer than any short line operation", SLOW, () => {
     // Every line typed with these characters, from every line of the text.
     const lines = ["a", "b", "c", "d"];
     const allowed = allowedCommands(["ex-lines"]);

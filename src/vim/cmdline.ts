@@ -1,8 +1,9 @@
 /**
- * The command line a search pattern is typed on after `/` or `?`, or an ex
- * command after `:`, ported from Neovim's `ex_getln.c` (`command_line_execute`,
- * `command_line_handle_key`, `command_line_erase_chars`,
- * `command_line_insert_reg`, `cmdline_paste_reg`).
+ * The command line a search pattern is typed on after `/` or `?`, an ex
+ * command after `:`, or the answer to a question of a surround, ported from
+ * Neovim's `ex_getln.c` (`command_line_execute`, `command_line_handle_key`,
+ * `command_line_erase_chars`, `command_line_insert_reg`,
+ * `cmdline_paste_reg`).
  *
  * The cursor stays at the end of the text: there is no `<Left>`, history or
  * completion. While the pattern is typed the cursor in the buffer does not
@@ -144,6 +145,8 @@ export function cmdlineKey(editor: Editor, key: Key): CmdlineResult {
     case "<BS>":
     case "<C-h>":
       if (text === "") {
+        // A question stays open (Neovim's `cmdprompt`).
+        if (cmdline.type === "@") return set(text);
         close(editor, cmdline);
         return { done: "cancel" };
       }

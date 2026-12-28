@@ -181,9 +181,21 @@ export const EX_PARTS = [
 ] as const;
 
 /**
+ * The commands nvim-surround maps, once it is installed: around a motion,
+ * deleting and changing what is around the cursor, and around a selection.
+ */
+export const SURROUND_COMMANDS = ["ys", "ds", "cs", "v_S"] as const;
+
+/**
+ * The key `.` repeats a surround with, which cannot be typed: `g@`, with the
+ * function set by the surround.
+ */
+export const SURROUND_REPEAT: Key = "<Plug>(surround)";
+
+/**
  * Every command the engine knows, by the keys that run it: normal-mode
  * commands, text objects, the insert-mode and Visual mode keys skills cover,
- * and ex commands.
+ * ex commands and surrounds.
  */
 export const NORMAL_COMMANDS = [
   ...MOTIONS,
@@ -233,6 +245,7 @@ export const NORMAL_COMMANDS = [
   ...INSERT_KEYS,
   ...VISUAL_KEYS,
   ...EX_PARTS,
+  ...SURROUND_COMMANDS,
 ] as const;
 
 export type NormalCommand = (typeof NORMAL_COMMANDS)[number];
@@ -274,6 +287,8 @@ export interface ParseContext {
   readonly bareQ?: boolean;
   /** Vim has no `gc`, which Neovim maps by default. Neovim when unset. */
   readonly flavor?: Flavor;
+  /** nvim-surround is installed. */
+  readonly surround?: boolean;
 }
 /** `g` commands that take a character: the marks `g'` and `` g` ``. */
 const G_CHAR_ARG = new Set<string>(["g'", "g`"]);
@@ -291,6 +306,8 @@ export interface ParsedMotion {
   char?: string;
   /** What was typed on the command line after `/` or `?`. */
   text?: string;
+  /** `V` was typed before the motion, which makes it linewise. */
+  linewise?: true;
 }
 
 /** A fully typed normal-mode command. */
@@ -306,6 +323,10 @@ export interface ParsedCommand {
   motion?: ParsedMotion;
   /** What was typed on the command line after `/` or `?`. */
   text?: string;
+  /** For `ys`, how many times it adds the delimiters. */
+  times?: number;
+  /** For `ys`, `.` repeats the last surround. */
+  repeat?: true;
 }
 
 export type ParseResult =
@@ -315,13 +336,19 @@ export type ParseResult =
    * Not a command. `setCurswant` is set for an operator with an unknown
    * text object, which Neovim still treats as a cursor move.
    */
-  | { status: "invalid"; setCurswant?: true; quiet?: true }
+  | {
+      status: "invalid";
+      setCurswant?: true;
+      quiet?: true;
+      /** The `ys` that failed, for the count it was typed with. */
+      surround?: number;
+    }
   | { status: "complete"; parsed: ParsedCommand };
 
 export const MAX_COUNT = 99_999_999;
 
 /** The character a key stands for as an argument, or null for keys like `<Up>`. */
-function keyChar(key: Key): string | null {
+export function keyChar(key: Key): string | null {
   if (key === "<Tab>") return "\t";
   if (key === "<CR>") return "\r";
   if (key === "<NL>") return "\n";
@@ -423,6 +450,8 @@ function readCommand(
       ? { command: "q", next: i + 1 }
       : readChar(keys, "q", i + 1);
   const second = keys[i + 1];
+  if (context.surround && second === "s" && /^[ydc]$/.test(first))
+    return { command: `${first}s` as NormalCommand, next: i + 2 };
   if (first === "g") {
     if (second === undefined) return "incomplete";
     const command = `g${second}`;
@@ -463,6 +492,14 @@ function doubled(
   return next === last;
 }
 
+/**
+ * The count left for the motion of `ys`, whose mapping types a `<Del>` for
+ * every digit of its own count but, for a power of ten, the first.
+ */
+function leftoverCount(count0: number): number {
+  return /^10*$/.test(String(count0)) ? 1 : 0;
+}
+
 /** Parses the keys of a normal-mode command typed so far. */
 export function parseNormal(
   keys: readonly Key[],
@@ -472,7 +509,10 @@ export function parseNormal(
   if (prefix === "incomplete") return { status: "incomplete", operator: false };
   if (prefix === "invalid") return { status: "invalid" };
   const { count: count0, next } = prefix;
-  const first = readCommand(keys, next, context);
+  const repeat = keys[next] === SURROUND_REPEAT;
+  const first = repeat
+    ? ({ command: "ys", next: next + 1 } as const)
+    : readCommand(keys, next, context);
   if (first === "incomplete") return { status: "incomplete", operator: false };
   if (first === "invalid") return { status: "invalid" };
   if (first === "quiet") return { status: "invalid", quiet: true };
@@ -481,14 +521,35 @@ export function parseNormal(
     command: first.command,
     ...(prefix.register !== undefined && { register: prefix.register }),
   };
+  if (first.command === "ys") {
+    if (repeat) base.repeat = true;
+    else {
+      base.times = Math.max(count0, 1);
+      base.count0 = leftoverCount(count0);
+    }
+    const result = parseOperand(keys, first.next, base, context);
+    return result.status === "invalid" && base.times !== undefined
+      ? { ...result, surround: base.times }
+      : result;
+  }
   if (!OPERATOR_SET.has(first.command)) {
     return {
       status: "complete",
       parsed: first.char === undefined ? base : { ...base, char: first.char },
     };
   }
-  const op = first.command as Operator;
-  const inner = readCount(keys, first.next);
+  return parseOperand(keys, first.next, base, context);
+}
+
+/** Parses the motion, text object or line of the operator in `base`. */
+function parseOperand(
+  keys: readonly Key[],
+  start: number,
+  base: ParsedCommand,
+  context: ParseContext,
+): ParseResult {
+  const op = base.command as Operator | "ys";
+  const inner = readCount(keys, start);
   const i = inner.next;
   const k = keys[i];
   const pending = { status: "incomplete", operator: true } as const;
@@ -509,8 +570,19 @@ export function parseNormal(
   }
   if (k === "g" && keys[i + 1] === "c" && context.flavor !== "vim")
     return complete({ count0: inner.count, command: "gc" });
+  if (op === "ys") {
+    // The mapping of `yss` is `ysVg_`, which `.` types again.
+    const forced = base.repeat ? k === "V" : k === "s" && inner.count === 0;
+    if (forced && base.repeat && keys.length < i + 3) return pending;
+    if (forced)
+      return complete({ count0: inner.count, command: "g_", linewise: true });
+    if (k === "s") return { status: "invalid" };
+  }
   // `gc3c` is no `gcc`, which Neovim maps only typed in a row.
-  const line = op === "gc" && inner.count > 0 ? false : doubled(keys, i, op);
+  const line =
+    op === "ys" || (op === "gc" && inner.count > 0)
+      ? false
+      : doubled(keys, i, op);
   if (line === "incomplete") return pending;
   if (line) return complete({ count0: inner.count, command: "line" });
   // `r`, `m`, `q` and `@` take their character only without an operator
@@ -559,12 +631,19 @@ export function commandKeys(parsed: ParsedCommand): Key[] {
         parsed.command.length === 1 ? parsed.command : parsed.command.charAt(1),
       );
     } else {
-      keys.push(...nameKeys(motion.command));
-      if (motion.char !== undefined) keys.push(charKey(motion.char));
-      if (motion.text !== undefined) keys.push(...cmdlineKeys(motion.text));
+      keys.push(...(motion.linewise ? ["s"] : motionKeys(motion)));
     }
   }
   return keys;
+}
+
+/** The keys that type a motion or text object, without its count. */
+export function motionKeys(motion: ParsedMotion): Key[] {
+  return [
+    ...nameKeys(motion.command),
+    ...(motion.char !== undefined ? [charKey(motion.char)] : []),
+    ...(motion.text !== undefined ? cmdlineKeys(motion.text) : []),
+  ];
 }
 
 /**
@@ -572,7 +651,7 @@ export function commandKeys(parsed: ParsedCommand): Key[] {
  * Neovim's `AppendToRedobuffLit`, a character the line acts on (`<C-w>`)
  * is escaped with `<C-v>`.
  */
-function cmdlineKeys(text: string): Key[] {
+export function cmdlineKeys(text: string): Key[] {
   const keys: Key[] = [];
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;
@@ -593,7 +672,8 @@ export function isSearchCommand(command: string): command is "/" | "?" {
 export function commandParts(parsed: ParsedCommand): NormalCommand[] {
   const parts: NormalCommand[] = [parsed.command];
   if (parsed.register !== undefined) parts.push('"');
-  const motion = parsed.motion?.command;
+  // The `s` of `yss` is no motion of its own.
+  const motion = parsed.motion?.linewise ? "line" : parsed.motion?.command;
   if (motion !== undefined && motion !== "line") parts.push(motion);
   return parts;
 }
@@ -658,6 +738,7 @@ export type VisualCommand =
   | "@"
   | "Q"
   | ":"
+  | "v_S"
   | "<Esc>";
 
 export function isVisualOperation(
@@ -752,6 +833,7 @@ export function parseVisual(
     const char = keyChar(second);
     return char === null ? { status: "invalid" } : complete(first, char);
   }
+  if (first === "S" && context.surround) return complete("v_S");
   return MOTION_SET.has(first) ||
     SCROLL_SET.has(first) ||
     Object.hasOwn(VISUAL_OPERATIONS, first) ||
