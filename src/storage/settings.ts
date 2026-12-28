@@ -1,7 +1,7 @@
 /**
  * Settings kept in localStorage: the skill selection, the test type, the
- * hints toggle, the editor flavor and the text sources. Stored with a schema version; anything
- * unreadable falls back to the default, field by field.
+ * hints toggle, the editor flavor and the text sources. Stored with a schema
+ * version; anything unreadable falls back to the default, field by field.
  */
 import { SOURCES, type SourceId } from "@/content/sources";
 import {

@@ -161,7 +161,8 @@ function CustomNumber({
  * Test settings, in two centered rows, so neither outweighs the other
  * however many skills there are. On top the test types, the chosen type's
  * options, which open and close, and the hints toggle and texts panel, which
- * slide along beside them. Below, the skill categories, right above the panel they open.
+ * slide along beside them. Below, the skill categories, right above the panel
+ * they open.
  */
 export function TestBar({
   settings,

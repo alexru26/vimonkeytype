@@ -177,8 +177,9 @@ export function goalCount(test: TestConfig): number | null {
 
 /**
  * The editor at the start of `task`: nothing remembered from earlier tasks,
- * and the cursor and window where the last task left them on the same text,
- * or as the task starts on a new one.
+ * and the cursor and window where the last task left them on the same text.
+ * A task that starts with a selection, or that the stream came to a text for,
+ * starts as it was made to.
  */
 function editorFor(
   task: Task,

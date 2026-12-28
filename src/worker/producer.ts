@@ -24,7 +24,7 @@ export const SPARE_TASKS = 2;
 /** Mixed into a session's seed for its spare, so the two differ. */
 const SPARE_SALT = 0x5bd1e995;
 
-/** A stream made ahead of time for the next test with the same skills. */
+/** A stream made ahead for the next test with the same skills and texts. */
 interface Spare {
   readonly key: string;
   readonly stream: TaskStream;
