@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CORPUS } from "@/content/corpus";
+import type { Snippet } from "@/content/snippet";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
 import { EditSolver } from "@/solver/edit";
 import { createState, parseKeys, step, type Position } from "@/vim";
@@ -9,9 +9,34 @@ import { seededRandom } from "./random";
 import { MAX_REGISTER_KEYS, RegisterMaker } from "./registers";
 import { resolveTask } from "./stream";
 import type { Task } from "./task";
+import { curatedText } from "./testing";
 
 const OPTIONS = practiceOptions("neovim", "javascript");
 const BASE: GroupId[] = ["basic-movement", "word-motions", "yank-put"];
+
+/** Texts with the words register tasks need, short to be quick to solve. */
+const FERRY: Snippet = {
+  id: "ferry",
+  kind: "prose",
+  language: "english",
+  lines: [
+    "The ferry left at dawn, before the fog had lifted.",
+    "Nobody on the pier waved, and nobody spoke.",
+    "By noon the harbour was only a line of grey.",
+  ],
+};
+const GREET: Snippet = {
+  id: "greet",
+  kind: "code",
+  language: "python",
+  lines: [
+    "def greet(names, greeting):",
+    "    for name in sorted(names):",
+    "        message = greeting + name",
+    "        print(message, end=separator)",
+    "    return len(names)",
+  ],
+};
 
 interface Made {
   readonly task: EditCandidate;
@@ -22,19 +47,19 @@ interface Made {
   readonly start: Position;
 }
 
-/** Tasks made on the short texts, each typed as hinted. */
+/** Tasks made from `starts` places on each text, each typed as hinted. */
 function tasks(
   groups: readonly GroupId[],
   focus: "named-registers" | "insert-put",
-  seeds: number,
-  first = 1,
+  starts: number,
+  texts: readonly Snippet[] = [FERRY, GREET],
 ): Made[] {
   const allowed = allowedCommands(groups);
   const solver = new EditSolver(allowed, OPTIONS);
   const found: Made[] = [];
-  for (let seed = first; seed < first + seeds; seed++) {
+  for (let seed = 0; seed < starts * texts.length; seed++) {
     const random = seededRandom(seed);
-    const snippet = CORPUS[(seed * 7) % CORPUS.length];
+    const snippet = texts[seed % texts.length];
     if (!snippet) continue;
     const { lines } = snippet;
     const start = randomStart(lines, random);
@@ -100,7 +125,7 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
     const made = tasks(
       [...BASE, "delete-operator", "named-registers"],
       "named-registers",
-      14,
+      15,
     );
     expect(made.length).toBeGreaterThan(5);
     const some = (pattern: RegExp) =>
@@ -114,6 +139,7 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
       ["basic-movement", "yank-put", "named-registers"],
       "named-registers",
       20,
+      [FERRY, curatedText("go-stack")],
     );
     const some = (pattern: RegExp) =>
       made.some(({ keys }) => keys.some((k) => pattern.test(k)));
@@ -123,7 +149,7 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
   });
 
   it("never gathers words one yank would take", () => {
-    const made = tasks([...BASE, "named-registers"], "named-registers", 10);
+    const made = tasks([...BASE, "named-registers"], "named-registers", 15);
     let gathered = 0;
     for (const { task, keys, lines } of made) {
       if (!keys.some((k) => k.startsWith('"A'))) continue;
@@ -145,9 +171,9 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
     const made = tasks(
       [...BASE, "insert-append", "open-line", "insert-put"],
       "insert-put",
-      24,
+      30,
     );
-    expect(made.length).toBeGreaterThan(3);
+    expect(made.length).toBeGreaterThan(10);
     for (const { keys, task, lines } of made) {
       const typed = keys.find((k) => k.includes("<C-r>")) ?? "";
       expect(typed).toMatch(/^[aAiIoO].*<C-r>".*<Esc>$/);
@@ -163,7 +189,7 @@ describe("RegisterMaker", { timeout: 300_000 }, () => {
       "yank-put",
       "named-registers",
     ];
-    const made = tasks(groups, "named-registers", 32);
+    const made = tasks(groups, "named-registers", 40);
     const repeats = made.filter(({ keys }) =>
       keys.some((k) => /^\d?[;,]$/.test(k)),
     );

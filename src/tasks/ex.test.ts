@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { CORPUS } from "@/content/corpus";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
 import { EditSolver } from "@/solver/edit";
 import { createState, step } from "@/vim";
@@ -7,6 +6,15 @@ import type { EditCandidate } from "./edit";
 import { ExMaker, MAX_EX_KEYS } from "./ex";
 import { practiceOptions } from "./movement";
 import { seededRandom } from "./random";
+import { curatedText } from "./testing";
+
+const TEXTS = [
+  "js-cart",
+  "py-retry",
+  "go-stack",
+  "html-nav",
+  "prose-alice",
+].map(curatedText);
 
 interface Made {
   readonly task: EditCandidate;
@@ -14,12 +22,12 @@ interface Made {
   readonly lines: readonly string[];
 }
 
-/** Ex tasks for `focus`, one from each of the first texts. */
-function make(focus: GroupId, groups: GroupId[], count = 40): Made[] {
+/** Ex tasks for `focus`, from `starts` places on each text. */
+function make(focus: GroupId, groups: GroupId[], starts: number): Made[] {
   const allowed = allowedCommands(groups);
   const found: Made[] = [];
-  for (let seed = 0; seed < count; seed++) {
-    const snippet = CORPUS[seed % CORPUS.length];
+  for (let seed = 0; seed < starts * TEXTS.length; seed++) {
+    const snippet = TEXTS[seed % TEXTS.length];
     if (!snippet) continue;
     const options = practiceOptions("neovim", snippet.language);
     const maker = new ExMaker(
@@ -28,7 +36,10 @@ function make(focus: GroupId, groups: GroupId[], count = 40): Made[] {
       seededRandom(seed),
     );
     const { lines } = snippet;
-    const start = { line: seed % lines.length, col: 0 };
+    const start = {
+      line: Math.floor(seed / TEXTS.length) % lines.length,
+      col: 0,
+    };
     const task = maker.make(snippet, lines, start, focus);
     if (!task) continue;
     let state = createState(lines, start, options);
@@ -52,8 +63,8 @@ const commands = (made: Made[]) => new Set(made.map((m) => m.task.ex?.command));
 
 describe("ExMaker", { timeout: 60_000 }, () => {
   it("asks for :s, on one line, some and all of them", () => {
-    const made = make("substitute", ["substitute"], 80);
-    expect(made.length).toBeGreaterThan(60);
+    const made = make("substitute", ["substitute"], 20);
+    expect(made.length).toBeGreaterThan(75);
     expect(commands(made)).toEqual(new Set([":s"]));
     expect(made.some((m) => m.keys.startsWith(":%s"))).toBe(true);
     expect(made.some((m) => /^:[^%]*,.*s/.test(m.keys))).toBe(true);
@@ -62,7 +73,7 @@ describe("ExMaker", { timeout: 60_000 }, () => {
 
   it("repeats a :s with & on lines that are apart", () => {
     const groups: GroupId[] = ["substitute", "basic-movement"];
-    const made = make("substitute", groups, 80);
+    const made = make("substitute", groups, 20);
     expect(made.some((m) => /<CR>.*&/.test(m.keys))).toBe(true);
   });
 
@@ -72,7 +83,7 @@ describe("ExMaker", { timeout: 60_000 }, () => {
   });
 
   it("deletes with :g and :v without other skills", () => {
-    const made = make("ex-global", ["ex-global"], 60);
+    const made = make("ex-global", ["ex-global"], 20);
     expect(commands(made)).toEqual(new Set([":g", ":v"]));
     for (const { keys, task, lines } of made) {
       expect(keys).toMatch(/d<CR>$/);
@@ -82,7 +93,7 @@ describe("ExMaker", { timeout: 60_000 }, () => {
 
   it("runs the other ex commands selected with :g", () => {
     const groups: GroupId[] = ["ex-global", "ex-lines", "substitute"];
-    const made = make("ex-global", groups, 80);
+    const made = make("ex-global", groups, 20);
     const used = new Set(made.flatMap((m) => m.task.groups));
     expect(used).toEqual(new Set(groups));
   });
@@ -95,7 +106,7 @@ describe("ExMaker", { timeout: 60_000 }, () => {
       "increment",
       "commenting",
     ] as const) {
-      const made = make("ex-normal", ["ex-normal", edit]);
+      const made = make("ex-normal", ["ex-normal", edit], 8);
       expect(made.length, edit).toBeGreaterThan(5);
       expect(commands(made)).toEqual(new Set([":norm"]));
       for (const { task, lines } of made) {
@@ -107,6 +118,6 @@ describe("ExMaker", { timeout: 60_000 }, () => {
   });
 
   it("makes nothing for :norm without an edit to run", () => {
-    expect(make("ex-normal", ["ex-normal"], 5)).toEqual([]);
+    expect(make("ex-normal", ["ex-normal"], 1)).toEqual([]);
   });
 });

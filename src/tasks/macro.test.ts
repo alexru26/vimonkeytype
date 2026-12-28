@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { CORPUS } from "@/content/corpus";
 import type { Snippet } from "@/content/snippet";
 import { allowedCommands, type GroupId } from "@/skills/catalog";
 import { EditSolver } from "@/solver/edit";
@@ -8,6 +7,7 @@ import type { EditCandidate } from "./edit";
 import { MacroMaker } from "./macro";
 import { practiceOptions } from "./movement";
 import { seededRandom } from "./random";
+import { curatedText } from "./testing";
 
 interface Place {
   readonly id: string;
@@ -20,9 +20,7 @@ const WORDS: Place = { id: "py-words", start: { line: 6, col: 32 } };
 const C: Place = { id: "c-reverse", start: { line: 7, col: 10 } };
 
 function snippetOf({ id }: Place): Snippet {
-  const snippet = CORPUS.find((s) => s.id === id);
-  if (!snippet) throw new Error(`No text ${id}`);
-  return snippet;
+  return curatedText(id);
 }
 
 function typed(keys: string, place = PYTHON): readonly string[] {
