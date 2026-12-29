@@ -1,6 +1,6 @@
 /**
- * Personal bests that carry over between tests, whatever their settings: how
- * fast each skill has gone, and how long tasks stayed perfect.
+ * Personal bests that carry over between tests: how fast each skill has gone,
+ * and how long tasks stayed perfect.
  */
 import type { GroupId } from "@/skills/catalog";
 import type { ResultRecord } from "./record";
