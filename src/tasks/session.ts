@@ -17,17 +17,24 @@ import {
   type GroupId,
 } from "@/skills/catalog";
 import { flatText, linesDistance, sameLines } from "@/solver/diff";
-import { takenForPut } from "@/solver/edit";
+import { takenForPut, type PlanStep } from "@/solver/edit";
 import {
+  NO_TYPEAHEAD,
   createState,
+  keysFor,
+  nextKey,
   sameSelection,
   selectionOf,
   step,
+  typeKey,
+  withoutMapped,
   type EditorState,
   type Flavor,
   type Key,
+  type Mapping,
   type NormalCommand,
   type Position,
+  type Typeahead,
 } from "@/vim";
 import { practiceOptions } from "./movement";
 import type { Resolved } from "./stream";
@@ -98,6 +105,10 @@ export interface Session {
   readonly hints: boolean;
   /** Which editor's defaults the practice editor has. */
   readonly flavor: Flavor;
+  /** The person's own key mappings. */
+  readonly mappings: readonly Mapping[];
+  /** Keys typed that wait for the rest of a mapping. */
+  readonly typeahead: Typeahead;
   readonly phase: Phase;
   /** Tasks received so far; `index` is the current one. */
   readonly tasks: readonly Task[];
@@ -136,12 +147,15 @@ export function newSession(
   groups: readonly GroupId[],
   hints: boolean,
   flavor: Flavor = "neovim",
+  mappings: readonly Mapping[] = [],
 ): Session {
   return {
     test,
     groups,
     hints,
     flavor,
+    mappings,
+    typeahead: NO_TYPEAHEAD,
     phase: "loading",
     tasks: [],
     index: 0,
@@ -327,7 +341,13 @@ export function resolved(
 }
 
 function finish(session: Session, at: number): Session {
-  return { ...session, phase: "finished", endedAt: at, blocked: null };
+  return {
+    ...session,
+    phase: "finished",
+    endedAt: at,
+    blocked: null,
+    typeahead: NO_TYPEAHEAD,
+  };
 }
 
 /** The moment a time test runs out, or null. */
@@ -347,29 +367,95 @@ export function tick(session: Session, now: number): Session {
 export function pressKey(session: Session, key: Key, now: number): Session {
   const ticked = tick(session, now);
   if (ticked.phase === "finished" || ticked.phase === "loading") return ticked;
-  const task = currentTask(ticked);
-  if (!task || !ticked.editor) return ticked;
-  const starting = ticked.phase === "ready";
-  const running: Session = starting
-    ? { ...ticked, phase: "running", startedAt: now, taskStartedAt: now }
+  if (!currentTask(ticked) || !ticked.editor) return ticked;
+  const running: Session =
+    ticked.phase === "ready"
+      ? { ...ticked, phase: "running", startedAt: now, taskStartedAt: now }
+      : ticked;
+  const typeahead = typeKey(running.typeahead, key);
+  return runKeys({ ...running, typeahead }, now, false);
+}
+
+/** Whether keys wait for the rest of a mapping. */
+export function isWaiting(session: Session): boolean {
+  return session.typeahead.keys.length > 0;
+}
+
+/** Runs the keys that waited for the rest of a mapping for too long. */
+export function stopWaiting(session: Session, now: number): Session {
+  const ticked = tick(session, now);
+  return ticked.phase === "running" && isWaiting(ticked)
+    ? runKeys(ticked, now, true)
     : ticked;
-  const allowed = allowedCommands(flavorGroups(running.groups, running.flavor));
-  const result = step(running.editor ?? ticked.editor, key, (c) =>
-    allowed.has(c),
-  );
-  const editor = result.state;
-  const blocked = result.blocked
-    ? {
-        command: result.blocked,
-        group: COMMANDS[result.blocked].group,
-        serial: (running.blocked?.serial ?? 0) + 1,
-      }
-    : running.blocked;
+}
+
+/** Runs the keys typed so far, up to those that wait for more of a mapping. */
+function runKeys(start: Session, now: number, timedOut: boolean): Session {
+  const allowed = allowedCommands(flavorGroups(start.groups, start.flavor));
+  let session = start;
+  let late = timedOut;
+  while (session.phase === "running" && isWaiting(session)) {
+    const { editor } = session;
+    // Keys typed while no task is there yet do nothing.
+    if (!editor || !currentTask(session))
+      return { ...session, typeahead: NO_TYPEAHEAD };
+    const next = nextKey(editor, session.typeahead, session.mappings, late);
+    late = false;
+    if (next.status === "wait") return session;
+    if (next.status === "recursive") {
+      const message = "E223: Recursive mapping";
+      return {
+        ...session,
+        editor: { ...editor, message },
+        typeahead: NO_TYPEAHEAD,
+        taskKeys: session.taskKeys + next.presses,
+      };
+    }
+    session = {
+      ...session,
+      typeahead: next.rest,
+      taskKeys: session.taskKeys + next.presses,
+    };
+    if (next.key !== null) {
+      const result = step(editor, next.key, (c) => allowed.has(c));
+      session = {
+        ...session,
+        editor: result.state,
+        typeahead: result.failed ? withoutMapped(next.rest) : next.rest,
+        blocked: result.blocked
+          ? {
+              command: result.blocked,
+              group: COMMANDS[result.blocked].group,
+              serial: (session.blocked?.serial ?? 0) + 1,
+            }
+          : session.blocked,
+      };
+    }
+    // What a mapping types counts as one step, judged once it is done.
+    if (session.typeahead.keys[0]?.typed !== false)
+      session = judge(session, editor, next.key, now);
+  }
+  return session;
+}
+
+/**
+ * Looks at what the last key did to the current task: a mistake, a trip's
+ * next target, or the task done. `before` is the editor the key was typed in.
+ */
+function judge(
+  session: Session,
+  before: EditorState,
+  key: Key | null,
+  now: number,
+): Session {
+  const { editor } = session;
+  const task = currentTask(session);
+  if (!editor || !task) return session;
   // A mistake is a complete change that leaves the text further from what
   // the task wants; in any but an edit task, that is any change. Undo and
   // redo only step back and forth through changes already counted, and text
   // taken out for a put to bring back elsewhere is on its way to the target.
-  let settled = running.settled ?? startSettled(task);
+  let settled = session.settled ?? startSettled(task);
   let mistake = false;
   if (
     editor.mode === "normal" &&
@@ -379,7 +465,7 @@ export function pressKey(session: Session, key: Key, now: number): Session {
     const distance = linesDistance(editor.lines, targetLines(task));
     mistake =
       distance > settled.distance &&
-      !isUndo(ticked.editor, key) &&
+      !(key !== null && isUndo(before, key)) &&
       !(
         task.kind === "edit" &&
         takenForPut(
@@ -392,25 +478,22 @@ export function pressKey(session: Session, key: Key, now: number): Session {
     settled = { lines: editor.lines, distance };
   }
   // A trip's next target counts once the cursor rests on it.
-  const next = task.kind === "trip" ? task.targets[running.visited] : null;
+  const next = task.kind === "trip" ? task.targets[session.visited] : null;
   const visited =
     next &&
     editor.mode === "normal" &&
     editor.pending.length === 0 &&
     samePosition(editor.cursor, next) &&
     sameLines(editor.lines, task.lines)
-      ? running.visited + 1
-      : running.visited;
+      ? session.visited + 1
+      : session.visited;
   const after: Session = {
-    ...running,
-    editor,
-    blocked,
+    ...session,
     settled,
     visited,
-    taskKeys: running.taskKeys + 1,
-    taskMistakes: running.taskMistakes + (mistake ? 1 : 0),
-    mistakes: running.mistakes + (mistake ? 1 : 0),
-    mistakeSerial: running.mistakeSerial + (mistake ? 1 : 0),
+    taskMistakes: session.taskMistakes + (mistake ? 1 : 0),
+    mistakes: session.mistakes + (mistake ? 1 : 0),
+    mistakeSerial: session.mistakeSerial + (mistake ? 1 : 0),
   };
   if (!isDone(task, editor, visited)) return after;
 
@@ -419,7 +502,7 @@ export function pressKey(session: Session, key: Key, now: number): Session {
     kind: task.kind,
     optimal: task.optimal,
     keystrokes: after.taskKeys,
-    ms: now - (running.taskStartedAt ?? now),
+    ms: now - (after.taskStartedAt ?? now),
     groups: task.groups,
     mistakes: after.taskMistakes,
   };
@@ -499,6 +582,28 @@ export function results(session: Session): Results {
     mistakes: session.mistakes,
     byGroup,
   };
+}
+
+/**
+ * The hint of `task` as the person types it: default keys, unless one is not
+ * available, since a mapping or the browser (`reserved`) took it, and another
+ * mapping types it.
+ */
+export function typedHint(
+  task: Task,
+  { flavor, groups, mappings }: Pick<Session, "flavor" | "groups" | "mappings">,
+  reserved: ReadonlySet<Key>,
+): readonly PlanStep[] {
+  if (mappings.length === 0) return task.hint;
+  let state = startEditor(task, flavor, groups);
+  return task.hint.map((planned) => ({
+    ...planned,
+    keys: planned.keys.flatMap((key) => {
+      const keys = keysFor(state, key, mappings, reserved);
+      state = step(state, key).state;
+      return keys;
+    }),
+  }));
 }
 
 /** Describes a blocked command for the notice. */

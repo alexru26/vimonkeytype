@@ -6,6 +6,9 @@
  * page anyway.
  */
 
+import { GROUPS, group, type GroupId } from "@/skills/catalog";
+import type { Key } from "@/vim";
+import { listOf } from "./format";
 import { isApple, type PlatformInfo } from "./platform";
 
 /** The Keyboard Lock API, which TypeScript's DOM types do not include yet. */
@@ -33,6 +36,65 @@ export function shortcutCapture(env: CaptureEnvironment): ShortcutCapture {
     env.document.fullscreenEnabled === true
     ? "keyboard-lock"
     : "unavailable";
+}
+
+const NO_KEYS: ReadonlySet<Key> = new Set();
+const BROWSER_KEYS: ReadonlySet<Key> = new Set(["<C-w>", "<C-n>", "<C-t>"]);
+
+/** The keys the browser keeps for itself right now. */
+export function reservedKeys(
+  capture: ShortcutCapture | null,
+  fullscreen: boolean,
+): ReadonlySet<Key> {
+  return capture === "unavailable" ||
+    (capture === "keyboard-lock" && !fullscreen)
+    ? BROWSER_KEYS
+    : NO_KEYS;
+}
+
+/** The skills with a key among `keys`. */
+function skillsWith(keys: ReadonlySet<Key>): ReadonlySet<GroupId> {
+  return new Set(
+    GROUPS.filter((g) => g.keys.some((k) => keys.has(k))).map((g) => g.id),
+  );
+}
+
+const BROWSER_SKILLS = skillsWith(BROWSER_KEYS);
+const NO_SKILLS: ReadonlySet<GroupId> = new Set();
+
+/**
+ * The skills no test can ask for, since the browser never passes one of their
+ * keys on: typing it would close the tab.
+ */
+export function unavailableSkills(
+  capture: ShortcutCapture | null,
+): ReadonlySet<GroupId> {
+  return capture === "unavailable" ? BROWSER_SKILLS : NO_SKILLS;
+}
+
+/** What to know about a skill with a key the browser keeps, or null. */
+export function shortcutNote(
+  id: GroupId,
+  capture: ShortcutCapture | null,
+): string | null {
+  if (!BROWSER_SKILLS.has(id)) return null;
+  if (capture === "unavailable")
+    return "ctrl-w closes the tab in this browser. practice this in chrome or edge";
+  return capture === "keyboard-lock"
+    ? "ctrl-w closes the tab, except in fullscreen"
+    : null;
+}
+
+/** Why no test can be made when the browser keeps every chosen skill's key. */
+export function keptNotice(
+  chosen: readonly GroupId[],
+  capture: ShortcutCapture | null,
+): string | null {
+  const unavailable = unavailableSkills(capture);
+  if (chosen.length === 0 || !chosen.every((id) => unavailable.has(id)))
+    return null;
+  const names = listOf(chosen.map((id) => group(id).name));
+  return `this browser keeps ctrl-w, which ${names} needs. choose another skill, or practice this in chrome or edge`;
 }
 
 function keyboard(): Partial<Keyboard> | undefined {

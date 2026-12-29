@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 /**
  * A panel dropped down below the test bar. Escape, a click outside or the
@@ -31,6 +31,43 @@ export function Panel({
     (field ?? ref.current)?.focus({ preventScroll: true });
   }, [view]);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.matches(":disabled"))
+      ref.current?.focus({ preventScroll: true });
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      event.stopPropagation();
+      if (event.key === "Tab") {
+        event.preventDefault();
+        const items = [
+          ...(ref.current?.querySelectorAll<HTMLElement>(
+            ":is(button, input, select, textarea):not(:disabled)",
+          ) ?? []),
+        ];
+        const at = items.indexOf(document.activeElement as HTMLElement);
+        const step = event.shiftKey ? -1 : 1;
+        const next =
+          at === -1
+            ? event.shiftKey
+              ? items.length - 1
+              : 0
+            : (at + step + items.length) % items.length;
+        items[next]?.focus();
+        return;
+      }
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   useEffect(() => {
     if (!open) return;
     const onMouseDown = (event: MouseEvent): void => {
@@ -60,30 +97,6 @@ export function Panel({
       data-open={open}
       inert={!open}
       tabIndex={-1}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Tab") {
-          event.preventDefault();
-          const items = [
-            ...event.currentTarget.querySelectorAll<HTMLElement>(
-              ":is(button, input, select, textarea):not(:disabled)",
-            ),
-          ];
-          const at = items.indexOf(document.activeElement as HTMLElement);
-          const step = event.shiftKey ? -1 : 1;
-          const next =
-            at === -1
-              ? event.shiftKey
-                ? items.length - 1
-                : 0
-              : (at + step + items.length) % items.length;
-          items[next]?.focus();
-          return;
-        }
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        onClose();
-      }}
     >
       {children}
     </div>
@@ -119,11 +132,13 @@ export function PanelHeader({
 export function PanelCheck({
   name,
   checked,
+  disabled = false,
   onChange,
   children,
 }: {
   name: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
   children?: ReactNode;
 }) {
@@ -133,6 +148,7 @@ export function PanelCheck({
         type="checkbox"
         className="picker-input"
         checked={checked}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
       />
       <span className="picker-check" aria-hidden="true" />

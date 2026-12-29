@@ -37,6 +37,8 @@ export interface EditorCase {
   keys: string;
   /** Options. Neovim's defaults when left out. */
   options?: CaseOptions;
+  /** Mappings the keys go through, as vimrc lines. */
+  vimrc?: string;
 }
 
 /** A register's contents, as Vim's `getreg(name, 1, 1)` and `getregtype()`. */

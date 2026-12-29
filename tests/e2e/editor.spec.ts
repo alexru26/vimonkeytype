@@ -213,13 +213,15 @@ test.describe("browser-reserved shortcuts", () => {
     test.skip(process.platform === "darwin", "macOS does not reserve them");
     await open(page);
     const capture = page.getByTestId("capture");
-    await expect(capture).toContainText("browser shortcuts reach vim");
+    await expect(capture).toContainText(
+      "fullscreen strongly recommended for all commands",
+    );
 
     await page.getByRole("button", { name: "fullscreen" }).click();
     await expect
       .poll(() => page.evaluate(() => document.fullscreenElement !== null))
       .toBe(true);
-    await expect(capture).toHaveText("hold esc to exit fullscreen");
+    await expect(capture).toContainText("hold esc to exit fullscreen");
 
     // The editor keeps keyboard focus after the click.
     await solveTask(page);
@@ -242,7 +244,7 @@ test.describe("browser-reserved shortcuts", () => {
       0,
     );
     await expect(page.getByTestId("capture")).toContainText(
-      "this browser keeps ctrl+w, ctrl+n and ctrl+t.",
+      "ctrl+w, n and t reach vim in chrome and edge only",
     );
   });
 });

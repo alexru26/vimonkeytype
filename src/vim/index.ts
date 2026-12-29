@@ -27,6 +27,11 @@ export interface StepResult {
   readonly state: EditorState;
   /** A complete command that `allows` rejected, or null. */
   readonly blocked: NormalCommand | null;
+  /**
+   * A command failed or was blocked, which drops the rest of the mapping
+   * that typed it (Neovim's `flush_buffers`).
+   */
+  readonly failed: boolean;
 }
 
 /**
@@ -43,13 +48,16 @@ export function step(
 ): StepResult {
   const editor = new Editor(state);
   editor.message = null;
-  // Neovim records the keys as typed, before mappings and commands.
+  // Neovim records the keys as typed, before mappings and commands. Here the
+  // person's own mappings have already run (see `nextKey`), so a macro holds
+  // what the mappings typed, which differs from Neovim on purpose.
   if (editor.recording !== null)
     editor.recording = {
       ...editor.recording,
       keys: [...editor.recording.keys, key],
     };
   const blocked = anyKey(editor, key, allows);
+  let failed = blocked !== null || editor.flushed;
   // A blocked command never ran, so a macro being recorded leaves it out:
   // the keys typed for it so far and this one.
   if (blocked && editor.recording !== null) {
@@ -66,7 +74,7 @@ export function step(
       ],
     };
   }
-  runStuffed(editor);
+  runStuffed(editor, undefined, () => (failed = true));
   editor.executing = false;
   // Neovim's `normal_check` and `insert_check` show the cursor before the
   // next key, except while typing the text of a counted insert. The command
@@ -76,7 +84,7 @@ export function step(
     updateTopline(editor);
     validateCursor(editor);
   }
-  return { state: editor.toState(), blocked };
+  return { state: editor.toState(), blocked, failed };
 }
 
 /** True while an operator waits for its motion, as after `d` or `c2`. */
@@ -114,6 +122,18 @@ export {
   flavorOptions,
   isVisualMode,
 };
+export {
+  MAPPING_TIMEOUT_MS,
+  NO_TYPEAHEAD,
+  keysFor,
+  nextKey,
+  parseMappings,
+  typeKey,
+  withoutMapped,
+  type Mapping,
+  type MappingProblem,
+  type Typeahead,
+} from "./mappings";
 export { formatKeys, isPrintable, parseKeys, type Key } from "./keys";
 export {
   EX_PARTS,

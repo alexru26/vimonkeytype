@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SOURCES } from "@/content/sources";
 import {
   DEFAULT_SETTINGS,
+  MAX_MAPPINGS,
   SETTINGS_VERSION,
   migrateSettings,
 } from "./settings";
@@ -16,6 +17,7 @@ describe("migrateSettings", () => {
       hints: true,
       flavor: "neovim",
       sources: SOURCES.map((s) => s.id),
+      mappings: "",
     });
   });
 
@@ -56,6 +58,14 @@ describe("migrateSettings", () => {
     expect(read([])).toEqual([]);
     // Settings from before there were sources have them all.
     expect(read(undefined)).toEqual(DEFAULT_SETTINGS.sources);
+  });
+
+  it("keeps key mappings, up to their limit", () => {
+    const read = (mappings: unknown) =>
+      migrateSettings({ version: v, mappings }).mappings;
+    expect(read("inoremap jk <Esc>")).toBe("inoremap jk <Esc>");
+    expect(read("x".repeat(MAX_MAPPINGS + 1))).toBe("");
+    expect(read(undefined)).toBe("");
   });
 
   it("ignores an unknown version", () => {

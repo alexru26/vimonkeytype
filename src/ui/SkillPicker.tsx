@@ -11,7 +11,10 @@ import {
   type SkillGroup,
 } from "@/skills/catalog";
 import type { Flavor } from "@/vim";
+import { CheatSheet } from "./CheatSheet";
+import { useShortcutCapture } from "./FullscreenControl";
 import { Panel, PanelCheck, PanelHeader } from "./Panel";
+import { shortcutNote, unavailableSkills } from "./fullscreen";
 import { idleNotice } from "./idle";
 
 /** The groups of a category under their section headings, in catalog order. */
@@ -45,11 +48,18 @@ export function SkillPicker({
   onClose: () => void;
 }) {
   const [last, setLast] = useState(category);
+  const [explained, setExplained] = useState<GroupId | null>(null);
   if (category !== null && category !== last) setLast(category);
   const shown = CATEGORIES.find((c) => c.id === (category ?? last));
   const groups = shown ? practiceGroups(shown.id, flavor) : [];
   const chosen = new Set(selected);
-  const idle = idleNotice(selected, flavor, texts);
+  const capture = useShortcutCapture();
+  const unavailable = unavailableSkills(capture);
+  const idle = idleNotice(
+    selected.filter((id) => !unavailable.has(id)),
+    flavor,
+    texts,
+  );
   const ordered = (ids: Set<GroupId>): GroupId[] =>
     PRACTICE_GROUPS.map((g) => g.id).filter((id) => ids.has(id));
 
@@ -79,10 +89,11 @@ export function SkillPicker({
               <h3>{section}</h3>
               <ul className="picker-grid">
                 {list.map((g) => (
-                  <li key={g.id}>
+                  <li key={g.id} data-explained={explained === g.id}>
                     <PanelCheck
                       name={g.name}
-                      checked={chosen.has(g.id)}
+                      checked={chosen.has(g.id) && !unavailable.has(g.id)}
+                      disabled={unavailable.has(g.id)}
                       onChange={(checked) => {
                         const next = new Set(selected);
                         if (checked) next.add(g.id);
@@ -95,7 +106,26 @@ export function SkillPicker({
                           <kbd key={k}>{k}</kbd>
                         ))}
                       </span>
+                      {shortcutNote(g.id, capture) && (
+                        <span className="picker-note">
+                          {shortcutNote(g.id, capture)}
+                        </span>
+                      )}
                     </PanelCheck>
+                    <button
+                      type="button"
+                      className="picker-link cheat-toggle"
+                      aria-expanded={explained === g.id}
+                      aria-label={`${explained === g.id ? "hide" : "explain"} ${g.name}`}
+                      onClick={() =>
+                        setExplained(explained === g.id ? null : g.id)
+                      }
+                    >
+                      {explained === g.id ? "hide" : "explain"}
+                    </button>
+                    {explained === g.id && (
+                      <CheatSheet id={g.id} flavor={flavor} />
+                    )}
                   </li>
                 ))}
               </ul>

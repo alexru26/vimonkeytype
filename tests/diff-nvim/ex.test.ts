@@ -1,6 +1,6 @@
 /**
  * Differential tests of ex commands, `&` and the `:` command line. See
- * `engine.test.ts` for how they work.
+ * `engine-cases.ts` for how they work.
  *
  * What the engine leaves out on purpose has no cases: confirming each match
  * (`:s///c`), expressions (`\=`), patterns over several lines, and swapping a

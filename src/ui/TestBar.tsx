@@ -1,6 +1,12 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import {
   practiceCategories,
   practiceGroups,
@@ -15,22 +21,24 @@ import {
   type TestConfig,
 } from "@/tasks/session";
 
-/** The panels that drop down from the bar: a skill category's, or texts. */
-export type PanelId = CategoryId | "texts";
+/** The panels that drop down from the bar: a skill category's or another. */
+export type PanelId = CategoryId | "texts" | "presets";
 
-/** A bar button that leaves keyboard focus on the editor. */
+/** A bar button. A mouse click on it leaves keyboard focus on the editor. */
 function Option({
   active,
   onPick,
   children,
   label,
   title,
+  autoFocus,
 }: {
   active: boolean;
-  onPick: () => void;
+  onPick: (event: MouseEvent) => void;
   children: ReactNode;
   label?: string;
   title?: string;
+  autoFocus?: boolean;
 }) {
   return (
     <button
@@ -39,7 +47,7 @@ function Option({
       aria-pressed={active}
       aria-label={label}
       title={title}
-      tabIndex={-1}
+      autoFocus={autoFocus}
       onClick={onPick}
     >
       {children}
@@ -107,7 +115,10 @@ function useStackWidth(shown: string) {
   return ref;
 }
 
-/** Types a custom number in place; Enter applies, Esc or leaving cancels. */
+/**
+ * Types a custom number in place; Enter applies, Esc or leaving cancels. Enter
+ * goes back to the button when the keyboard opened it.
+ */
 function CustomNumber({
   value,
   max,
@@ -123,16 +134,24 @@ function CustomNumber({
   onApply: (value: number) => void;
   onDone: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  if (!editing) {
+  const [field, setField] = useState<
+    "closed" | "applied" | "by-mouse" | "by-keyboard"
+  >("closed");
+  if (field === "closed" || field === "applied") {
     return (
-      <Option active={active} onPick={() => setEditing(true)}>
+      <Option
+        active={active}
+        autoFocus={field === "applied"}
+        onPick={(event) =>
+          setField(event.detail > 0 ? "by-mouse" : "by-keyboard")
+        }
+      >
         {active ? `${value}${unit}` : "custom"}
       </Option>
     );
   }
   const close = (): void => {
-    setEditing(false);
+    setField("closed");
     onDone();
   };
   return (
@@ -148,11 +167,13 @@ function CustomNumber({
         event.stopPropagation();
         if (event.key === "Escape") close();
         if (event.key !== "Enter") return;
+        event.preventDefault();
         const n = Number(event.currentTarget.value);
         if (Number.isInteger(n) && n >= 1 && n <= max) onApply(n);
-        close();
+        if (field === "by-keyboard") setField("applied");
+        else close();
       }}
-      onBlur={close}
+      onBlur={(event) => (event.relatedTarget ? setField("closed") : close())}
     />
   );
 }
@@ -161,17 +182,20 @@ function CustomNumber({
  * Test settings, in two centered rows, so neither outweighs the other
  * however many skills there are. On top the test types, the chosen type's
  * options, which open and close, and the hints toggle and texts panel, which
- * slide along beside them. Below, the skill categories, right above the panel
- * they open.
+ * slide along beside them. Below, the skill presets and categories, right
+ * above the panel they open.
  */
 export function TestBar({
   settings,
+  preset,
   onChange,
   openPanel,
   onTogglePanel,
   onDone,
 }: {
   settings: Settings;
+  /** The name of the preset with the chosen skills, or null. */
+  preset: string | null;
   onChange: (change: Partial<Settings>) => void;
   openPanel: PanelId | null;
   onTogglePanel: (panel: PanelId) => void;
@@ -186,7 +210,7 @@ export function TestBar({
   // Each type's options keep showing their default while another is chosen.
   const count = goal ? test.count : 25;
   const seconds = time ? test.seconds : 30;
-  const preset = (n: number): n is DocumentSize =>
+  const isPreset = (n: number): n is DocumentSize =>
     (GOAL_PRESETS as readonly number[]).includes(n);
   const stackRef = useStackWidth(`${test.mode} ${document}`);
 
@@ -254,7 +278,7 @@ export function TestBar({
                   setTest({
                     mode: "goal",
                     kind: "document",
-                    count: preset(count) ? count : 25,
+                    count: isPreset(count) ? count : 25,
                   })
                 }
               >
@@ -281,7 +305,7 @@ export function TestBar({
                   value={count}
                   max={MAX_TASKS}
                   unit=""
-                  active={!preset(count)}
+                  active={!isPreset(count)}
                   onApply={(n) =>
                     setTest({ mode: "goal", kind: "tasks", count: n })
                   }
@@ -311,7 +335,6 @@ export function TestBar({
                 .map((s) => s.name)
                 .join(", ") || "none chosen"
             }
-            tabIndex={-1}
             onClick={() => onTogglePanel("texts")}
           >
             texts
@@ -319,6 +342,18 @@ export function TestBar({
         </div>
       </div>
       <div className="bar-group bar-categories">
+        <button
+          type="button"
+          className="bar-option bar-category"
+          aria-expanded={openPanel === "presets"}
+          aria-haspopup="dialog"
+          data-chosen={preset !== null}
+          title={preset ?? "named sets of skills"}
+          onClick={() => onTogglePanel("presets")}
+        >
+          presets
+        </button>
+        <span className="bar-separator" />
         {practiceCategories(settings.flavor).map((category) => {
           const groups = practiceGroups(category.id, settings.flavor);
           const chosen = groups.filter((g) => settings.groups.includes(g.id));
@@ -331,7 +366,6 @@ export function TestBar({
               aria-haspopup="dialog"
               data-chosen={chosen.length > 0}
               title={chosen.map((g) => g.name).join(", ") || "none chosen"}
-              tabIndex={-1}
               onClick={() => onTogglePanel(category.id)}
             >
               {category.name}

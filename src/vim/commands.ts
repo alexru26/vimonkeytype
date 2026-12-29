@@ -375,7 +375,8 @@ export function charKey(char: string): Key {
   return char;
 }
 
-function readCount(
+/** Reads a count at `start`: its value, and where it ends. */
+export function readCount(
   keys: readonly Key[],
   start: number,
 ): { count: number; next: number } {
@@ -395,7 +396,7 @@ function readCount(
  * Reads the counts and `"x` register names before a command. Counts on both
  * sides of a register name multiply, as in Neovim's `normal_cmd`.
  */
-function readPrefix(
+export function readPrefix(
   keys: readonly Key[],
 ):
   | { count: number; register?: string; next: number }

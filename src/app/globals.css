@@ -1,27 +1,10 @@
 /*
- * Colors follow the official neovim.io palette (https://neovim.io/css/main.css).
- * Like neovim.io, the light or dark variant follows the system preference,
- * unless the theme toggle pins one with `data-theme`.
+ * The colors (`--fg`, `--bg`, `--link` and so on) come from
+ * `src/ui/palettes.ts`. Like on neovim.io, the light or dark variant follows
+ * the system preference, unless the theme toggle pins one with `data-theme`.
  */
 :root {
   color-scheme: light dark;
-  --fg: light-dark(#29332f, #a9d5c4);
-  --bg: light-dark(#e7eee8, #0f191f);
-  --accent-bg: light-dark(#d3e4db, #0b151b);
-  --link: light-dark(#195174, #5fb950);
-  --accent: light-dark(#000, #61ff00);
-  --border: light-dark(#658fac, #1174b1);
-  --muted: color-mix(in oklab, var(--fg) 45%, var(--bg));
-  /* The cell a task asks the cursor to reach, or the region to select. */
-  --target: light-dark(#d98e04, #e5a50a);
-  /* Text selected in Visual mode. */
-  --selection: light-dark(#9dc3de, #1f5f8f);
-  --error: light-dark(#b3261e, #ff6b5e);
-  /* Text an edit task still wants added. */
-  --insert: light-dark(#2e7d32, #5fb950);
-  /* Search matches ('hlsearch'), and the one 'incsearch' shows. */
-  --search: light-dark(#d9c9f2, #3d2f63);
-  --incsearch: light-dark(#8e6bd6, #9f7fea);
   --font-mono:
     ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo,
     Consolas, monospace;
@@ -36,7 +19,7 @@
 }
 
 @media (prefers-contrast: more) {
-  :root {
+  :root:root:root {
     --fg: light-dark(#000, #fff);
   }
 }
@@ -60,15 +43,22 @@ body {
     color 0.2s ease;
 }
 
-/* Everything fits one screen: the editor scales down on short windows
-   instead of the page scrolling. */
-.home {
+/* The practice page fits one screen: the editor scales down on short windows
+   instead of the page scrolling. The other pages scroll. */
+.site {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 1rem;
   padding: 1.25rem 2rem;
+}
+
+.home {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
 }
 
 /* On a narrow window the toggles go below the title. */
@@ -81,7 +71,35 @@ body {
   gap: 0.25rem 1rem;
 }
 
+.topbar-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1.5rem;
+}
+
+.site-nav {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.875rem;
+}
+
+.site-nav a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.site-nav a:hover {
+  color: var(--fg);
+}
+
+.site-nav a[aria-current="page"] {
+  color: var(--link);
+}
+
 .topbar-controls {
+  /* The buttons' own padding, so their text lines up with the page. */
+  margin-inline: -0.5rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -124,6 +142,21 @@ body {
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--link);
+  text-decoration: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:is(a, button, input, select, textarea, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
 }
 
 .footnote {
@@ -317,6 +350,11 @@ kbd {
   color: var(--insert);
 }
 
+:is(.selected, .search) .deleted:where(:not(.indent)) {
+  color: var(--fg);
+  background: transparent;
+}
+
 .cursor .deleted {
   color: var(--bg);
   background: transparent;
@@ -337,7 +375,7 @@ kbd {
    selection covers the tint and leaves the line, so it shows what is still
    to take and what was taken too many. */
 .region {
-  background: color-mix(in oklab, var(--target) 26%, transparent);
+  background: color-mix(in oklab, var(--target) 22%, transparent);
   box-shadow: inset 0 -0.12em 0 var(--target);
   /* On a line that wraps, each row is underlined to its own ends. */
   -webkit-box-decoration-break: clone;
@@ -446,7 +484,7 @@ kbd {
 }
 
 .buffer[data-mode="insert"] .mode {
-  background: var(--border);
+  background: var(--muted);
 }
 
 .showcmd {
@@ -459,8 +497,8 @@ kbd {
   text-align: right;
 }
 
-/* Without focus the text blurs and a note asks for a key, as monkeytype
-   does, so it is clear why keys do nothing. */
+/* Without focus the text blurs and a note says how to get it back, like
+   monkeytype, so it is clear why keys do nothing. */
 .editor {
   position: relative;
   /* The gutter, 72 columns of text (the most a text may have) and an
@@ -504,7 +542,7 @@ kbd {
   visibility: visible;
 }
 
-.capture {
+.shortcuts {
   text-wrap: balance;
 }
 
@@ -523,6 +561,51 @@ kbd {
   background: var(--link);
 }
 
+/* What the colors mean, above its button while that is pointed at, focused or
+   clicked. */
+.legend {
+  position: relative;
+}
+
+.legend-button {
+  font: inherit;
+  padding: 0.1em 0.4em;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.25em;
+  cursor: help;
+}
+
+.legend-box {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.5rem);
+  z-index: 2;
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.75rem 1rem;
+  white-space: nowrap;
+  color: var(--fg);
+  background: var(--accent-bg);
+  border: 1px solid color-mix(in oklab, var(--border) 40%, transparent);
+  border-radius: 0.5rem;
+  animation: fade-in 0.15s ease;
+}
+
+.legend-row {
+  display: grid;
+  grid-template-columns: 4ch auto;
+  gap: 0.75rem;
+}
+
+/* On the editor's own background, as the colors are in it. */
+.legend-sample {
+  justify-self: start;
+  background: var(--bg);
+}
+
 /* Test bar: two rows, each centered as a whole. The test types, the chosen
    type's options and the hints toggle, then the skill categories. In a
    narrow window they wrap. */
@@ -536,8 +619,10 @@ kbd {
   transition: opacity 0.25s ease;
 }
 
-/* Out of the way while a test runs, like monkeytype. */
-.practice-screen:has(.practice[data-phase="running"]) .test-bar {
+/* Out of the way while a test runs, like monkeytype, unless the keyboard is
+   on one of its controls. */
+.practice-screen:has(.practice[data-phase="running"])
+  .test-bar:not(:focus-within) {
   opacity: 0;
   pointer-events: none;
 }
@@ -793,6 +878,34 @@ kbd {
   animation-delay: 0.4s;
 }
 
+/* High contrast modes replace colors, and most backgrounds with one. What is
+   told by a background, like the cursor, keeps the page's own colors. What
+   is chosen is underlined. */
+@media (forced-colors: active) {
+  .buffer,
+  .mini-buffer,
+  .legend-sample,
+  .chart-plot,
+  .sparkline,
+  .palette-colors {
+    forced-color-adjust: none;
+    color: var(--fg);
+    background: var(--bg);
+  }
+
+  .site-nav a[aria-current="page"],
+  .flavor-toggle [aria-checked="true"],
+  .theme-toggle [aria-checked="true"],
+  .bar-option[aria-pressed="true"],
+  .bar-category[data-chosen="true"],
+  .preset[aria-pressed="true"] .preset-name,
+  .palette:has(:checked) .palette-name {
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+    text-decoration-thickness: 2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *:not(.blocked, .mistake-flash),
   *::before,
@@ -803,18 +916,28 @@ kbd {
   }
 }
 
-/* Results */
+/* Results: as tall as the editor, so the page stays still. When there are
+   more skills than fit, their table scrolls. */
 
 .results {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
-  min-width: min(100%, 40rem);
+  gap: 1rem;
+  width: 77ch;
+  max-width: 100%;
+  height: 30.5em;
+}
+
+.results-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1rem 3rem;
 }
 
 .results-main {
   display: flex;
-  gap: 3rem;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
 .results-stat {
@@ -823,20 +946,37 @@ kbd {
 }
 
 .results-label {
-  font-size: 1.25rem;
+  font-size: 1rem;
   color: var(--muted);
 }
 
 .results-big {
-  font-size: 3.5rem;
+  font-size: 3.25rem;
   line-height: 1;
   color: var(--link);
+}
+
+/* Empty until a new best is known. It has room for one line from the start, so
+   what is below stays still. */
+.results-best {
+  flex: none;
+  min-height: 1.5em;
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--insert);
+}
+
+.results-charts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
 .results-details {
   display: flex;
   flex-wrap: wrap;
-  gap: 2rem;
+  gap: 0.5rem 2rem;
   margin: 0;
 }
 
@@ -851,25 +991,437 @@ kbd {
 }
 
 .results-groups {
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-
-.results-groups th {
-  font-weight: normal;
-  text-align: left;
-  color: var(--muted);
-}
-
-.results-groups th,
-.results-groups td {
-  padding: 0.2rem 1.5rem 0.2rem 0;
+  flex: 0 1 auto;
+  min-height: 5rem;
+  overflow-y: auto;
 }
 
 .results-config {
   margin: 0;
   font-size: 0.8125rem;
   color: var(--muted);
+}
+
+/* Tables */
+
+.table {
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.table th {
+  font-weight: normal;
+  text-align: left;
+}
+
+.table :is(th, td) {
+  padding: 0.25rem 1.5rem 0.25rem 0;
+  white-space: nowrap;
+}
+
+.table tbody tr:not(.history-detail):hover > :is(th, td) {
+  background: color-mix(in oklab, var(--fg) 5%, transparent);
+}
+
+.table-scroll {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.table .cell-strong {
+  color: var(--link);
+}
+
+.table .cell-skills {
+  min-width: 15rem;
+  max-width: 26rem;
+  white-space: normal;
+}
+
+/* A past test, and how its skills went once it is open. */
+.history-row {
+  cursor: pointer;
+}
+
+.history-button {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.history-button::before {
+  content: "";
+  display: inline-block;
+  width: 0.35em;
+  height: 0.35em;
+  margin-right: 0.75em;
+  vertical-align: 0.15em;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+
+.history-button[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+
+/* Stays in view while a narrow page scrolls the history sideways. */
+.history-skills {
+  position: sticky;
+  left: 0;
+  width: fit-content;
+  max-width: min(44rem, 100vw - 4rem);
+  padding: 0.25rem 0 0.75rem 1.1rem;
+  overflow-x: auto;
+}
+
+.history-skills tbody th {
+  white-space: normal;
+}
+
+@media (max-width: 40rem) {
+  .history-skills {
+    padding-left: 0;
+  }
+
+  .history-skills :is(th, td) {
+    padding-right: 0.75rem;
+  }
+
+  .history-skills :is(th, td):last-child {
+    padding-right: 0;
+  }
+}
+
+.page .history-skills > p {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+  white-space: normal;
+}
+
+.table .cell-line {
+  padding-block: 0;
+  vertical-align: middle;
+}
+
+.change {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.change[data-good="true"] {
+  color: var(--insert);
+}
+
+.change[data-good="false"] {
+  color: var(--error);
+}
+
+/* Charts: one measure each, so one color, and their titles name them. */
+
+.chart {
+  min-width: 0;
+  margin: 0;
+}
+
+.chart figcaption {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.chart-plot {
+  position: relative;
+  width: 100%;
+}
+
+.chart-plot svg,
+.sparkline {
+  display: block;
+}
+
+.chart-grid {
+  stroke: color-mix(in oklab, var(--fg) 14%, transparent);
+  stroke-width: 1;
+}
+
+.chart-label {
+  font-size: 0.6875rem;
+  fill: var(--muted);
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--link);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chart-area {
+  fill: color-mix(in oklab, var(--link) 10%, transparent);
+}
+
+.chart-cross {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.chart-dot {
+  fill: var(--link);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+
+/* Too small for a ring, which would cut the dot off its line. */
+.sparkline .chart-dot {
+  stroke: none;
+}
+
+.chart-tip {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--accent-bg);
+  border: 1px solid color-mix(in oklab, var(--border) 40%, transparent);
+  border-radius: 0.35rem;
+  pointer-events: none;
+  transform: translateX(0.75rem);
+}
+
+.chart-tip[data-side="left"] {
+  transform: translateX(calc(-100% - 0.75rem));
+}
+
+.chart-tip strong {
+  color: var(--fg);
+}
+
+/* The stats and settings pages, which scroll like any page. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  width: min(100%, 72rem);
+  padding-block: 1rem 3rem;
+}
+
+/* Only there to turn all settings off at once, so it has no box. */
+.settings {
+  display: contents;
+}
+
+.page h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.page a {
+  color: var(--link);
+}
+
+.page-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.page-section > * {
+  max-width: 100%;
+}
+
+.page h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  color: var(--link);
+}
+
+.page h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: normal;
+}
+
+.page p {
+  margin: 0;
+}
+
+.page-about {
+  max-width: 80ch;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.page code {
+  font-family: inherit;
+  color: var(--fg);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.filter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.filter select {
+  max-width: 100%;
+}
+
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 3rem;
+  margin: 0;
+}
+
+.tiles dt {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.tiles dd {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+.chart-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
+  gap: 1.5rem 2.5rem;
+  width: 100%;
+}
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.setting .toggle {
+  margin-left: -0.6em;
+}
+
+.setting + .setting,
+.setting + .picker-group {
+  margin-top: 0.75rem;
+}
+
+.palettes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.palette {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in oklab, var(--border) 50%, transparent);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.palette input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.palette:has(:checked) {
+  border-color: var(--link);
+  box-shadow: 0 0 0 1px var(--link);
+}
+
+.palette:has(:focus-visible) {
+  outline: 2px solid var(--link);
+  outline-offset: 3px;
+}
+
+.palette-colors {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.palette-colors span {
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+}
+
+.mappings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: min(100%, 50rem);
+}
+
+.problems {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--error);
+}
+
+.backup,
+.backup-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 50rem;
+}
+
+.backup-ask p {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.backup-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
 }
 
 /* Panels: each skill category and the texts have a button in the test bar,
@@ -1043,12 +1595,17 @@ kbd {
   transform: rotate(45deg) scale(1);
 }
 
+.picker-group:has(.picker-input:disabled) {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .picker-input:focus-visible + .picker-check {
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
 
-.picker-group:hover .picker-check {
+.picker-group:not(:has(:disabled)):hover .picker-check {
   border-color: var(--link);
 }
 
@@ -1062,6 +1619,12 @@ kbd {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+
+.picker-note {
+  grid-area: 3 / 2;
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
 .picker-keys kbd {
@@ -1079,6 +1642,200 @@ kbd {
   margin: 0;
   font-size: 0.85em;
   color: var(--target);
+}
+
+/* A skill explained: a link beside its name opens a line per key, across the
+   whole panel. */
+
+.picker-grid > li {
+  position: relative;
+}
+
+.picker-grid > li[data-explained="true"] {
+  grid-column: 1 / -1;
+}
+
+.cheat-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  line-height: 1.5;
+}
+
+/* Room for the link beside a long name. */
+.picker-grid > li:has(.cheat-toggle) .picker-name {
+  padding-right: 4.5rem;
+}
+
+.cheat-sheet {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.75rem 1.25rem;
+  margin: 1rem 0 0;
+  padding: 1rem 0 0.5rem 1.9rem;
+  border-top: 1px solid color-mix(in oklab, var(--border) 30%, transparent);
+  animation: fade-in 0.15s ease-out;
+}
+
+.cheat-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: start;
+}
+
+.cheat-row dd {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 0.25rem 1.25rem;
+  margin: 0;
+}
+
+@media (max-width: 52rem) {
+  .cheat-row dd {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.cheat-sheet kbd {
+  padding: 0.1em 0.45em;
+  font-size: 0.875rem;
+  color: var(--fg);
+  background: var(--bg);
+  border-color: color-mix(in oklab, var(--border) 60%, transparent);
+}
+
+.cheat-does {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.cheat-example {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
+.cheat-typed {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  color: var(--muted);
+}
+
+.key-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+}
+
+.cheat-sheet .key-list kbd {
+  font-size: 0.75rem;
+}
+
+.mini-buffer {
+  display: block;
+  padding: 0.15rem 0.5rem;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre;
+  background: var(--bg);
+  border-radius: 0.3rem;
+}
+
+.mini-line {
+  display: block;
+}
+
+.mini-cursor {
+  color: var(--bg);
+  background: var(--fg);
+}
+
+.mini-buffer[data-mode="insert"] .mini-cursor {
+  color: inherit;
+  background: none;
+  box-shadow: -2px 0 0 var(--fg);
+}
+
+/* Presets */
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0 0 0 0.25rem;
+  padding: 0;
+  list-style: none;
+}
+
+.preset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 1px solid color-mix(in oklab, var(--border) 40%, transparent);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.preset:hover:not(:disabled),
+.preset[aria-pressed="true"] {
+  border-color: var(--link);
+}
+
+.preset[aria-pressed="true"] .preset-name {
+  color: var(--link);
+}
+
+.preset:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.preset-name {
+  overflow-wrap: anywhere;
+}
+
+.preset-skills {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.preset-links {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.preset-links .picker-link[data-asking="true"] {
+  color: var(--error);
+}
+
+.preset-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0 0 0 0.25rem;
+}
+
+.preset-grid + .preset-form {
+  margin-top: 1rem;
+}
+
+.preset-form .text-input {
+  flex: 1 1 14rem;
+  max-width: 24rem;
 }
 
 /* A person's own texts, and the form for one. */
@@ -1236,9 +1993,8 @@ kbd {
   color: var(--error);
 }
 
-.panel :is(button, select, textarea, input[type="text"]):focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
+.page > .notice {
+  margin: 3rem 0;
 }
 
 .picker-footer {

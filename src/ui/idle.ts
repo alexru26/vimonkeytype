@@ -11,6 +11,7 @@ import {
 import { idleGroups, unmetPartners } from "@/tasks/edit";
 import { needs, unsuitedGroups } from "@/tasks/suits";
 import type { Flavor } from "@/vim";
+import { listOf } from "./format";
 
 /** Why the chosen texts leave nothing to practice on, or null. */
 export function noTextNotice({ sources, own }: TextChoice): string | null {
@@ -58,7 +59,7 @@ export function idleNotice(
     .map(([need, list]) => {
       const names = list.map((g) => group(g).name);
       const verb = list.length > 1 ? "need" : "needs";
-      return `${listOf(names, "and")} ${verb} ${need}`;
+      return `${listOf(names)} ${verb} ${need}`;
     })
     .join(". ");
 }
@@ -93,9 +94,4 @@ function needOf(set: readonly GroupId[], idle: GroupId): string {
     set.map((g) => group(g).name),
     "or",
   );
-}
-
-function listOf(items: readonly string[], joiner: string): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} ${joiner} ${items.at(-1) ?? ""}`;
 }

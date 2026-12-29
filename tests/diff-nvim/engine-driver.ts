@@ -1,11 +1,18 @@
 import {
+  NO_TYPEAHEAD,
   cleanJumplist,
   createState,
   feedKeys,
   incsearch,
   isVisualMode,
   lastPattern,
+  nextKey,
   operatorPending,
+  parseKeys,
+  parseMappings,
+  step,
+  typeKey,
+  withoutMapped,
 } from "@/vim";
 import type { EditorState, Register } from "@/vim";
 import {
@@ -62,11 +69,50 @@ export function showsMatch({ lines, cursor, keys, options }: EditorCase) {
   return incsearch(state) !== null;
 }
 
+/** Types `keys` through the mappings in `vimrc`, all of them without a wait. */
+function feedMapped(
+  start: EditorState,
+  keys: string,
+  vimrc: string,
+): EditorState {
+  const { mappings, problems } = parseMappings(vimrc);
+  if (problems.length > 0) throw new Error(JSON.stringify(problems));
+  let state = start;
+  let typeahead = NO_TYPEAHEAD;
+  for (const key of parseKeys(keys)) {
+    typeahead = typeKey(typeahead, key);
+    while (typeahead.keys.length > 0) {
+      const next = nextKey(state, typeahead, mappings);
+      if (next.status === "wait") break;
+      if (next.status === "recursive") {
+        typeahead = NO_TYPEAHEAD;
+        break;
+      }
+      typeahead = next.rest;
+      if (next.key === null) continue;
+      const result = step(state, next.key);
+      state = result.state;
+      if (result.failed) typeahead = withoutMapped(typeahead);
+    }
+  }
+  return state;
+}
+
 /** Runs cases through the vim engine, for comparison with Neovim. */
 export function createEngineDriver(): EditorDriver {
   return {
-    run({ lines, cursor, keys, options }: EditorCase): Promise<EditorSnapshot> {
-      const state = feedKeys(createState(lines, cursor, options), keys);
+    run({
+      lines,
+      cursor,
+      keys,
+      options,
+      vimrc,
+    }: EditorCase): Promise<EditorSnapshot> {
+      const start = createState(lines, cursor, options);
+      const state =
+        vimrc === undefined
+          ? feedKeys(start, keys)
+          : feedMapped(start, keys, vimrc);
       // While a pattern is typed, Neovim shows the cursor after the match.
       // Once more than the pattern of a `:s` or `:g` is typed it does not.
       const match = incsearch(state);

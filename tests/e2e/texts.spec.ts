@@ -283,6 +283,28 @@ test("the panel keeps within a narrow window", async ({ page }) => {
   await inside();
 });
 
+test("a text that could not be saved keeps the keyboard in the panel", async ({
+  page,
+}) => {
+  await open(page);
+  await openTexts(page);
+  await panel(page).getByRole("button", { name: "add a text" }).click();
+  await source(page).fill("one two three");
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = () => {
+      throw new Error("blocked");
+    };
+  });
+  const save = panel(page).getByRole("button", { name: "save" });
+  await save.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("text-problems")).toContainText(
+    "could not save",
+  );
+  await expect(save).toBeFocused();
+  await closeTexts(page);
+});
+
 test("saving twice quickly adds a text once", async ({ page }) => {
   await open(page);
   await openTexts(page);

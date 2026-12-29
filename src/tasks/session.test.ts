@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { GroupId } from "@/skills/catalog";
-import { parseKeys, type Selection } from "@/vim";
+import { parseKeys, parseMappings, type Selection } from "@/vim";
 import {
   addTasks,
   blockedMessage,
   currentTask,
+  isWaiting,
   newSession,
   pressKey,
   resolved,
   results,
   staleHint,
+  stopWaiting,
   tick,
   type Session,
   type TestConfig,
@@ -520,5 +522,112 @@ describe("a session with selections", () => {
     // A count waits for its command, whatever is selected meanwhile.
     expect(type(s, "l", 0).records).toHaveLength(0);
     expect(type(s, "v", 0).records).toHaveLength(1);
+  });
+});
+
+describe("key mappings", () => {
+  function mapped(
+    vimrc: string,
+    tasks: Parameters<typeof addTasks>[1],
+    groups: GroupId[],
+  ): Session {
+    const { mappings } = parseMappings(vimrc);
+    return addTasks(
+      newSession({ mode: "unlimited" }, groups, true, "neovim", mappings),
+      tasks,
+    );
+  }
+  const type = (session: Session, keys: string): Session =>
+    parseKeys(keys).reduce((s, key, i) => pressKey(s, key, 100 + i), session);
+
+  it("counts the keys pressed, not the keys a mapping types", () => {
+    const session = type(
+      mapped("nnoremap ,, 2w", [task([0, 0], [0, 8], "2w")], GROUPS),
+      ",,",
+    );
+    expect(session.records).toMatchObject([{ keystrokes: 2, optimal: 2 }]);
+  });
+
+  it("waits for a longer mapping, then runs the keys as typed", () => {
+    const start = mapped(
+      "nnoremap wx l",
+      [task([0, 0], [0, 4], "w"), task([0, 4], [0, 8], "w")],
+      GROUPS,
+    );
+    const waiting = type(start, "w");
+    expect(isWaiting(waiting)).toBe(true);
+    expect(waiting.phase).toBe("running");
+    expect(waiting.records).toHaveLength(0);
+    const done = stopWaiting(waiting, 1_100);
+    expect(isWaiting(done)).toBe(false);
+    expect(done.records).toMatchObject([{ keystrokes: 1 }]);
+    // A key that no mapping goes on with ends the wait too. Each key counts
+    // for the task it was used on.
+    const typed = type(waiting, "w");
+    expect(typed.records).toMatchObject([{ keystrokes: 1 }]);
+    expect(isWaiting(typed)).toBe(true);
+  });
+
+  it("judges a mapping once it is done, not on the way", () => {
+    // `ddp` swaps lines: without `p` a line would be missing.
+    const target = ["four five six", "one two three"];
+    const swap = edit([0, 0], target, [1, 0], "ddp");
+    const session = type(
+      mapped(
+        "nnoremap <Space>j :<C-u>m+1<CR>\nnnoremap K ddp",
+        [swap],
+        ["delete-operator", "yank-put"],
+      ),
+      "K",
+    );
+    expect(session.records).toMatchObject([{ keystrokes: 1, mistakes: 0 }]);
+  });
+
+  it("blocks commands outside the chosen skills, and drops the rest", () => {
+    const session = type(
+      mapped("nnoremap X ddw", [task([0, 0], [0, 8], "2w")], GROUPS),
+      "X",
+    );
+    expect(session.blocked?.command).toBe("d");
+    expect(session.editor?.cursor).toEqual({ line: 0, col: 0 });
+    expect(isWaiting(session)).toBe(false);
+  });
+
+  it("stops a mapping that never ends", () => {
+    const session = type(
+      mapped("nmap x y\nnmap y x", [task([0, 0], [0, 8], "2w")], GROUPS),
+      "x",
+    );
+    expect(session.editor?.message).toBe("E223: Recursive mapping");
+    expect(isWaiting(session)).toBe(false);
+  });
+
+  it("takes any number of keys through mappings that do end", () => {
+    const start = mapped(
+      "nnoremap e 0\nnnoremap n 0\nnnoremap nx w",
+      [task([0, 0], [0, 8], "2w")],
+      [...GROUPS, "line-positions"],
+    );
+    // Each `n` waits for `nx`, until the next one ends its wait.
+    for (const key of ["e", "n"]) {
+      const messages = new Set<string | null>();
+      let session = start;
+      for (let n = 0; n < 1_500; n++) {
+        session = pressKey(session, key, 100 + n);
+        messages.add(session.editor?.message ?? null);
+      }
+      expect([...messages], key).not.toContain("E223: Recursive mapping");
+    }
+  });
+
+  it("counts the keys typed into a mapping that never ends", () => {
+    const start = mapped(
+      "nmap x y\nnmap y x\nnmap xw dd",
+      [task([0, 0], [0, 8], "2w")],
+      GROUPS,
+    );
+    expect(type(start, "yy2w").records).toMatchObject([{ keystrokes: 4 }]);
+    // The second key only ends the wait for `xw`, and is dropped as well.
+    expect(type(start, "xb2w").records).toMatchObject([{ keystrokes: 4 }]);
   });
 });

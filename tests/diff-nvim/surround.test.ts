@@ -1,6 +1,6 @@
 /**
  * Differential tests of surrounds against the nvim-surround release
- * `package.json` pins. See `engine.test.ts` for how they work.
+ * `package.json` pins. See `engine-cases.ts` for how they work.
  *
  * What the engine leaves out on purpose has no cases: `yS`, `ySS`, `cS`,
  * Visual `gS`, the insert mode mappings, the `i` surround, cancelling with a

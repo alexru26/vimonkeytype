@@ -184,6 +184,7 @@ describe("textDiff", () => {
   });
 
   it("marks exactly the lines to select, whatever moves where", () => {
+    const wrong: unknown[] = [];
     for (const { lines } of CORPUS) {
       for (let from = 0; from < lines.length; from++) {
         for (let to = from + 2; to <= Math.min(from + 6, lines.length); to++) {
@@ -196,15 +197,21 @@ describe("textDiff", () => {
             const diff = textDiff(lines, target, {
               region: new Set(region),
             });
-            expect([...diff.lines.keys()]).toEqual(region);
-            expect([...diff.lines.values()].every((d) => d.removed)).toBe(true);
+            const marked = [...diff.lines.keys()];
             const added = [...diff.added.values()];
-            expect(added).toHaveLength(1);
-            expect(added[0]).toHaveLength(block.length);
+            // An `expect` for each of so many cases would take most of the time.
+            const exact =
+              marked.length === region.length &&
+              marked.every((line, i) => line === region[i]) &&
+              [...diff.lines.values()].every((d) => d.removed) &&
+              added.length === 1 &&
+              added[0]?.length === block.length;
+            if (!exact) wrong.push({ lines, from, to, at });
           }
         }
       }
     }
+    expect(wrong).toEqual([]);
   });
 
   it("shows an indent in each line, though it makes some lines equal", () => {
