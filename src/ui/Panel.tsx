@@ -119,11 +119,13 @@ export function PanelHeader({
 export function PanelCheck({
   name,
   checked,
+  disabled = false,
   onChange,
   children,
 }: {
   name: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
   children?: ReactNode;
 }) {
@@ -133,6 +135,7 @@ export function PanelCheck({
         type="checkbox"
         className="picker-input"
         checked={checked}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
       />
       <span className="picker-check" aria-hidden="true" />

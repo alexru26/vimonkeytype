@@ -178,9 +178,7 @@ test("a backup without readable settings leaves the ones here", async ({
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
-test("the toggles work with the keyboard, except beside the editor", async ({
-  page,
-}) => {
+test("the toggles work with the keyboard on every page", async ({ page }) => {
   await page.goto("/settings/");
   const radio = (name: string) =>
     page.getByRole("radio", { name, exact: true });
@@ -212,7 +210,11 @@ test("the toggles work with the keyboard, except beside the editor", async ({
   await open(page);
   await page.getByRole("link", { name: "settings" }).focus();
   await page.keyboard.press("Tab");
-  await expect(page.locator(".toggle :focus")).toHaveCount(0);
+  await expect(radio("vim")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("textbox", { name: /^Vim editor/ }),
+  ).toBeFocused();
 });
 
 test("tabs keep each other's settings, and never cut a test short", async ({
@@ -236,6 +238,12 @@ test("tabs keep each other's settings, and never cut a test short", async ({
   // A test someone has started goes on, and the next one has the change.
   await waitForReady(page);
   await press(page, "2");
+  await other.evaluate(() => {
+    const key = "vimonkeytype.settings";
+    const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
+    const sources = ["prose"];
+    localStorage.setItem(key, JSON.stringify({ ...stored, sources }));
+  });
   await otherHints.check();
   await expect(hints).toHaveAttribute("aria-pressed", "true");
   await page.waitForTimeout(500);

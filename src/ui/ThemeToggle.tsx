@@ -5,7 +5,7 @@ import { THEMES } from "./theme";
 import { setTheme, useTheme } from "./themeStore";
 
 /** Switches between light, dark and the system theme. */
-export function ThemeToggle({ focusable }: { focusable: boolean }) {
+export function ThemeToggle({ keepFocus }: { keepFocus?: boolean }) {
   // Unknown while prerendering; CSS marks the choice from `data-theme`.
   const current = useTheme();
   return (
@@ -14,7 +14,7 @@ export function ThemeToggle({ focusable }: { focusable: boolean }) {
       label="theme"
       values={THEMES}
       current={current}
-      focusable={focusable}
+      keepFocus={keepFocus}
       onChange={setTheme}
     />
   );

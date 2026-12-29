@@ -13,7 +13,7 @@ import {
 const noSubscription = (): (() => void) => () => undefined;
 
 /** Fixed for the page's lifetime, and unknown while prerendering. */
-function useShortcutCapture(): ShortcutCapture | null {
+export function useShortcutCapture(): ShortcutCapture | null {
   return useSyncExternalStore(
     noSubscription,
     () => shortcutCapture({ navigator, document }),
@@ -65,7 +65,6 @@ export function FullscreenControl() {
           type="button"
           className="fullscreen-button"
           // Keep keyboard focus on the editor.
-          tabIndex={-1}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => void enterLockedFullscreen()}
         >
@@ -78,9 +77,8 @@ export function FullscreenControl() {
   if (capture === "unavailable") {
     return (
       <span className="capture" data-testid="capture">
-        this browser keeps <kbd>ctrl</kbd>+<kbd>w</kbd>, <kbd>ctrl</kbd>+
-        <kbd>n</kbd> and <kbd>ctrl</kbd>+<kbd>t</kbd>. chrome and edge pass them
-        to vim in fullscreen
+        <kbd>ctrl</kbd>+<kbd>w</kbd>, <kbd>n</kbd> and <kbd>t</kbd> reach vim in
+        chrome and edge only
       </span>
     );
   }

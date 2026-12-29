@@ -17,6 +17,8 @@ import { SkillPicker } from "./SkillPicker";
 import { TestBar, type PanelId } from "./TestBar";
 import { TestRunner } from "./TestRunner";
 import { TextPicker } from "./TextPicker";
+import { useShortcutCapture } from "./FullscreenControl";
+import { unavailableSkills } from "./fullscreen";
 import { idleNotice, noTextNotice } from "./idle";
 import { useOwnTexts } from "./ownTextsStore";
 import { usePresets } from "./presetsStore";
@@ -49,6 +51,15 @@ interface Shown {
 /** The practice screen: test settings, the test itself and its results. */
 export function PracticeScreen() {
   const settings = useSettings();
+  const unavailable = unavailableSkills(useShortcutCapture());
+  // What tests practice: the chosen skills this browser has the keys for.
+  const practiced = useMemo<Settings>(
+    () => ({
+      ...settings,
+      groups: settings.groups.filter((id) => !unavailable.has(id)),
+    }),
+    [settings, unavailable],
+  );
   const hydrated = useHydrated();
   const [restarts, setRestarts] = useState(0);
   const [panel, setPanel] = useState<PanelId | null>(null);
@@ -69,12 +80,17 @@ export function PracticeScreen() {
   // test on screen fades out first, and quick changes in a row start one
   // test, not one each. Skill and text changes wait for the panel to close,
   // and what another tab changes waits until a started test is left.
-  const local = `${withOwn ? own?.revision : ""}#${restarts}`;
-  const asked = `${useOwnChanges()}#${local}`;
-  const wanted = `${JSON.stringify(settings)}#${local}`;
+  const asked = `${useOwnChanges()}#${own?.revision}#${restarts}`;
+  const wanted = `${JSON.stringify(practiced)}#${withOwn ? own?.revision : ""}#${restarts}`;
   const [shown, setShown] = useState<Shown | null>(null);
   if (ready && shown === null)
-    setShown({ key: wanted, asked, started: false, settings, texts });
+    setShown({
+      key: wanted,
+      asked,
+      started: false,
+      settings: practiced,
+      texts,
+    });
   if (shown?.key === wanted && shown.asked !== asked)
     setShown({ ...shown, asked });
   const fading =
@@ -85,11 +101,18 @@ export function PracticeScreen() {
   useEffect(() => {
     if (!fading) return;
     const timer = setTimeout(
-      () => setShown({ key: wanted, asked, started: false, settings, texts }),
+      () =>
+        setShown({
+          key: wanted,
+          asked,
+          started: false,
+          settings: practiced,
+          texts,
+        }),
       FADE_MS,
     );
     return () => clearTimeout(timer);
-  }, [fading, wanted, asked, settings, texts]);
+  }, [fading, wanted, asked, practiced, texts]);
   const start = useCallback(
     () => setShown((test) => test && { ...test, started: true }),
     [],
@@ -152,7 +175,7 @@ export function PracticeScreen() {
           own={own?.items ?? []}
           notice={
             noTextNotice(texts) ??
-            idleNotice(settings.groups, settings.flavor, texts)
+            idleNotice(practiced.groups, settings.flavor, texts)
           }
           onChange={(next) => change({ sources: next })}
           onClose={closePanel}

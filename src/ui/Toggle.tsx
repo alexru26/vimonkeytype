@@ -13,7 +13,7 @@ export function Toggle<T extends string>({
   label,
   values,
   current,
-  focusable,
+  keepFocus = false,
   onChange,
 }: {
   name: string;
@@ -21,8 +21,8 @@ export function Toggle<T extends string>({
   values: readonly T[];
   /** Null while it is not known. */
   current: T | null;
-  /** Off where the keyboard focus has to stay on the editor. */
-  focusable: boolean;
+  /** On where a click leaves the keyboard focus alone, for the editor. */
+  keepFocus?: boolean;
   onChange: (value: T) => void;
 }) {
   const tabStop = current ?? values[0];
@@ -44,7 +44,7 @@ export function Toggle<T extends string>({
       role="radiogroup"
       aria-label={label}
       data-testid={`${name}-toggle`}
-      onKeyDown={focusable ? onKeyDown : undefined}
+      onKeyDown={onKeyDown}
     >
       {values.map((value) => (
         <button
@@ -53,8 +53,8 @@ export function Toggle<T extends string>({
           role="radio"
           aria-checked={current === value}
           data-value={value}
-          tabIndex={focusable && value === tabStop ? 0 : -1}
-          onMouseDown={(event) => !focusable && event.preventDefault()}
+          tabIndex={value === tabStop ? 0 : -1}
+          onMouseDown={(event) => keepFocus && event.preventDefault()}
           onClick={() => onChange(value)}
         >
           {value}

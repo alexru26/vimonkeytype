@@ -12,6 +12,7 @@ function press(
       code: "",
       ctrlKey: false,
       altKey: false,
+      shiftKey: false,
       metaKey: false,
       isComposing: false,
       ...extra,
@@ -47,6 +48,9 @@ describe("toVimKey", () => {
     expect(press("Shift", { code: "ShiftLeft" })).toBeNull();
     expect(press("Control", { ctrlKey: true, code: "ControlLeft" })).toBeNull();
     expect(press("r", { altKey: true, code: "KeyR" })).toBeNull();
+    // The way out of the editor without a mouse.
+    expect(press("Tab", { shiftKey: true })).toBeNull();
+    expect(press("Tab")).toBe("<Tab>");
     expect(press("c", { metaKey: true, code: "KeyC" })).toBeNull();
     expect(press("a", { isComposing: true })).toBeNull();
     expect(press("Process")).toBeNull();

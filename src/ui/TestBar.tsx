@@ -39,7 +39,6 @@ function Option({
       aria-pressed={active}
       aria-label={label}
       title={title}
-      tabIndex={-1}
       onClick={onPick}
     >
       {children}
@@ -314,7 +313,6 @@ export function TestBar({
                 .map((s) => s.name)
                 .join(", ") || "none chosen"
             }
-            tabIndex={-1}
             onClick={() => onTogglePanel("texts")}
           >
             texts
@@ -329,7 +327,6 @@ export function TestBar({
           aria-haspopup="dialog"
           data-chosen={preset !== null}
           title={preset ?? "named sets of skills"}
-          tabIndex={-1}
           onClick={() => onTogglePanel("presets")}
         >
           presets
@@ -347,7 +344,6 @@ export function TestBar({
               aria-haspopup="dialog"
               data-chosen={chosen.length > 0}
               title={chosen.map((g) => g.name).join(", ") || "none chosen"}
-              tabIndex={-1}
               onClick={() => onTogglePanel(category.id)}
             >
               {category.name}

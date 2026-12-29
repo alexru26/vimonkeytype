@@ -82,11 +82,11 @@ test("skills that need a partner say so", async ({ page }) => {
   );
 
   await presetSettings(page, {
-    groups: ["basic-movement", "insert-editing"],
+    groups: ["basic-movement", "insert-put"],
   });
   await open(page);
   await expect(page.getByTestId("idle")).toHaveText(
-    "insert-mode editing needs insert and append, open line or change operator too",
+    "insert-mode put needs yank and put too. insert-mode put needs insert and append or open line too. insert-mode put needs word objects or word motions too",
   );
   await solveTask(page);
 });
@@ -172,7 +172,7 @@ test("a new line shows on a row of its own, between the lines around it", async 
 test("a line that goes is marked whole, and one that moves shows in both places", async ({
   page,
 }) => {
-  await seedRandom(page, 2);
+  await seedRandom(page, 3);
   await presetSettings(page, {
     groups: ["basic-movement", "visual-line", "yank-put", "delete-operator"],
   });

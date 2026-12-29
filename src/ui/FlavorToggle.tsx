@@ -7,7 +7,7 @@ import { updateSettings, useSettings } from "./settingsStore";
 const FLAVORS: readonly Flavor[] = ["neovim", "vim"];
 
 /** Switches between Neovim's defaults and Vim's, which tests follow. */
-export function FlavorToggle({ focusable }: { focusable: boolean }) {
+export function FlavorToggle({ keepFocus }: { keepFocus?: boolean }) {
   const { flavor } = useSettings();
   return (
     <Toggle
@@ -15,7 +15,7 @@ export function FlavorToggle({ focusable }: { focusable: boolean }) {
       label="editor"
       values={FLAVORS}
       current={flavor}
-      focusable={focusable}
+      keepFocus={keepFocus}
       onChange={(value) => updateSettings({ flavor: value })}
     />
   );

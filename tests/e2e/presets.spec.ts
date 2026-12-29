@@ -75,11 +75,10 @@ test("a skill explains its keys without being chosen", async ({ page }) => {
   await open(page);
   await bar(page).getByRole("button", { name: "movement" }).click();
   const picker = page.getByRole("dialog", { name: "movement skills" });
-  const explain = picker.getByRole("button", {
-    name: "what line positions does",
-  });
-  await explain.click();
-  await expect(explain).toHaveAttribute("aria-expanded", "true");
+  await picker.getByRole("button", { name: "explain line positions" }).click();
+  await expect(
+    picker.getByRole("button", { name: "hide line positions" }),
+  ).toHaveAttribute("aria-expanded", "true");
   const sheet = picker.getByTestId("cheat-sheet");
   await expect(sheet).toHaveCount(1);
   await expect(sheet).toContainText("end of the line");
@@ -88,12 +87,12 @@ test("a skill explains its keys without being chosen", async ({ page }) => {
   ).not.toBeChecked();
   // Another one takes its place.
   await picker
-    .getByRole("button", { name: "what word motions does", exact: true })
+    .getByRole("button", { name: "explain word motions", exact: true })
     .click();
   await expect(sheet).toHaveCount(1);
   await expect(sheet).toContainText("start of the next word");
   await picker
-    .getByRole("button", { name: "what word motions does", exact: true })
+    .getByRole("button", { name: "hide word motions", exact: true })
     .click();
   await expect(sheet).toHaveCount(0);
 });

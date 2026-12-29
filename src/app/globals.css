@@ -561,6 +561,51 @@ kbd {
   background: var(--link);
 }
 
+/* What the colors mean, above its button while that is pointed at, focused or
+   clicked. */
+.legend {
+  position: relative;
+}
+
+.legend-button {
+  font: inherit;
+  padding: 0.1em 0.4em;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.25em;
+  cursor: help;
+}
+
+.legend-box {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.5rem);
+  z-index: 2;
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.75rem 1rem;
+  white-space: nowrap;
+  color: var(--fg);
+  background: var(--accent-bg);
+  border: 1px solid color-mix(in oklab, var(--border) 40%, transparent);
+  border-radius: 0.5rem;
+  animation: fade-in 0.15s ease;
+}
+
+.legend-row {
+  display: grid;
+  grid-template-columns: 4ch auto;
+  gap: 0.75rem;
+}
+
+/* On the editor's own background, as the colors are in it. */
+.legend-sample {
+  justify-self: start;
+  background: var(--bg);
+}
+
 /* Test bar: two rows, each centered as a whole. The test types, the chosen
    type's options and the hints toggle, then the skill categories. In a
    narrow window they wrap. */
@@ -829,6 +874,34 @@ kbd {
 /* Tasks are usually ready at once; only a real wait shows the note. */
 .notice.loading {
   animation-delay: 0.4s;
+}
+
+/* High contrast modes replace colors, and most backgrounds with one. What is
+   told by a background, like the cursor, keeps the page's own colors. What
+   is chosen is underlined. */
+@media (forced-colors: active) {
+  .buffer,
+  .mini-buffer,
+  .legend-sample,
+  .chart-plot,
+  .sparkline,
+  .palette-colors {
+    forced-color-adjust: none;
+    color: var(--fg);
+    background: var(--bg);
+  }
+
+  .site-nav a[aria-current="page"],
+  .flavor-toggle [aria-checked="true"],
+  .theme-toggle [aria-checked="true"],
+  .bar-option[aria-pressed="true"],
+  .bar-category[data-chosen="true"],
+  .preset[aria-pressed="true"] .preset-name,
+  .palette:has(:checked) .palette-name {
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+    text-decoration-thickness: 2px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1452,12 +1525,17 @@ kbd {
   transform: rotate(45deg) scale(1);
 }
 
+.picker-group:has(.picker-input:disabled) {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .picker-input:focus-visible + .picker-check {
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
 
-.picker-group:hover .picker-check {
+.picker-group:not(:has(:disabled)):hover .picker-check {
   border-color: var(--link);
 }
 
@@ -1471,6 +1549,12 @@ kbd {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+
+.picker-note {
+  grid-area: 3 / 2;
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
 .picker-keys kbd {

@@ -299,7 +299,7 @@ export function SettingsView() {
     <fieldset className="settings" disabled={palette === null}>
       <Section title="appearance">
         <Setting name="theme" about="system follows your device">
-          <ThemeToggle focusable />
+          <ThemeToggle />
         </Setting>
         <Setting
           name="colors"
@@ -318,7 +318,7 @@ export function SettingsView() {
           name="editor"
           about="whose defaults to practice. neovim adds a few mappings and plugins"
         >
-          <FlavorToggle focusable />
+          <FlavorToggle />
         </Setting>
         <PanelCheck
           name="show hints"

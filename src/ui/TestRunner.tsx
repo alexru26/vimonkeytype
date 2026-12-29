@@ -354,6 +354,16 @@ export function TestRunner({
     const apple = isApple(navigator);
     const onKeyDown = (event: KeyboardEvent): void => {
       const active = document.activeElement;
+      // Escape on a button or link of the page goes back to the editor.
+      if (
+        event.key === "Escape" &&
+        (active instanceof HTMLButtonElement ||
+          active instanceof HTMLAnchorElement)
+      ) {
+        event.preventDefault();
+        focus();
+        return;
+      }
       if (active && active !== document.body && active !== captureRef.current)
         return;
       if (event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -481,7 +491,7 @@ export function TestRunner({
             <p className="notice loading">making tasks</p>
           )}
           <p className="focus-hint" data-visible={!focused}>
-            click or press any key to focus
+            click or press escape to focus
           </p>
         </div>
         <div className="hint-row">
@@ -523,7 +533,7 @@ export function TestRunner({
       <textarea
         ref={captureRef}
         className="key-capture"
-        aria-label="Vim editor. Type vim commands."
+        aria-label="Vim editor. Type vim commands. Shift Tab leaves it, Escape comes back."
         autoCapitalize="off"
         autoComplete="off"
         autoCorrect="off"

@@ -6,6 +6,7 @@
  * page anyway.
  */
 
+import { GROUPS, type GroupId } from "@/skills/catalog";
 import type { Key } from "@/vim";
 import { isApple, type PlatformInfo } from "./platform";
 
@@ -48,6 +49,39 @@ export function reservedKeys(
     (capture === "keyboard-lock" && !fullscreen)
     ? BROWSER_KEYS
     : NO_KEYS;
+}
+
+/** The skills with a key among `keys`. */
+function skillsWith(keys: ReadonlySet<Key>): ReadonlySet<GroupId> {
+  return new Set(
+    GROUPS.filter((g) => g.keys.some((k) => keys.has(k))).map((g) => g.id),
+  );
+}
+
+const BROWSER_SKILLS = skillsWith(BROWSER_KEYS);
+const NO_SKILLS: ReadonlySet<GroupId> = new Set();
+
+/**
+ * The skills no test can ask for, since the browser never passes one of their
+ * keys on: typing it would close the tab.
+ */
+export function unavailableSkills(
+  capture: ShortcutCapture | null,
+): ReadonlySet<GroupId> {
+  return capture === "unavailable" ? BROWSER_SKILLS : NO_SKILLS;
+}
+
+/** What to know about a skill with a key the browser keeps, or null. */
+export function shortcutNote(
+  id: GroupId,
+  capture: ShortcutCapture | null,
+): string | null {
+  if (!BROWSER_SKILLS.has(id)) return null;
+  if (capture === "unavailable")
+    return "ctrl-w closes the tab in this browser. practice this in chrome or edge";
+  return capture === "keyboard-lock"
+    ? "ctrl-w closes the tab, except in fullscreen"
+    : null;
 }
 
 function keyboard(): Partial<Keyboard> | undefined {

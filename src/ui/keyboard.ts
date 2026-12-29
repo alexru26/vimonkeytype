@@ -6,6 +6,7 @@ export interface KeyInput {
   code: string;
   ctrlKey: boolean;
   altKey: boolean;
+  shiftKey: boolean;
   metaKey: boolean;
   isComposing: boolean;
 }
@@ -58,10 +59,11 @@ function controlLetter({ key, code }: KeyInput): string | null {
  * leave the event alone (modifier keys, IME composition, `Cmd` and `Alt`
  * shortcuts that belong to the browser or the app). On Apple platforms
  * Option types characters, such as `{` on German keyboards, so `apple` makes
- * Option chords type what they produce.
+ * Option chords type what they produce. Shift+Tab is left to the browser too,
+ * as the way out of the editor for people who use no mouse.
  */
 export function toVimKey(input: KeyInput, apple: boolean): Key | null {
-  const { key, ctrlKey, altKey, metaKey, isComposing } = input;
+  const { key, ctrlKey, altKey, shiftKey, metaKey, isComposing } = input;
   if (
     isComposing ||
     key === "Process" ||
@@ -78,6 +80,7 @@ export function toVimKey(input: KeyInput, apple: boolean): Key | null {
     if (letter === null) return null;
     return CTRL_ALIASES[letter] ?? `<C-${letter}>`;
   }
+  if (key === "Tab" && shiftKey) return null;
   const named = NAMED[key];
   if (named !== undefined) return named;
   return isSingleCharacter(key) ? key : null;

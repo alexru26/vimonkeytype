@@ -242,7 +242,7 @@ test.describe("browser-reserved shortcuts", () => {
       0,
     );
     await expect(page.getByTestId("capture")).toContainText(
-      "this browser keeps ctrl+w, ctrl+n and ctrl+t.",
+      "ctrl+w, n and t reach vim in chrome and edge only",
     );
   });
 });
