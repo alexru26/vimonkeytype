@@ -8,6 +8,7 @@ import {
   selectionRows,
   surroundHighlights,
   type EditorState,
+  type Key,
   type LineMatches,
   type Mode,
   type Position,
@@ -480,6 +481,7 @@ export function Buffer({
   exCommand,
   preview,
   diff,
+  waiting = [],
   textId,
   flash = 0,
 }: {
@@ -494,6 +496,8 @@ export function Buffer({
   preview?: SubstitutePreview | null;
   /** How the text shown differs from an edit task's target. */
   diff?: TextDiff;
+  /** Keys typed that wait for the rest of a mapping. */
+  waiting?: readonly Key[];
   /** Names the text; a new one fades in. */
   textId?: string;
   /** Changes on each mistake, which flashes the editor. */
@@ -656,7 +660,7 @@ export function Buffer({
           </span>
         )}
         <span className="showcmd" data-testid="showcmd">
-          {formatKeys(state.pending)}
+          {formatKeys([...state.pending, ...waiting])}
         </span>
         <span className="ruler" data-testid="ruler">
           {ruler(current, cursor.line, cursor.col, !style.tabEnd, tabstop)}

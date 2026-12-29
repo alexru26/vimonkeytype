@@ -6,6 +6,7 @@
  * page anyway.
  */
 
+import type { Key } from "@/vim";
 import { isApple, type PlatformInfo } from "./platform";
 
 /** The Keyboard Lock API, which TypeScript's DOM types do not include yet. */
@@ -33,6 +34,20 @@ export function shortcutCapture(env: CaptureEnvironment): ShortcutCapture {
     env.document.fullscreenEnabled === true
     ? "keyboard-lock"
     : "unavailable";
+}
+
+const NO_KEYS: ReadonlySet<Key> = new Set();
+const BROWSER_KEYS: ReadonlySet<Key> = new Set(["<C-w>", "<C-n>", "<C-t>"]);
+
+/** The keys the browser keeps for itself right now. */
+export function reservedKeys(
+  capture: ShortcutCapture | null,
+  fullscreen: boolean,
+): ReadonlySet<Key> {
+  return capture === "unavailable" ||
+    (capture === "keyboard-lock" && !fullscreen)
+    ? BROWSER_KEYS
+    : NO_KEYS;
 }
 
 function keyboard(): Partial<Keyboard> | undefined {

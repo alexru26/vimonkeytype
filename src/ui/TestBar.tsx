@@ -15,8 +15,8 @@ import {
   type TestConfig,
 } from "@/tasks/session";
 
-/** The panels that drop down from the bar: a skill category's, or texts. */
-export type PanelId = CategoryId | "texts";
+/** The panels that drop down from the bar: a skill category's or another. */
+export type PanelId = CategoryId | "texts" | "presets";
 
 /** A bar button that leaves keyboard focus on the editor. */
 function Option({
@@ -161,17 +161,20 @@ function CustomNumber({
  * Test settings, in two centered rows, so neither outweighs the other
  * however many skills there are. On top the test types, the chosen type's
  * options, which open and close, and the hints toggle and texts panel, which
- * slide along beside them. Below, the skill categories, right above the panel
- * they open.
+ * slide along beside them. Below, the skill presets and categories, right
+ * above the panel they open.
  */
 export function TestBar({
   settings,
+  preset,
   onChange,
   openPanel,
   onTogglePanel,
   onDone,
 }: {
   settings: Settings;
+  /** The name of the preset with the chosen skills, or null. */
+  preset: string | null;
   onChange: (change: Partial<Settings>) => void;
   openPanel: PanelId | null;
   onTogglePanel: (panel: PanelId) => void;
@@ -186,7 +189,7 @@ export function TestBar({
   // Each type's options keep showing their default while another is chosen.
   const count = goal ? test.count : 25;
   const seconds = time ? test.seconds : 30;
-  const preset = (n: number): n is DocumentSize =>
+  const isPreset = (n: number): n is DocumentSize =>
     (GOAL_PRESETS as readonly number[]).includes(n);
   const stackRef = useStackWidth(`${test.mode} ${document}`);
 
@@ -254,7 +257,7 @@ export function TestBar({
                   setTest({
                     mode: "goal",
                     kind: "document",
-                    count: preset(count) ? count : 25,
+                    count: isPreset(count) ? count : 25,
                   })
                 }
               >
@@ -281,7 +284,7 @@ export function TestBar({
                   value={count}
                   max={MAX_TASKS}
                   unit=""
-                  active={!preset(count)}
+                  active={!isPreset(count)}
                   onApply={(n) =>
                     setTest({ mode: "goal", kind: "tasks", count: n })
                   }
@@ -319,6 +322,19 @@ export function TestBar({
         </div>
       </div>
       <div className="bar-group bar-categories">
+        <button
+          type="button"
+          className="bar-option bar-category"
+          aria-expanded={openPanel === "presets"}
+          aria-haspopup="dialog"
+          data-chosen={preset !== null}
+          title={preset ?? "named sets of skills"}
+          tabIndex={-1}
+          onClick={() => onTogglePanel("presets")}
+        >
+          presets
+        </button>
+        <span className="bar-separator" />
         {practiceCategories(settings.flavor).map((category) => {
           const groups = practiceGroups(category.id, settings.flavor);
           const chosen = groups.filter((g) => settings.groups.includes(g.id));

@@ -1,7 +1,8 @@
 /**
  * Settings kept in localStorage: the skill selection, the test type, the
- * hints toggle, the editor flavor and the text sources. Stored with a schema
- * version; anything unreadable falls back to the default, field by field.
+ * hints toggle, the editor flavor, the text sources and the key mappings.
+ * Stored with a schema version; anything unreadable falls back to the
+ * default, field by field.
  */
 import { SOURCES, type SourceId } from "@/content/sources";
 import {
@@ -10,12 +11,8 @@ import {
   isGroupId,
   type GroupId,
 } from "@/skills/catalog";
-import {
-  DEFAULT_TEST,
-  GOAL_PRESETS,
-  type DocumentSize,
-  type TestConfig,
-} from "@/tasks/session";
+import { isRecord, readTest } from "@/stats/record";
+import { DEFAULT_TEST, type TestConfig } from "@/tasks/session";
 import type { Flavor } from "@/vim";
 
 export const SETTINGS_KEY = "vimonkeytype.settings";
@@ -25,6 +22,9 @@ export const SETTINGS_VERSION = 1;
 export const MAX_SECONDS = 3600;
 export const MAX_TASKS = 500;
 
+/** How long the key mappings may be, in characters. */
+export const MAX_MAPPINGS = 10_000;
+
 export interface Settings {
   readonly groups: readonly GroupId[];
   readonly test: TestConfig;
@@ -33,6 +33,8 @@ export interface Settings {
   readonly flavor: Flavor;
   /** Where the texts to practice on come from. May be none. */
   readonly sources: readonly SourceId[];
+  /** The person's own key mappings, as vimrc lines. */
+  readonly mappings: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -41,46 +43,15 @@ export const DEFAULT_SETTINGS: Settings = {
   hints: true,
   flavor: "neovim",
   sources: SOURCES.map((s) => s.id),
+  mappings: "",
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function wholeIn(value: unknown, min: number, max: number): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= min &&
-    value <= max
-  );
-}
-
-function readTest(value: unknown): TestConfig | null {
-  if (!isRecord(value)) return null;
-  switch (value.mode) {
-    case "time":
-      return wholeIn(value.seconds, 1, MAX_SECONDS)
-        ? { mode: "time", seconds: value.seconds }
-        : null;
-    case "goal":
-      if (value.kind === "document") {
-        return GOAL_PRESETS.includes(value.count as DocumentSize)
-          ? {
-              mode: "goal",
-              kind: "document",
-              count: value.count as DocumentSize,
-            }
-          : null;
-      }
-      return value.kind === "tasks" && wholeIn(value.count, 1, MAX_TASKS)
-        ? { mode: "goal", kind: "tasks", count: value.count }
-        : null;
-    case "unlimited":
-      return { mode: "unlimited" };
-    default:
-      return null;
-  }
+/** Reads a test within the limits for custom sizes. */
+function readLimitedTest(value: unknown): TestConfig | null {
+  const test = readTest(value);
+  if (test?.mode === "time" && test.seconds > MAX_SECONDS) return null;
+  if (test?.mode === "goal" && test.count > MAX_TASKS) return null;
+  return test;
 }
 
 function readGroups(value: unknown): GroupId[] | null {
@@ -108,13 +79,17 @@ export function migrateSettings(raw: unknown): Settings {
   }
   return {
     groups: readGroups(raw.groups) ?? DEFAULT_SETTINGS.groups,
-    test: readTest(raw.test) ?? DEFAULT_SETTINGS.test,
+    test: readLimitedTest(raw.test) ?? DEFAULT_SETTINGS.test,
     hints: typeof raw.hints === "boolean" ? raw.hints : DEFAULT_SETTINGS.hints,
     flavor:
       raw.flavor === "vim" || raw.flavor === "neovim"
         ? raw.flavor
         : DEFAULT_SETTINGS.flavor,
     sources: readSources(raw.sources) ?? DEFAULT_SETTINGS.sources,
+    mappings:
+      typeof raw.mappings === "string" && raw.mappings.length <= MAX_MAPPINGS
+        ? raw.mappings
+        : DEFAULT_SETTINGS.mappings,
   };
 }
 
@@ -136,12 +111,14 @@ export function loadSettings(): Settings {
   }
 }
 
+/** The settings with their schema version, as they are stored. */
+export function versioned(settings: Settings): Settings & { version: number } {
+  return { version: SETTINGS_VERSION, ...settings };
+}
+
 export function saveSettings(settings: Settings): void {
   try {
-    storage()?.setItem(
-      SETTINGS_KEY,
-      JSON.stringify({ version: SETTINGS_VERSION, ...settings }),
-    );
+    storage()?.setItem(SETTINGS_KEY, JSON.stringify(versioned(settings)));
   } catch {
     // Storage can be blocked or full; settings then last for this visit.
   }

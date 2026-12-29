@@ -10,13 +10,16 @@ import {
 } from "react";
 import { ownSnippet } from "@/content/own";
 import type { TextChoice } from "@/content/sources";
+import { presetOf } from "@/skills/presets";
 import type { Settings } from "@/storage/settings";
+import { PresetPicker } from "./PresetPicker";
 import { SkillPicker } from "./SkillPicker";
 import { TestBar, type PanelId } from "./TestBar";
 import { TestRunner } from "./TestRunner";
 import { TextPicker } from "./TextPicker";
 import { idleNotice, noTextNotice } from "./idle";
 import { useOwnTexts } from "./ownTextsStore";
+import { usePresets } from "./presetsStore";
 import { updateSettings, useSettings } from "./settingsStore";
 
 /** How long the old test fades out before the next one starts. */
@@ -48,12 +51,13 @@ export function PracticeScreen() {
   const picking = panel !== null;
   const captureRef = useRef<HTMLTextAreaElement>(null);
   const own = useOwnTexts();
+  const presets = usePresets()?.items ?? [];
   const { sources } = settings;
   const withOwn = sources.includes("own");
   // The first test waits for the person's own texts, unless they are off.
   const ready = hydrated && (own !== null || !withOwn);
   const texts = useMemo<TextChoice>(
-    () => ({ sources, own: withOwn ? (own?.texts ?? []).map(ownSnippet) : [] }),
+    () => ({ sources, own: withOwn ? (own?.items ?? []).map(ownSnippet) : [] }),
     [sources, withOwn, own],
   );
 
@@ -97,23 +101,37 @@ export function PracticeScreen() {
       <div className="bar-area">
         <TestBar
           settings={settings}
+          preset={
+            presetOf(settings.groups, settings.flavor, presets)?.name ?? null
+          }
           onChange={change}
           openPanel={panel}
           onTogglePanel={togglePanel}
           onDone={focus}
         />
         <SkillPicker
-          category={panel === "texts" ? null : panel}
+          category={panel === "texts" || panel === "presets" ? null : panel}
           selected={settings.groups}
           flavor={settings.flavor}
           texts={texts}
           onChange={(groups) => change({ groups })}
           onClose={closePanel}
         />
+        <PresetPicker
+          open={panel === "presets"}
+          selected={settings.groups}
+          flavor={settings.flavor}
+          own={presets}
+          onPick={(groups) => {
+            change({ groups });
+            closePanel();
+          }}
+          onClose={closePanel}
+        />
         <TextPicker
           open={panel === "texts"}
           sources={sources}
-          own={own?.texts ?? []}
+          own={own?.items ?? []}
           notice={
             noTextNotice(texts) ??
             idleNotice(settings.groups, settings.flavor, texts)

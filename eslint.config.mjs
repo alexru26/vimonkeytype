@@ -13,6 +13,7 @@ const pureModules = [
   "src/tasks/**",
   "src/skills/**",
   "src/content/**",
+  "src/stats/**",
 ];
 
 const eslintConfig = defineConfig([

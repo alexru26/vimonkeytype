@@ -1,0 +1,377 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the cheat sheet > shows the examples as expected 1`] = `
+{
+  "basic-movement": [
+    "on|e h o|ne",
+    "|one
+two j one
+|two",
+    "one
+|two k |one
+two",
+    "|one l o|ne",
+    "o|ne
+  two + one
+  |two",
+    "  one
+t|wo -   |one
+two",
+    "|one
+two
+three 2j one
+two
+|three",
+  ],
+  "bigword-motions": [
+    "|a.b(c) d W a.b(c) |d",
+    "x a.b(|c) B x |a.b(c)",
+    "|a.b(c) d E a.b(c|) d",
+    "a.b(c) |d gE a.b(c|) d",
+  ],
+  "bracket-objects": [
+    "f(a|, b) di( f(|)",
+    "f(a|, b) da( |f",
+    "x[a|, b] di[ x[|]",
+    "x[a|, b] da[ |x",
+    "x{a|, b} di{ x{|}",
+    "x{a|, b} da{ |x",
+    "T<a|, b> di<lt> T<|>",
+    "T<a|, b> da<lt> |T",
+  ],
+  "case-operators": [
+    "|ONE two guw |one two",
+    "|one two gUw |ONE two",
+    "|One two g~w |oNE two",
+    "O|NE Two guu |one two",
+    "o|ne two gUU |ONE TWO",
+    "O|ne Two g~~ |oNE tWO",
+  ],
+  "change-operator": [
+    "|one two cwsix<Esc> si|x two",
+    "  o|ne ccsix<Esc>   si|x",
+    "one |two Csix<Esc> one si|x",
+    "|one sO<Esc> |One",
+    "o|ne Ssix<Esc> si|x",
+  ],
+  "commenting": [
+    "|one
+two gcj |// one
+// two",
+    "|one
+two gcc |// one
+two",
+  ],
+  "delete-operator": [
+    "|one two dw |two",
+    "|one
+two dd |two",
+    "one| two D on|e",
+  ],
+  "dot-repeat": [
+    "|one two six dw. |six",
+  ],
+  "ex-global": [
+    "|a1
+b
+a2 :g/a/d<CR> |b",
+    "|a1
+b
+a2 :v/a/d<CR> a1
+|a2",
+  ],
+  "ex-lines": [
+    "|one
+two
+six :1,2d<CR> |six",
+    "|one
+two
+six :m2<CR> two
+|one
+six",
+    "|one
+two :t2<CR> one
+two
+|one",
+    "|one
+two :%><CR>     one
+    |two",
+    "    |one
+    two :%<lt><CR> one
+|two",
+  ],
+  "ex-normal": [
+    "|one
+two :%norm A;<CR> one;
+two|;",
+  ],
+  "find-in-line": [
+    "|call(a, b) f, call(a|, b)",
+    "call(a, |b) F( call|(a, b)",
+    "|call(a, b) t( cal|l(a, b)",
+    "call(a, |b) T( call(|a, b)",
+    "|a, b, c f,; a, b|, c",
+    "|a, b, c 2f,, a|, b, c",
+  ],
+  "increment": [
+    "x = |9 <C-a> x = 1|0",
+    "x = |9 <C-x> x = |8",
+    "x = |9 5<C-a> x = 1|4",
+  ],
+  "indent": [
+    "|one
+two >j |    one
+    two",
+    "    |one
+    two <lt>j on|e
+two",
+    "|one >> |    one",
+    "    |one <lt><lt> on|e",
+  ],
+  "insert-append": [
+    "a|c ib<Esc> a|bc",
+    "|ac ab<Esc> a|bc",
+    "  two |six Ione <Esc>   one| two six",
+    "o|ne A;<Esc> one|;",
+  ],
+  "insert-editing": [
+    "| ione two<C-w> one |",
+    "| ione two<C-u> |",
+    "| ione<C-h> on|",
+  ],
+  "insert-put": [
+    "|one two yiwA (<C-r>")<Esc> one two (one|)",
+  ],
+  "join": [
+    "|one
+  two J one| two",
+    "|one
+two gJ one|two",
+  ],
+  "line-jumps": [
+    "one
+two
+|three gg |one
+two
+three",
+    "|one
+two
+three G one
+two
+|three",
+    "|one
+two
+three 2G one
+|two
+three",
+  ],
+  "line-positions": [
+    "  one t|wo 0 |  one two",
+    "  one t|wo ^   |one two",
+    "o|ne two $ one tw|o",
+    "o|ne two   g_ one tw|o  ",
+  ],
+  "macros": [
+    "|1
+1 qa<C-a>jq 2
+|1",
+    "|1
+1
+1 qa<C-a>jq@a 2
+2
+|1",
+    "|1
+1
+1
+1 qa<C-a>jq@a@@ 2
+2
+2
+|1",
+  ],
+  "marks-jumplist": [
+    "one |two
+six maj\`a one |two
+six",
+    "one |two
+six maj'a |one two
+six",
+    "one |two
+six G\`\` one |two
+six",
+    "one |two
+six G'' |one two
+six",
+    "one |two
+six G<C-o> one |two
+six",
+    "one |two
+six G<C-o><C-i> one two
+si|x",
+  ],
+  "matching-pair": [
+    "if |(a(b)) % if (a(b)|)",
+  ],
+  "named-registers": [
+    "|one two "ayiwwviw"ap one on|e",
+    "|one two "ayiww"AyiwA <Esc>"ap one two onetw|o",
+    "|one two yiwwdiw"0p one on|e",
+    "|one two yiww"_diwp one on|e",
+  ],
+  "neovim-mappings": [
+    "|1
+1
+1 qa<C-a>jqQ 2
+2
+|1",
+  ],
+  "open-line": [
+    "|one
+six otwo<Esc> one
+tw|o
+six",
+    "one
+|six Otwo<Esc> one
+tw|o
+six",
+  ],
+  "quote-objects": [
+    "say "o|ne" di" say "|"",
+    "say "o|ne" da" sa|y",
+    "say 'o|ne' di' say '|'",
+    "say 'o|ne' da' sa|y",
+    "say \`o|ne\` di\` say \`|\`",
+    "say \`o|ne\` da\` sa|y",
+  ],
+  "replace-mode": [
+    "|one two Rsix<Esc> si|x two",
+  ],
+  "screen-scrolling": [],
+  "search": [
+    "|one two /tw<CR> one |two",
+    "one two |six ?on<CR> |one two six",
+    "|a1 b1 c1 /1<CR>n a1 b|1 c1",
+    "|a1 b1 c1 /1<CR>nN a|1 b1 c1",
+    "|x = y + x * x = y + |x",
+    "x = y + |x # |x = y + x",
+  ],
+  "sentence-objects": [
+    "One. T|wo. Six. dis One. | Six.",
+    "One. T|wo. Six. das One. |Six.",
+    "o|ne
+two
+
+six dip |
+six",
+    "o|ne
+two
+
+six dap s|ix",
+  ],
+  "sentences-paragraphs": [
+    "|One. Two. ) One. |Two.",
+    "One. Tw|o. ( One. |Two.",
+    "|one
+two
+
+six } one
+two
+|
+six",
+    "one
+
+five
+|six { one
+|
+five
+six",
+  ],
+  "single-chars": [
+    "o|one x o|ne",
+    "oo|ne X o|ne",
+    "|cat rb |bat",
+    "|one ~ O|ne",
+  ],
+  "substitute": [
+    "|a a
+a a :s/a/b/<CR> |b a
+a a",
+    "|a a
+a a :s/a/b/g<CR> |b b
+a a",
+    "|a a
+a a :%s/a/b/<CR> b a
+|b a",
+    "|a a
+a a :s/a/b/<CR>j& b a
+|b a",
+  ],
+  "surround": [
+    "|one two ysiw) |(one) two",
+    "o|ne two yss" |"one two"",
+    "f(o|ne) ds) f|one",
+    "x = "o|ne" cs"' x = |'one'",
+    "|one two veS] |[one] two",
+  ],
+  "tag-objects": [
+    "<b>o|ne</b> dit <b>|</b>",
+    "x <b>o|ne</b> dat x| ",
+  ],
+  "visual-block": [
+    "|one
+two <C-v>jl one
+t|wo",
+    "|one
+two <C-v>jI# <Esc> |# one
+# two",
+    "|one
+two <C-v>j$A;<Esc> |one;
+two;",
+  ],
+  "visual-char": [
+    "|one two ve on|e two",
+    "|one two ved | two",
+  ],
+  "visual-extras": [
+    "a o|ne b veoh a |one b",
+    "|one two ve<Esc>$gv on|e two",
+  ],
+  "visual-line": [
+    "o|ne
+two
+six Vj one
+t|wo
+six",
+    "o|ne
+two
+six Vjd s|ix",
+  ],
+  "word-motions": [
+    "|one two w one |two",
+    "one tw|o b one |two",
+    "|one two e on|e two",
+    "one tw|o ge on|e two",
+  ],
+  "word-objects": [
+    "one t|wo six diw one | six",
+    "one t|wo six daw one |six",
+    "x a.|b(c) y diW x | y",
+    "x a.|b(c) y daW x |y",
+  ],
+  "yank-put": [
+    "|one two yiwA <Esc>p one two on|e",
+    "|one
+two yyjp one
+two
+|one",
+    "|one
+two YP on|eone
+two",
+    "|one
+two ddp two
+|one",
+    "one
+|two ddP |two
+one",
+  ],
+}
+`;

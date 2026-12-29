@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import type { Key } from "@/vim";
 import {
   enterLockedFullscreen,
+  reservedKeys,
   shortcutCapture,
   unlockKeyboard,
   type ShortcutCapture,
@@ -32,6 +34,11 @@ function useFullscreen(): boolean {
   );
 }
 
+/** The keys the browser keeps for itself right now. */
+export function useReservedKeys(): ReadonlySet<Key> {
+  return reservedKeys(useShortcutCapture(), useFullscreen());
+}
+
 /**
  * Offers a fullscreen mode where the keyboard is locked, so browser-reserved
  * shortcuts like Ctrl-w reach the editor, or explains that they cannot.
@@ -59,7 +66,6 @@ export function FullscreenControl() {
           className="fullscreen-button"
           // Keep keyboard focus on the editor.
           tabIndex={-1}
-          // Keep keyboard focus on the editor.
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => void enterLockedFullscreen()}
         >

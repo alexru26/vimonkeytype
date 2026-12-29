@@ -13,7 +13,9 @@ import {
 import type { TextChoice } from "@/content/sources";
 import { flavorGroups } from "@/skills/catalog";
 import { sameLines } from "@/solver/diff";
-import { saveResult } from "@/storage/results";
+import { bestLike } from "@/stats/bests";
+import type { ResultRecord } from "@/stats/record";
+import { loadResults, saveResult } from "@/storage/results";
 import type { Settings } from "@/storage/settings";
 import { TASKS_PER_TEXT } from "@/tasks/movement";
 import {
@@ -22,12 +24,15 @@ import {
   currentTask,
   deadline,
   goalCount,
+  isWaiting,
   newSession,
   pressKey,
   resolved,
   results,
   staleHint,
+  stopWaiting,
   tick,
+  typedHint,
   type Session,
 } from "@/tasks/session";
 import type { Resolved } from "@/tasks/stream";
@@ -37,12 +42,19 @@ import {
   type Task,
   type TaskStart,
 } from "@/tasks/task";
-import { selectionRows, substitutePreview, type Key } from "@/vim";
+import {
+  MAPPING_TIMEOUT_MS,
+  parseMappings,
+  selectionRows,
+  substitutePreview,
+  type Key,
+} from "@/vim";
 import { Buffer, type Mark } from "./Buffer";
 import { textDiff } from "./diffView";
-import { idleNotice, noTextNotice } from "./idle";
+import { useReservedKeys } from "./FullscreenControl";
 import { HintStrip } from "./HintStrip";
-import { ResultsView } from "./ResultsView";
+import { ResultsView, type PreviousBest } from "./ResultsView";
+import { idleNotice, noTextNotice } from "./idle";
 import { toVimKey } from "./keyboard";
 import { isApple } from "./platform";
 import { newSessionId, taskClient } from "./taskClient";
@@ -70,6 +82,7 @@ type Action =
     }
   | { type: "error"; noTask: boolean }
   | { type: "key"; key: Key; now: number }
+  | { type: "stop-waiting"; now: number }
   | { type: "tick"; now: number };
 
 function reducer(state: RunState, action: Action): RunState {
@@ -94,6 +107,12 @@ function reducer(state: RunState, action: Action): RunState {
         now: action.now,
         session: pressKey(state.session, action.key, action.now),
       };
+    case "stop-waiting":
+      return {
+        ...state,
+        now: action.now,
+        session: stopWaiting(state.session, action.now),
+      };
     case "tick":
       return {
         ...state,
@@ -115,6 +134,7 @@ function init({ settings, texts }: Setup): RunState {
       settings.groups,
       settings.hints,
       settings.flavor,
+      parseMappings(settings.mappings).mappings,
     ),
     now: 0,
     error: nothingToDo({ settings, texts }) ? { noTask: true } : null,
@@ -137,6 +157,25 @@ function noTaskNotice({ settings, texts }: Setup): string {
   return texts.sources.every((s) => s === "own")
     ? "your own texts are too small for these skills. choose more texts or other skills"
     : "these skills cannot make tasks on their own. add another skill";
+}
+
+/**
+ * Saves a finished test, after finding the best one before it. That is null
+ * when the earlier results cannot be read, which does not keep this one from
+ * being saved.
+ */
+async function keepResult(record: ResultRecord): Promise<PreviousBest | null> {
+  const best = await loadResults().then(
+    (records) => ({ record: bestLike(records, record) }),
+    (error: unknown) => {
+      console.warn("Could not read the earlier results", error);
+      return null;
+    },
+  );
+  await saveResult(record).catch((error: unknown) => {
+    console.warn("Could not save the result", error);
+  });
+  return best;
 }
 
 /** The tasks to have made by now: a few past the current one. */
@@ -174,6 +213,7 @@ export function TestRunner({
 }) {
   const [state, dispatch] = useReducer(reducer, { settings, texts }, init);
   const [focused, setFocused] = useState(false);
+  const [best, setBest] = useState<PreviousBest | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const sessionRef = useRef(0);
   const requestedRef = useRef(0);
@@ -267,7 +307,19 @@ export function TestRunner({
     return () => clearInterval(timer);
   }, [running, session.test.mode]);
 
-  // Keep finished time and goal tests for the history page.
+  // A key waits only so long for the rest of a mapping.
+  const typeahead = session.typeahead;
+  const waiting = isWaiting(session);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(
+      () => dispatch({ type: "stop-waiting", now: performance.now() }),
+      MAPPING_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [waiting, typeahead]);
+
+  // Keep finished time and goal tests for the stats page.
   const finished = session.phase === "finished";
   useEffect(() => {
     if (!finished || savedRef.current || session.test.mode === "unlimited") {
@@ -276,7 +328,7 @@ export function TestRunner({
     savedRef.current = true;
     const scores = results(session);
     if (scores.tasks === 0) return;
-    saveResult({
+    void keepResult({
       schema: 1,
       date: new Date().toISOString(),
       test: session.test,
@@ -286,9 +338,7 @@ export function TestRunner({
       sources: settings.sources,
       results: scores,
       tasks: session.records,
-    }).catch((error: unknown) => {
-      console.warn("Could not save the result", error);
-    });
+    }).then(setBest);
   }, [finished, session, settings.sources]);
 
   // Keys from anywhere on the page, unless another control has focus.
@@ -369,6 +419,12 @@ export function TestRunner({
     [settings.groups, settings.flavor, texts],
   );
   const stale = staleHint(session) !== null;
+  const reserved = useReservedKeys();
+  const { flavor, groups, mappings } = session;
+  const hint = useMemo(
+    () => task && typedHint(task, { flavor, groups, mappings }, reserved),
+    [task, flavor, groups, mappings, reserved],
+  );
 
   // The text the editor shows: a new one fades in.
   const textId =
@@ -386,7 +442,9 @@ export function TestRunner({
       </p>
     );
   } else if (finished) {
-    stage = <ResultsView session={session} results={results(session)} />;
+    stage = (
+      <ResultsView session={session} results={results(session)} best={best} />
+    );
   } else {
     stage = (
       <>
@@ -408,6 +466,7 @@ export function TestRunner({
               exCommand={task?.kind === "edit" ? task.ex?.command : undefined}
               preview={preview}
               diff={diff}
+              waiting={typeahead.keys.map((k) => k.key)}
               textId={textId}
               flash={session.mistakeSerial}
             />
@@ -422,7 +481,7 @@ export function TestRunner({
           {session.hints && (
             <HintStrip
               key={`${session.index}${stale ? "-stale" : ""}`}
-              steps={stale ? null : (task?.hint ?? null)}
+              steps={stale ? null : hint}
             />
           )}
           <p
