@@ -332,6 +332,13 @@ test("hints and the editor are the same settings as on the practice page", async
   ).toMatchObject({ hints: false, flavor: "vim" });
 });
 
+test("the licenses can be read from the settings page", async ({ page }) => {
+  await page.goto("/settings/");
+  await page.getByRole("link", { name: "licenses" }).click();
+  await expect(page).toHaveURL(/\/licenses\.txt$/);
+  await expect(page.locator("body")).toContainText("VIM LICENSE");
+});
+
 test("the settings page fits narrow screens", async ({ page }) => {
   for (const width of [375, 768]) {
     await page.setViewportSize({ width, height: 760 });

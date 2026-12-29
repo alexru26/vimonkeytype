@@ -335,6 +335,15 @@ export function SettingsView() {
       <Section title="your data">
         <Backup />
       </Section>
+      <Section title="about">
+        <p className="page-about">
+          the code is on{" "}
+          <a href="https://github.com/alexru26/vimonkeytype">github</a>, where
+          you can also report problems. see the{" "}
+          {/* Relative, so it works under any base path. */}
+          <a href="../licenses.txt">licenses</a>
+        </p>
+      </Section>
     </fieldset>
   );
 }
