@@ -497,8 +497,8 @@ kbd {
   text-align: right;
 }
 
-/* Without focus the text blurs and a note asks for a key, as monkeytype
-   does, so it is clear why keys do nothing. */
+/* Without focus the text blurs and a note says how to get it back, like
+   monkeytype, so it is clear why keys do nothing. */
 .editor {
   position: relative;
   /* The gutter, 72 columns of text (the most a text may have) and an

@@ -24,7 +24,7 @@ import {
 /** The panels that drop down from the bar: a skill category's or another. */
 export type PanelId = CategoryId | "texts" | "presets";
 
-/** A bar button that leaves keyboard focus on the editor. */
+/** A bar button. A mouse click on it leaves keyboard focus on the editor. */
 function Option({
   active,
   onPick,

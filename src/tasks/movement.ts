@@ -1,7 +1,7 @@
 /**
  * Move-to-target tasks. Each task asks for the cursor to reach a target
- * cell, chosen so that its fewest-keystroke solution takes 2 to 8 keys and
- * uses the skill group whose turn it is.
+ * cell, chosen so that its fewest-keystroke solution takes `MIN_KEYS` to
+ * `mostKeys` keys and uses the skill group whose turn it is.
  *
  * Every task starts from a placed cursor (no remembered column or search),
  * so tasks can be made ahead of time and the hint is right whatever path

@@ -27,4 +27,4 @@ pnpm test:e2e   # browser tests against the static build
 
 On Cloudflare Pages, connect the repository with the build command `pnpm build`, the output directory `out` and `NODE_VERSION` set to `22`.
 
-Serve it over HTTPS. Browsers only pass `Ctrl-w` and other shortcuts of their own to the page on secure sites.
+Serve it over HTTPS. On Windows and Linux, Chrome and Edge only pass `Ctrl-w` and other shortcuts of their own to the page in fullscreen on a secure site. Other browsers there never do, so insert-mode editing is turned off in them.

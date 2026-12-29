@@ -351,7 +351,8 @@ export function TestRunner({
     }).then(setBest);
   }, [finished, session, settings.sources]);
 
-  // Keys from anywhere on the page, unless another control has focus.
+  // Keys from anywhere on the page. While another control has focus, only
+  // Escape and the restart shortcuts.
   useEffect(() => {
     if (document.activeElement === document.body) focus();
     const apple = isApple(navigator);
