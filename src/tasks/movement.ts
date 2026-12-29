@@ -7,7 +7,7 @@
  * so tasks can be made ahead of time and the hint is right whatever path
  * the user took.
  */
-import { commentstring } from "@/content/snippet";
+import { MAX_LINES, commentstring } from "@/content/snippet";
 import type { GroupId } from "@/skills/catalog";
 import { moveStep } from "@/solver/edit";
 import {
@@ -51,6 +51,17 @@ export const PRACTICE_OPTIONS: EditorOptions = practiceOptions();
 export const MIN_KEYS = 2;
 /** The longest move task. */
 export const MAX_KEYS = 8;
+/**
+ * The longest on a long text. With skills that need one, nearly every cell is
+ * closer, and following longer paths there takes many seconds.
+ */
+const MAX_KEYS_LONG = 6;
+
+/** The longest move task on a text. */
+export function mostKeys(lines: readonly string[]): number {
+  return lines.length > MAX_LINES ? MAX_KEYS_LONG : MAX_KEYS;
+}
+
 /** Tasks on one text before the stream moves to another. */
 export const TASKS_PER_TEXT = 5;
 
@@ -71,9 +82,9 @@ export type MoveCandidate = Omit<
   "snippetId" | "language" | "lines" | "start" | "topline"
 >;
 
-/** Every length once, in an order drawn by weight. */
-function drawnLengths(random: Random): number[] {
-  const left = new Map(LENGTH_WEIGHTS);
+/** Every length up to `most` once, in an order drawn by weight. */
+function drawnLengths(random: Random, most: number): number[] {
+  const left = new Map([...LENGTH_WEIGHTS].filter(([n]) => n <= most));
   const order: number[] = [];
   while (left.size > 0) {
     const length = pickWeighted(random, left);
@@ -84,8 +95,8 @@ function drawnLengths(random: Random): number[] {
 }
 
 /**
- * Picks a target from `start` on one text, or null when no cell is 2 to 8
- * keys away with these skills.
+ * Picks a target from `start` on one text, or null when no cell is as far as a
+ * task may ask for with these skills.
  *
  * The length is drawn before looking for targets, and drawn again when there
  * are none that long. That gives each length the odds it would have among
@@ -115,7 +126,7 @@ export function pickTarget(
   };
   // The first group in turn that some target exercises, or else any target.
   for (const focus of [...focusOrder, null]) {
-    for (const length of drawnLengths(random)) {
+    for (const length of drawnLengths(random, mostKeys(lines))) {
       const focused = targets(length).filter(
         (c) => focus === null || c.groups.includes(focus),
       );

@@ -27,7 +27,7 @@ import {
   type NormalCommand,
   type Position,
 } from "@/vim";
-import { MAX_KEYS, MIN_KEYS } from "./movement";
+import { MAX_KEYS, MIN_KEYS, mostKeys } from "./movement";
 import { shuffle, type Random } from "./random";
 import type { TaskStart, TripTask } from "./task";
 
@@ -40,6 +40,12 @@ export type TripCandidate = Omit<
 const GROUP: GroupId = "marks-jumplist";
 /** Far cells tried for each trip. */
 const TRIES = 12;
+/**
+ * How many keys the way out may take at first. Only when no trip is that
+ * close may it take as many as a move task, since a trip is about the way
+ * back, and following every longer path takes seconds on a long text.
+ */
+const OUT_KEYS = 4;
 /** How far the far cell is, in lines, at least. */
 const MIN_LINES = 2;
 
@@ -175,8 +181,22 @@ export class TripMaker {
     start: TaskStart,
   ): TripCandidate | null {
     if (!RETURNS.some((r) => allows(this.allowed, r.back))) return null;
+    for (const keys of [OUT_KEYS, mostKeys(lines)]) {
+      const trip = this.within(keys, solver, lines, start);
+      if (trip) return trip;
+    }
+    return null;
+  }
+
+  /** A trip whose way out takes at most `keys` keys, or null. */
+  private within(
+    keys: number,
+    solver: MovementSolver,
+    lines: readonly string[],
+    start: TaskStart,
+  ): TripCandidate | null {
     const from = placedCursor(start.line, start.col, start.topline);
-    const reached = solver.explore(from, MAX_KEYS);
+    const reached = solver.explore(from, keys);
     const far: number[] = [];
     for (const id of bestByPosition(reached).values()) {
       const node = reached.get(id);
