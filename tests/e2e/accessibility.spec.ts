@@ -86,6 +86,22 @@ test("the keyboard leaves the editor with Shift+Tab and comes back with Escape",
   await expect(editor).toBeFocused();
 });
 
+test("Escape on the page itself focuses the editor without starting a test", async ({
+  page,
+}) => {
+  await open(page);
+  const editor = page.getByRole("textbox", { name: /^Vim editor/ });
+  const practice = page.locator(".practice");
+  await page.mouse.click(2, page.viewportSize()!.height / 2);
+  await expect(editor).not.toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeFocused();
+  await expect(practice).toHaveAttribute("data-phase", "ready");
+  // With the focus back, it is a key of vim's again.
+  await page.keyboard.press("Escape");
+  await expect(practice).toHaveAttribute("data-phase", "running");
+});
+
 test("a setting changed with the keyboard leaves the focus on its control", async ({
   page,
 }) => {

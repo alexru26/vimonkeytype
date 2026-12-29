@@ -357,12 +357,8 @@ export function TestRunner({
     const apple = isApple(navigator);
     const onKeyDown = (event: KeyboardEvent): void => {
       const active = document.activeElement;
-      // Escape on a button or link of the page goes back to the editor.
-      if (
-        event.key === "Escape" &&
-        (active instanceof HTMLButtonElement ||
-          active instanceof HTMLAnchorElement)
-      ) {
+      // Escape outside the editor only goes back to it.
+      if (event.key === "Escape" && active !== captureRef.current) {
         event.preventDefault();
         focus();
         return;
