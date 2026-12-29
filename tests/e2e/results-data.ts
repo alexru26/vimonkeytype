@@ -7,6 +7,8 @@ export interface PastTest {
   efficiency?: number;
   test?: TestSetting;
   groups?: string[];
+  /** The test's whole selection, when some of it is in no task. */
+  chosen?: string[];
   hints?: boolean;
   flavor?: "neovim" | "vim";
 }
@@ -18,6 +20,7 @@ export function pastTest({
   efficiency = 0.5,
   test = { mode: "goal", kind: "tasks", count: 10 },
   groups = ["basic-movement", "word-motions"],
+  chosen = groups,
   hints = true,
   flavor = "neovim",
 }: PastTest) {
@@ -34,7 +37,7 @@ export function pastTest({
     schema: 1,
     date: new Date(Date.UTC(2026, 0, day, 12)).toISOString(),
     test,
-    groups,
+    groups: chosen,
     hints,
     flavor,
     sources: ["english"],

@@ -66,11 +66,10 @@ export function ResultsView({
           </div>
         )}
       </div>
-      {improved.length > 0 && (
-        <p className="results-best" data-testid="best">
-          new best: {listOf(improved.map((id) => group(id).name))}
-        </p>
-      )}
+      <p className="results-best" data-testid="best">
+        {improved.length > 0 &&
+          `new best: ${listOf(improved.map((id) => group(id).name))}`}
+      </p>
       <dl className="results-details">
         <div>
           <dt>tasks</dt>

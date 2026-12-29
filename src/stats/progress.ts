@@ -105,6 +105,7 @@ export function practicedCategories(
 /**
  * A test as if it only had its tasks that used a skill of the category, or
  * null when there are none. A task that used several categories is in each.
+ * Its `groups` stay the whole selection it was started with.
  */
 export function onlyCategory(
   record: ResultRecord,
@@ -116,7 +117,6 @@ export function onlyCategory(
   const durationMs = total(tasks, "ms");
   return {
     ...record,
-    groups: record.groups.filter(inCategory),
     tasks,
     results: {
       tasks: tasks.length,

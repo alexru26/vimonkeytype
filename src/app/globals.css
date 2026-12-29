@@ -956,8 +956,11 @@ kbd {
   color: var(--link);
 }
 
-/* Its line is there from the start, so nothing moves when it is known. */
+/* Empty until a new best is known. It has room for one line from the start, so
+   what is below stays still. */
 .results-best {
+  flex: none;
+  min-height: 1.5em;
   margin: 0;
   font-size: 0.8125rem;
   line-height: 1.5;

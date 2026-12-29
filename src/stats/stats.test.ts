@@ -263,7 +263,7 @@ describe("a category's part of a test", () => {
     const editing = onlyCategory(mixed, "editing");
     expect(editing).toMatchObject({
       date: mixed.date,
-      groups: ["delete-operator", "join"],
+      groups: mixed.groups,
       results: {
         tasks: 2,
         durationMs: 3000,

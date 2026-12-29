@@ -101,6 +101,53 @@ test("the tables say how much of each group a test had", async ({ page }) => {
   await expect(history).toHaveText([label, label]);
 });
 
+test("a chosen group keeps the label of a test's whole selection", async ({
+  page,
+}) => {
+  await storeResults(page, [
+    {
+      day: 1,
+      tpm: 10,
+      groups: ["basic-movement", "word-motions", "delete-operator", "join"],
+    },
+    {
+      day: 2,
+      tpm: 20,
+      groups: ["word-motions", "delete-operator"],
+      chosen: [
+        "basic-movement",
+        "word-motions",
+        "line-positions",
+        "find-in-line",
+        "delete-operator",
+        "change-operator",
+        "yank-put",
+        "case-operators",
+        "indent",
+      ],
+    },
+  ]);
+  await page.reload();
+  const history = page.getByTestId("history");
+  const labels = history.locator(".cell-skills");
+  const whole = [
+    "operators and motions",
+    /^movement\s2\/\d+, editing\s2\/\d+$/,
+  ];
+  await expect(labels).toHaveText(whole);
+
+  await page.getByLabel("skills", { exact: true }).selectOption("movement");
+  await expect(page.getByTestId("tiles")).toContainText("tasks3");
+  await expect(labels).toHaveText(whole);
+  // What it opens to keeps to the group.
+  await history.getByRole("button", { name: /Jan 2, 2026/ }).click();
+  const detail = history.locator(".history-detail");
+  await expect(detail.locator("tbody th")).toHaveText(["word motions"]);
+  await expect(detail.locator("p")).toHaveText(
+    "chosen, but in no task: basic movement, line positions, find in line",
+  );
+});
+
 test("a past test opens to show each of its skills", async ({ page }) => {
   await storeResults(page, [
     { day: 1, tpm: 10 },
@@ -224,10 +271,35 @@ test("results name the skills with a new best", async ({ page }) => {
   );
   await presetSettings(page, { test: GOAL_5 });
   await open(page);
+  // Where the line under the new best is after every change to the page.
+  await page.evaluate(() => {
+    const seen = { empty: new Set<number>(), named: new Set<number>() };
+    Object.assign(window, { seen });
+    new MutationObserver(() => {
+      const best = document.querySelector('[data-testid="best"]');
+      const below = document.querySelector(".results-details");
+      if (below)
+        seen[best?.textContent ? "named" : "empty"].add(
+          below.getBoundingClientRect().top,
+        );
+    }).observe(document.body, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
   for (let n = 0; n < 5; n++) await solveTask(page);
   await expect(page.getByTestId("best")).toHaveText(
     /^new best: (basic movement|word motions)( and (basic movement|word motions))?$/,
   );
+  const { empty, named } = await page.evaluate(() => {
+    const { seen } = window as unknown as {
+      seen: Record<"empty" | "named", Set<number>>;
+    };
+    return { empty: [...seen.empty], named: [...seen.named] };
+  });
+  expect(empty).toHaveLength(1);
+  expect(named).toEqual(empty);
   await expect(page.getByTestId("results-charts").locator("svg")).toHaveCount(
     2,
   );

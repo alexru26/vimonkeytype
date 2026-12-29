@@ -205,12 +205,21 @@ function SkillsCell({ label }: { label: string }) {
   );
 }
 
-/** How each skill went in one test. */
-function SkillScores({ record }: { record: ResultRecord }) {
+/** How each skill went in one test, only those of `category` if there is one. */
+function SkillScores({
+  record,
+  category,
+}: {
+  record: ResultRecord;
+  category: Category | null;
+}) {
   const { byGroup } = record.results;
   const scored = new Set(byGroup.map((g) => g.group));
   const left = skillNames(
-    record.groups.filter((id) => !scored.has(id)),
+    record.groups.filter(
+      (id) =>
+        !scored.has(id) && (!category || group(id).category === category.id),
+    ),
     record.flavor,
   );
   return (
@@ -245,10 +254,12 @@ function SkillScores({ record }: { record: ResultRecord }) {
 /** A past test, which opens to show how each skill went. */
 function HistoryRow({
   record,
+  category,
   presets,
   unavailable,
 }: {
   record: ResultRecord;
+  category: Category | null;
   presets: readonly Preset[];
   unavailable: ReadonlySet<GroupId>;
 }) {
@@ -285,7 +296,7 @@ function HistoryRow({
       {open && (
         <tr id={id} className="history-detail">
           <td colSpan={9}>
-            <SkillScores record={record} />
+            <SkillScores record={record} category={category} />
           </td>
         </tr>
       )}
@@ -451,6 +462,7 @@ function Overview({
                 <HistoryRow
                   key={`${record.date} ${newest.length - i}`}
                   record={record}
+                  category={category}
                   presets={presets}
                   unavailable={unavailable}
                 />
