@@ -16,12 +16,12 @@ import {
  * Sets the window size and options, removes Neovim's default mappings for
  * Vim flavor, loads matchit's autoload script for Neovim flavor, as in a
  * session where `%` was already used (the first load resets the cursor's
- * desired column), loads nvim-surround when the case has it, fills the buffer
- * with `undolevels=-1`, so the setup itself cannot be undone by `u`, then
- * places the cursor.
+ * desired column), loads nvim-surround when the case has it, makes the case's
+ * own mappings, fills the buffer with `undolevels=-1`, so the setup itself
+ * cannot be undone by `u`, then places the cursor.
  */
 const SETUP_LUA = `
-local lines, row, byte_col, options, vim_flavor, surround = ...
+local lines, row, byte_col, options, vim_flavor, surround, vimrc = ...
 vim.o.lines = options.height + 2
 -- The preview of a :s hides the match 'incsearch' shows.
 vim.o.inccommand = ""
@@ -47,6 +47,7 @@ if surround then
   vim.opt.runtimepath:append(surround)
   vim.cmd.runtime("plugin/nvim-surround.lua")
 end
+vim.api.nvim_exec2(vimrc, {})
 vim.bo.undolevels = -1
 vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
 vim.bo.undolevels = -123456
@@ -156,6 +157,7 @@ async function runInFreshNvim({
   cursor,
   keys,
   options,
+  vimrc = "",
 }: EditorCase): Promise<EditorSnapshot> {
   const startLine = lines[cursor.line];
   if (startLine === undefined) {
@@ -194,6 +196,7 @@ async function runInFreshNvim({
       nvimOptions(resolved),
       vimFlavor,
       resolved.surround ? SURROUND_PATH : false,
+      vimrc,
     ]);
     // Keys go through nvim_input, exactly as if typed, so Neovim's default
     // mappings (such as `Y` and matchit's `%`) apply and a case may end in

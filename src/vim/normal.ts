@@ -196,10 +196,12 @@ const SHORTHANDS: Readonly<
  *
  * With `allows` the keys in `editor.macroQueue` were typed themselves, after
  * `:norm`, and the first command it rejects ends the run and is returned.
+ * `onFail` hears of each command that fails.
  */
 export function runStuffed(
   editor: Editor,
   allows?: CommandFilter,
+  onFail?: () => void,
 ): NormalCommand | null {
   if (editor.stuffQueue.length === 0 && editor.macroQueue.length === 0)
     return null;
@@ -236,7 +238,10 @@ export function runStuffed(
     if (editor.insert) insertCheck(editor);
     blocked = anyKey(editor, key, typed ? allows : undefined);
     if (blocked !== null) break;
-    if (editor.flushed) stuffed.length = waiting.length = 0;
+    if (editor.flushed) {
+      stuffed.length = waiting.length = 0;
+      onFail?.();
+    }
   }
   // A command a macro leaves unfinished waits for the keys typed next.
   // So does a surround `.` repeats that still waits for its character.
