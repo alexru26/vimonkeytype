@@ -208,8 +208,7 @@ function Backup() {
   return (
     <div className="backup">
       <p className="page-about">
-        your settings, presets, texts and results live only in this browser. a
-        backup is one file with all of them
+        saved only in this browser. export a backup to keep it safe or move it
       </p>
       <div className="backup-buttons">
         <button
