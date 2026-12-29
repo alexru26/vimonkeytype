@@ -12,6 +12,8 @@ export default defineConfig({
           name: "unit",
           environment: "node",
           include: ["src/**/*.test.ts"],
+          // Quick alone, but they share the processor with the Neovim tests.
+          testTimeout: 20_000,
         },
       },
       {
