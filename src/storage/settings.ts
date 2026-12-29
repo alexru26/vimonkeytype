@@ -105,13 +105,25 @@ function storage(): Storage | null {
   }
 }
 
-export function loadSettings(): Settings {
+/** The stored settings as text, or null when there are none to read. */
+export function storedSettings(): string | null {
   try {
-    const text = storage()?.getItem(SETTINGS_KEY);
+    return storage()?.getItem(SETTINGS_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseSettings(text: string | null): Settings {
+  try {
     return text ? migrateSettings(JSON.parse(text)) : DEFAULT_SETTINGS;
   } catch {
     return DEFAULT_SETTINGS;
   }
+}
+
+export function loadSettings(): Settings {
+  return parseSettings(storedSettings());
 }
 
 /** The settings with their schema version, as they are stored. */
@@ -119,10 +131,16 @@ export function versioned(settings: Settings): Settings & { version: number } {
   return { version: SETTINGS_VERSION, ...settings };
 }
 
-export function saveSettings(settings: Settings): void {
+/** Stores the settings. Returns their text, or null when that fails. */
+export function saveSettings(settings: Settings): string | null {
+  const text = JSON.stringify(versioned(settings));
+  const store = storage();
+  if (!store) return null;
   try {
-    storage()?.setItem(SETTINGS_KEY, JSON.stringify(versioned(settings)));
+    store.setItem(SETTINGS_KEY, text);
+    return text;
   } catch {
     // Storage can be blocked or full; settings then last for this visit.
+    return null;
   }
 }

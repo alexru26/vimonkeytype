@@ -211,7 +211,7 @@ export interface QueuedKey {
 /** The keys typed, or put there by mappings, that have not run yet. */
 export interface Typeahead {
   readonly keys: readonly QueuedKey[];
-  /** Mappings applied since a key typed by hand last ran. */
+  /** Mappings applied since the keys left were all typed by hand. */
   readonly depth: number;
 }
 
@@ -302,7 +302,7 @@ export function nextKey(
   return {
     status: "key",
     key: next.key,
-    rest: { keys: rest, depth: next.typed ? 0 : depth },
+    rest: { keys: rest, depth: rest[0]?.typed === false ? depth : 0 },
     presses: presses + (next.typed ? 1 : 0),
   };
 }

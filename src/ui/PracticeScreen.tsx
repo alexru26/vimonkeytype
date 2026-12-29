@@ -20,7 +20,7 @@ import { TextPicker } from "./TextPicker";
 import { idleNotice, noTextNotice } from "./idle";
 import { useOwnTexts } from "./ownTextsStore";
 import { usePresets } from "./presetsStore";
-import { updateSettings, useSettings } from "./settingsStore";
+import { updateSettings, useOwnChanges, useSettings } from "./settingsStore";
 
 /** How long the old test fades out before the next one starts. */
 const FADE_MS = 150;
@@ -38,6 +38,10 @@ function useHydrated(): boolean {
 
 interface Shown {
   readonly key: string;
+  /** What this tab had asked for by then. */
+  readonly asked: string;
+  /** The test has had its first key. */
+  readonly started: boolean;
   readonly settings: Settings;
   readonly texts: TextChoice;
 }
@@ -63,19 +67,33 @@ export function PracticeScreen() {
 
   // A new test whenever the settings change or a restart is asked for. The
   // test on screen fades out first, and quick changes in a row start one
-  // test, not one each. Skill and text changes wait for the panel to close.
-  const wanted = `${JSON.stringify(settings)}#${withOwn ? own?.revision : ""}#${restarts}`;
+  // test, not one each. Skill and text changes wait for the panel to close,
+  // and what another tab changes waits until a started test is left.
+  const local = `${withOwn ? own?.revision : ""}#${restarts}`;
+  const asked = `${useOwnChanges()}#${local}`;
+  const wanted = `${JSON.stringify(settings)}#${local}`;
   const [shown, setShown] = useState<Shown | null>(null);
-  if (ready && shown === null) setShown({ key: wanted, settings, texts });
-  const fading = !picking && shown !== null && shown.key !== wanted;
+  if (ready && shown === null)
+    setShown({ key: wanted, asked, started: false, settings, texts });
+  if (shown?.key === wanted && shown.asked !== asked)
+    setShown({ ...shown, asked });
+  const fading =
+    !picking &&
+    shown !== null &&
+    shown.key !== wanted &&
+    !(shown.started && shown.asked === asked);
   useEffect(() => {
     if (!fading) return;
     const timer = setTimeout(
-      () => setShown({ key: wanted, settings, texts }),
+      () => setShown({ key: wanted, asked, started: false, settings, texts }),
       FADE_MS,
     );
     return () => clearTimeout(timer);
-  }, [fading, wanted, settings, texts]);
+  }, [fading, wanted, asked, settings, texts]);
+  const start = useCallback(
+    () => setShown((test) => test && { ...test, started: true }),
+    [],
+  );
 
   const restart = useCallback(() => setRestarts((n) => n + 1), []);
   const change = useCallback((c: Partial<Settings>) => updateSettings(c), []);
@@ -147,6 +165,7 @@ export function PracticeScreen() {
             settings={shown.settings}
             texts={shown.texts}
             captureRef={captureRef}
+            onStart={start}
             onRestart={restart}
           />
         )}

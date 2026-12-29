@@ -201,6 +201,7 @@ export function TestRunner({
   settings,
   texts,
   captureRef,
+  onStart,
   onRestart,
 }: {
   settings: Settings;
@@ -208,6 +209,8 @@ export function TestRunner({
   texts: TextChoice;
   /** The element that holds keyboard focus, shared with the test bar. */
   captureRef: RefObject<HTMLTextAreaElement | null>;
+  /** Called at the first key. */
+  onStart: () => void;
   onRestart: () => void;
 }) {
   const [state, dispatch] = useReducer(reducer, { settings, texts }, init);
@@ -294,6 +297,11 @@ export function TestRunner({
       });
     }
   }, [resolving, tasks]);
+
+  const started = session.startedAt !== null;
+  useEffect(() => {
+    if (started) onStart();
+  }, [started, onStart]);
 
   // Count down a time test.
   const running = session.phase === "running";

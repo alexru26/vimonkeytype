@@ -602,6 +602,24 @@ describe("key mappings", () => {
     expect(isWaiting(session)).toBe(false);
   });
 
+  it("takes any number of keys through mappings that do end", () => {
+    const start = mapped(
+      "nnoremap e 0\nnnoremap n 0\nnnoremap nx w",
+      [task([0, 0], [0, 8], "2w")],
+      [...GROUPS, "line-positions"],
+    );
+    // Each `n` waits for `nx`, until the next one ends its wait.
+    for (const key of ["e", "n"]) {
+      const messages = new Set<string | null>();
+      let session = start;
+      for (let n = 0; n < 1_500; n++) {
+        session = pressKey(session, key, 100 + n);
+        messages.add(session.editor?.message ?? null);
+      }
+      expect([...messages], key).not.toContain("E223: Recursive mapping");
+    }
+  });
+
   it("counts the keys typed into a mapping that never ends", () => {
     const start = mapped(
       "nmap x y\nnmap y x\nnmap xw dd",

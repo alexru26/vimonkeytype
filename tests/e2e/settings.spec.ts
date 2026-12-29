@@ -161,6 +161,8 @@ test("the toggles work with the keyboard, except beside the editor", async ({
   await page.goto("/settings/");
   const radio = (name: string) =>
     page.getByRole("radio", { name, exact: true });
+  // Prerendered, no choice is known yet.
+  await expect(radio("system")).toBeChecked();
   await page.getByRole("link", { name: "settings" }).focus();
   await page.keyboard.press("Tab");
   await expect(radio("system")).toBeFocused();
@@ -179,6 +181,7 @@ test("the toggles work with the keyboard, except beside the editor", async ({
   await expect(radio("vim")).toBeChecked();
 
   await page.goto("/stats/");
+  await expect(radio("dark")).toBeChecked();
   await page.getByRole("link", { name: "settings" }).focus();
   await page.keyboard.press("Tab");
   await expect(radio("dark")).toBeFocused();
@@ -187,6 +190,61 @@ test("the toggles work with the keyboard, except beside the editor", async ({
   await page.getByRole("link", { name: "settings" }).focus();
   await page.keyboard.press("Tab");
   await expect(page.locator(".toggle :focus")).toHaveCount(0);
+});
+
+test("tabs keep each other's settings, and never cut a test short", async ({
+  page,
+  context,
+}) => {
+  await presetSettings(page, {});
+  await open(page);
+  const other = await context.newPage();
+  await other.goto("/settings/");
+  await mappings(other).fill("nnoremap H ^");
+  const otherHints = other.getByRole("checkbox", { name: "show hints" });
+  const hints = page.getByRole("button", { name: "hints", exact: true });
+  await waitForReady(page);
+  await hints.click();
+  await expect(otherHints).not.toBeChecked();
+  await expect(mappings(other)).toHaveValue("nnoremap H ^");
+  await other.reload();
+  await expect(mappings(other)).toHaveValue("nnoremap H ^");
+
+  // A test someone has started goes on, and the next one has the change.
+  await waitForReady(page);
+  await press(page, "2");
+  await otherHints.check();
+  await expect(hints).toHaveAttribute("aria-pressed", "true");
+  await page.waitForTimeout(500);
+  await expect(page.locator(".practice")).toHaveAttribute(
+    "data-phase",
+    "running",
+  );
+  await expect(page.getByTestId("showcmd")).toHaveText("2");
+  await expect(page.getByTestId("hint-step")).toHaveCount(0);
+  await press(page, "Alt+r");
+  await waitForReady(page);
+  await expect(page.getByTestId("hint-step").first()).toBeVisible();
+});
+
+test("settings last for the visit when site data is blocked", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+    });
+  });
+  await page.goto("/settings/");
+  await mappings(page).fill("nnoremap H ^");
+  const hints = page.getByRole("checkbox", { name: "show hints" });
+  await hints.uncheck();
+  await visit(page, "stats");
+  await visit(page, "settings");
+  await expect(hints).not.toBeChecked();
+  await expect(mappings(page)).toHaveValue("nnoremap H ^");
 });
 
 test("a file that is no backup is refused", async ({ page }) => {
