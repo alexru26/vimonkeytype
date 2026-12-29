@@ -679,19 +679,22 @@ kbd {
 
 .bar-set,
 .bar-tail {
-  transition:
-    opacity 0.2s ease,
-    visibility 0.2s;
+  transition: opacity 0.2s ease;
 }
 
 .bar-tail {
   display: flex;
 }
 
+/* Only closing waits to hide. A tail inherits its set's visibility, and with a
+   transition of its own on opening, Safari shows it late and Tab skips it. */
 .bar-set[data-open="false"],
 .bar-tail[data-open="false"] {
   opacity: 0;
   visibility: hidden;
+  transition:
+    opacity 0.2s ease,
+    visibility 0.2s;
 }
 
 .bar-option {
