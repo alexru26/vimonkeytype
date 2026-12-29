@@ -6,6 +6,7 @@ import {
   open,
   presetSettings,
   press,
+  seedRandom,
   waitForReady,
 } from "./practice";
 import { storeResults } from "./results-data";
@@ -19,6 +20,21 @@ async function visit(page: Page, name: string): Promise<void> {
     .getByRole("navigation", { name: "pages" })
     .getByRole("link", { name })
     .click();
+}
+
+/** Chooses a file as a backup, once the page can take one. */
+async function chooseBackup(
+  page: Page,
+  name: string,
+  buffer: Buffer,
+): Promise<void> {
+  // Playwright gives files to an input even while it is disabled.
+  await expect(
+    page.getByRole("button", { name: "import a backup" }),
+  ).toBeEnabled();
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles({ name, mimeType: "application/json", buffer });
 }
 
 test("a palette is remembered, on every page and before the first paint", async ({
@@ -39,6 +55,8 @@ test("a palette is remembered, on every page and before the first paint", async 
 });
 
 test("key mappings from a vimrc work in a test", async ({ page }) => {
+  // The first task adds text at the end of the cursor's line.
+  await seedRandom(page, 27);
   await presetSettings(page, {
     groups: ["basic-movement", "line-positions", "insert-append"],
   });
@@ -59,15 +77,22 @@ test("key mappings from a vimrc work in a test", async ({ page }) => {
 
   // The leader waits for the rest of its mapping, then goes to the line's end.
   await press(page, "0", " ", "e");
-  await expect(cursor(page)).toBeVisible();
-  const atEnd = await cursor(page).evaluate((element) => {
-    const text = element.closest('[data-testid="row"]')?.querySelector(".text");
-    const range = document.createRange();
-    range.selectNodeContents(text!);
-    range.setStartAfter(element);
-    return range.toString().trim();
-  });
-  expect(atEnd).toBe("");
+  await expect(page.getByTestId("ghost")).toBeVisible();
+  const afterCursor = () =>
+    cursor(page).evaluate((element) => {
+      const text = element
+        .closest('[data-testid="row"]')
+        ?.querySelector(".text");
+      const range = document.createRange();
+      range.selectNodeContents(text!);
+      range.setStartAfter(element);
+      const rest = range.cloneContents();
+      // What the task wants added is drawn in the line, but not part of it.
+      for (const ghost of rest.querySelectorAll('[data-testid="ghost"]'))
+        ghost.remove();
+      return rest.textContent?.trim();
+    });
+  await expect.poll(afterCursor).toBe("");
 });
 
 test("lines that are not mappings are named with their problem", async ({
@@ -102,14 +127,12 @@ test("a backup brings everything to another browser, once", async ({
     /^vimonkeytype-\d{4}-\d\d-\d\d\.json$/,
   );
   const buffer = await readFile(await download.path());
-  const file = { name: "b.json", mimeType: "application/json", buffer };
 
   const context = await browser.newContext();
   const other = await context.newPage();
   await other.goto("/settings/");
-  const input = other.locator('input[type="file"]');
   const status = other.getByTestId("backup-status");
-  await input.setInputFiles(file);
+  await chooseBackup(other, "b.json", buffer);
   await expect(status).toContainText("this backup has 2 tests");
   // Nothing changes before it is confirmed.
   await expect(mappings(other)).toHaveValue("");
@@ -118,7 +141,7 @@ test("a backup brings everything to another browser, once", async ({
   await expect(mappings(other)).toHaveValue("nnoremap H ^");
   await expect(other.getByRole("radio", { name: "gruvbox" })).toBeChecked();
 
-  await input.setInputFiles(file);
+  await chooseBackup(other, "b.json", buffer);
   await other.getByRole("button", { name: "import", exact: true }).click();
   await expect(status).toHaveText("added nothing new");
   await visit(other, "stats");
@@ -133,10 +156,10 @@ test("a backup without readable settings leaves the ones here", async ({
   await page.getByRole("radio", { name: "gruvbox" }).check();
   await page.getByRole("radio", { name: "dark" }).click();
   await mappings(page).fill("nnoremap H ^");
-  await page.locator('input[type="file"]').setInputFiles({
-    name: "b.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(
+  await chooseBackup(
+    page,
+    "b.json",
+    Buffer.from(
       JSON.stringify({
         app: "vimonkeytype",
         version: 1,
@@ -144,7 +167,7 @@ test("a backup without readable settings leaves the ones here", async ({
         palette: "unheard of",
       }),
     ),
-  });
+  );
   const status = page.getByTestId("backup-status");
   await expect(status).toContainText("1 item that cannot be read");
   await expect(status).not.toContainText("replaces");
@@ -247,16 +270,36 @@ test("settings last for the visit when site data is blocked", async ({
   await expect(mappings(page)).toHaveValue("nnoremap H ^");
 });
 
+test("nothing can be entered before the page would keep it", async ({
+  page,
+}) => {
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/_next/static/**/*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/settings/", { waitUntil: "domcontentloaded" });
+  const hints = page.getByRole("checkbox", { name: "show hints" });
+  await expect(mappings(page)).toBeDisabled();
+  await expect(hints).toBeDisabled();
+  await expect(page.getByRole("radio", { name: "gruvbox" })).toBeDisabled();
+  release();
+  await mappings(page).fill("nnoremap H ^");
+  await hints.uncheck();
+  await expect(page.getByTestId("mappings-status")).toHaveText(
+    "1 mapping in use",
+  );
+  await page.reload();
+  await expect(mappings(page)).toHaveValue("nnoremap H ^");
+  await expect(hints).not.toBeChecked();
+});
+
 test("a file that is no backup is refused", async ({ page }) => {
   await page.goto("/settings/");
-  const input = page.locator('input[type="file"]');
   const status = page.getByTestId("backup-status");
   const give = (text: string) =>
-    input.setInputFiles({
-      name: "notes.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(text),
-    });
+    chooseBackup(page, "notes.json", Buffer.from(text));
   await give("hello");
   await expect(status).toHaveText("notes.json is not a backup of this site");
   await give('{"app":"vimonkeytype","version":99}');

@@ -1080,6 +1080,11 @@ kbd {
   padding-block: 1rem 3rem;
 }
 
+/* Only there to turn all settings off at once, so it has no box. */
+.settings {
+  display: contents;
+}
+
 .page h1 {
   margin: 0;
   font-size: 1.5rem;

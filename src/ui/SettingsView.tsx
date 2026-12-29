@@ -295,7 +295,8 @@ export function SettingsView() {
   const settings = useSettings();
   const palette = usePalette();
   return (
-    <>
+    // Until React runs the page, what is typed or chosen here would be lost.
+    <fieldset className="settings" disabled={palette === null}>
       <Section title="appearance">
         <Setting name="theme" about="system follows your device">
           <ThemeToggle focusable />
@@ -335,6 +336,6 @@ export function SettingsView() {
       <Section title="your data">
         <Backup />
       </Section>
-    </>
+    </fieldset>
   );
 }
