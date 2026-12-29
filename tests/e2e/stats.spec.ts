@@ -177,6 +177,26 @@ test("a past test opens to show each of its skills", async ({ page }) => {
   await expect(detail).toHaveCount(1);
 });
 
+test("the date of a past test opens and closes it while text is selected", async ({
+  page,
+}) => {
+  await storeResults(page, [{ day: 1, tpm: 10 }]);
+  await page.reload();
+  const history = page.getByTestId("history");
+  const button = history.getByRole("button", { name: /Jan 1, 2026/ });
+  const selected = () => page.evaluate(() => getSelection()?.toString().trim());
+
+  // The first click opens the row, and the second only selects a word.
+  await history.getByText("goal 10").dblclick();
+  expect(await selected()).not.toBe("");
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(await selected()).not.toBe("");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+});
+
 test("a chart names the point under the pointer or the arrow keys", async ({
   page,
 }) => {

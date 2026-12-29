@@ -266,10 +266,11 @@ function HistoryRow({
   const [open, setOpen] = useState(false);
   const id = useId();
   const { groups, flavor, results } = record;
-  // The button's clicks end up here too, the keyboard's with a detail of 0.
-  const toggle = (event: MouseEvent): void => {
-    const selecting = event.detail > 0 && !getSelection()?.isCollapsed;
-    if (!selecting) setOpen(!open);
+  // The button's clicks end up here too. Those always count, as pressing it
+  // leaves a selection as it was.
+  const toggle = ({ target }: MouseEvent): void => {
+    const onButton = target instanceof Element && target.closest("button");
+    if (onButton || getSelection()?.isCollapsed !== false) setOpen(!open);
   };
   return (
     <>
