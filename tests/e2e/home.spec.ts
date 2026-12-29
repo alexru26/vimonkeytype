@@ -24,6 +24,29 @@ test("home page loads from the static export without errors", async ({
   expect(errors).toEqual([]);
 });
 
+test("a shared link has a preview with the page's own address", async ({
+  page,
+}) => {
+  const site = "https://alexru26.github.io/vimonkeytype/";
+  const tag = (name: string) =>
+    page.locator(`meta[property="${name}"], meta[name="${name}"]`);
+  await page.goto("/stats/");
+
+  await expect(tag("og:title")).toHaveAttribute(
+    "content",
+    "stats - vimonkeytype",
+  );
+  await expect(tag("og:url")).toHaveAttribute("content", `${site}stats/`);
+  await expect(tag("twitter:card")).toHaveAttribute(
+    "content",
+    "summary_large_image",
+  );
+  const image = (await tag("og:image").getAttribute("content")) ?? "";
+  expect(image.startsWith(site)).toBe(true);
+  const response = await page.request.get(`/${image.slice(site.length)}`);
+  expect(response.headers()["content-type"]).toBe("image/png");
+});
+
 for (const [colorScheme, background, title] of [
   ["dark", "rgb(15, 25, 31)", "rgb(95, 185, 80)"],
   ["light", "rgb(231, 238, 232)", "rgb(25, 81, 116)"],
