@@ -2,6 +2,9 @@
   "name": "vimonkeytype",
   "version": "0.1.0",
   "private": true,
+  "description": "Practice vim and neovim commands until they become muscle memory",
+  "license": "Apache-2.0",
+  "repository": "github:alexru26/vimonkeytype",
   "type": "module",
   "packageManager": "pnpm@12.29.0",
   "engines": {
