@@ -15,6 +15,7 @@ import {
   type MovementSolver,
   placedCursor,
   planTo,
+  type ReachedStates,
 } from "@/solver/movement";
 import {
   flavorOptions,
@@ -54,7 +55,7 @@ export const MAX_KEYS = 8;
 export const TASKS_PER_TEXT = 5;
 
 /** How often each optimal length is picked: mostly short hops. */
-const LENGTH_WEIGHTS = new Map<number, number>([
+export const LENGTH_WEIGHTS: ReadonlyMap<number, number> = new Map([
   [2, 20],
   [3, 22],
   [4, 20],
@@ -70,9 +71,26 @@ export type MoveCandidate = Omit<
   "snippetId" | "language" | "lines" | "start" | "topline"
 >;
 
+/** Every length once, in an order drawn by weight. */
+function drawnLengths(random: Random): number[] {
+  const left = new Map(LENGTH_WEIGHTS);
+  const order: number[] = [];
+  while (left.size > 0) {
+    const length = pickWeighted(random, left);
+    left.delete(length);
+    order.push(length);
+  }
+  return order;
+}
+
 /**
  * Picks a target from `start` on one text, or null when no cell is 2 to 8
  * keys away with these skills.
+ *
+ * The length is drawn before looking for targets, and drawn again when there
+ * are none that long. That gives each length the odds it would have among
+ * the lengths there are, without following every path of 8 keys to find a
+ * target 3 keys away, which takes seconds on a long text.
  */
 export function pickTarget(
   solver: MovementSolver,
@@ -82,19 +100,47 @@ export function pickTarget(
   exclude: ReadonlySet<string>,
   random: Random,
 ): MoveCandidate | null {
-  const reached = solver.explore(
-    placedCursor(start.line, start.col, start.topline),
-    MAX_KEYS,
-  );
-  const candidates: MoveCandidate[] = [];
+  const from = placedCursor(start.line, start.col, start.topline);
+  let reached: { keys: number; states: ReachedStates } | null = null;
+  const byLength = new Map<number, MoveCandidate[]>();
+  const targets = (length: number): readonly MoveCandidate[] => {
+    let found = byLength.get(length);
+    if (!found) {
+      if (!reached || reached.keys < length)
+        reached = { keys: length, states: solver.explore(from, length) };
+      found = targetsAt(reached.states, lines, length, exclude);
+      byLength.set(length, found);
+    }
+    return found;
+  };
+  // The first group in turn that some target exercises, or else any target.
+  for (const focus of [...focusOrder, null]) {
+    for (const length of drawnLengths(random)) {
+      const focused = targets(length).filter(
+        (c) => focus === null || c.groups.includes(focus),
+      );
+      if (focused.length > 0) return pick(random, focused);
+    }
+  }
+  return null;
+}
+
+/** The targets whose best way there takes exactly `length` keys. */
+function targetsAt(
+  reached: ReachedStates,
+  lines: readonly string[],
+  length: number,
+  exclude: ReadonlySet<string>,
+): MoveCandidate[] {
+  const found: MoveCandidate[] = [];
   for (const [pos, id] of bestByPosition(reached)) {
     const node = reached.get(id);
-    if (!node || node.keystrokes < MIN_KEYS || exclude.has(pos)) continue;
+    if (node?.keystrokes !== length || exclude.has(pos)) continue;
     const { line, col } = node.state;
     // A highlighted blank between words is hard to see; empty lines are fine.
     if ((lines[line] ?? "").charAt(col) === " ") continue;
     const plan = planTo(reached, id);
-    candidates.push({
+    found.push({
       kind: "move",
       target: { line, col },
       end: { line, col },
@@ -103,21 +149,7 @@ export function pickTarget(
       groups: [...new Set(plan.steps.map((s) => s.group))],
     });
   }
-  if (candidates.length === 0) return null;
-  // The first group in turn that some candidate exercises.
-  const focused =
-    focusOrder
-      .map((g) => candidates.filter((c) => c.groups.includes(g)))
-      .find((list) => list.length > 0) ?? candidates;
-  const lengths = new Map<number, number>();
-  for (const c of focused) {
-    lengths.set(c.optimal, LENGTH_WEIGHTS.get(c.optimal) ?? 1);
-  }
-  const length = pickWeighted(random, lengths);
-  return pick(
-    random,
-    focused.filter((c) => c.optimal === length),
-  );
+  return found;
 }
 
 /**
