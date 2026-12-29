@@ -86,6 +86,24 @@ test("the keyboard leaves the editor with Shift+Tab and comes back with Escape",
   await expect(editor).toBeFocused();
 });
 
+test("the test bar shows during a running test while it has the focus", async ({
+  page,
+}) => {
+  await open(page);
+  const bar = page.getByTestId("test-bar");
+  await page.keyboard.press("2");
+  await expect(page.locator(".practice")).toHaveAttribute(
+    "data-phase",
+    "running",
+  );
+  await expect(bar).toHaveCSS("opacity", "0");
+  await page.keyboard.press("Shift+Tab");
+  await expect(bar.locator(":focus")).toHaveText("plugins");
+  await expect(bar).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Escape");
+  await expect(bar).toHaveCSS("opacity", "0");
+});
+
 test("Escape on the page itself focuses the editor without starting a test", async ({
   page,
 }) => {

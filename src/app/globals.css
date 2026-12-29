@@ -619,8 +619,10 @@ kbd {
   transition: opacity 0.25s ease;
 }
 
-/* Out of the way while a test runs, like monkeytype. */
-.practice-screen:has(.practice[data-phase="running"]) .test-bar {
+/* Out of the way while a test runs, like monkeytype, unless the keyboard is
+   on one of its controls. */
+.practice-screen:has(.practice[data-phase="running"])
+  .test-bar:not(:focus-within) {
   opacity: 0;
   pointer-events: none;
 }
