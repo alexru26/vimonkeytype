@@ -47,6 +47,36 @@ function options(
     .map(({ option }) => option);
 }
 
+/**
+ * The skill selections in `records`. Different ones of the same name also
+ * name the skills that not all of those have.
+ */
+function skillOptions(
+  records: readonly ResultRecord[],
+  presets: readonly Preset[],
+): Option[] {
+  const skills = new Map(
+    records.map(({ groups, flavor }) => [
+      skillsKey(groups, flavor),
+      skillNames(groups, flavor),
+    ]),
+  );
+  const all = options(records, ({ groups, flavor }) => ({
+    value: skillsKey(groups, flavor),
+    name: skillsLabel(groups, flavor, presets),
+  }));
+  return all.map(({ value, name }) => {
+    const alike = all.filter((o) => o.name === name);
+    const own = (skills.get(value) ?? []).filter(
+      (skill) => !alike.every((o) => skills.get(o.value)?.includes(skill)),
+    );
+    return {
+      value,
+      name: own.length > 0 ? `${name} with ${own.join(", ")}` : name,
+    };
+  });
+}
+
 function Filter({
   label,
   any,
@@ -457,10 +487,7 @@ export function StatsView() {
         <Filter
           label="skills"
           any="all skills"
-          options={options(records, (r) => ({
-            value: skillsKey(r.groups, r.flavor),
-            name: skillsLabel(r.groups, r.flavor, presets),
-          }))}
+          options={skillOptions(records, presets)}
           value={skills}
           onChange={setSkills}
         />

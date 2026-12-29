@@ -11,6 +11,7 @@ import { makeBackup, restoreBackup } from "./dataStore";
 import { count, listOf } from "./format";
 import { PALETTES, type Palette } from "./palettes";
 import { updateSettings, useSettings } from "./settingsStore";
+import { isPalette, isTheme } from "./theme";
 import { setPalette, usePalette } from "./themeStore";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -91,9 +92,9 @@ function Mappings() {
     <div className="mappings">
       <p className="page-about" id="mappings-about">
         lines from your vimrc, such as <code>inoremap jk &lt;Esc&gt;</code> or{" "}
-        <code>let mapleader = &quot; &quot;</code>. nmap, xmap, omap, imap, map
-        and their noremap forms are read. hints keep showing the default keys,
-        unless you mapped one to something else
+        <code>let mapleader = &quot; &quot;</code>. nmap, xmap, vmap, omap,
+        imap, map and their noremap forms are read. hints keep showing the
+        default keys, unless you mapped one to something else
       </p>
       <textarea
         className="text-input text-source"
@@ -142,6 +143,15 @@ function amounts(
   ] as const;
   const some = parts.filter(([n]) => n > 0).map(([n, name]) => count(n, name));
   return some.length > 0 ? listOf(some) : "nothing new";
+}
+
+/** What importing the backup takes the place of. */
+function replaced({ settings, theme, palette }: ReadBackup["data"]): string[] {
+  return [
+    ...(settings ? ["settings"] : []),
+    ...(isTheme(theme) || isPalette(palette) ? ["theme"] : []),
+    ...(settings?.mappings !== undefined ? ["key mappings"] : []),
+  ];
 }
 
 function importedNote(added: Additions): string {
@@ -246,8 +256,8 @@ function Backup() {
               {state.backup.unreadable > 0 &&
                 `, and ${count(state.backup.unreadable, "item")} that cannot be read`}
               . importing adds what you do not have yet
-              {state.backup.data.settings &&
-                " and replaces your settings, theme and key mappings"}
+              {replaced(state.backup.data).length > 0 &&
+                ` and replaces your ${listOf(replaced(state.backup.data))}`}
             </p>
             <div className="backup-buttons">
               <button
@@ -288,7 +298,7 @@ export function SettingsView() {
     <>
       <Section title="appearance">
         <Setting name="theme" about="system follows your device">
-          <ThemeToggle />
+          <ThemeToggle focusable />
         </Setting>
         <Setting
           name="colors"
@@ -307,7 +317,7 @@ export function SettingsView() {
           name="editor"
           about="whose defaults to practice. neovim adds a few mappings and plugins"
         >
-          <FlavorToggle />
+          <FlavorToggle focusable />
         </Setting>
         <PanelCheck
           name="show hints"

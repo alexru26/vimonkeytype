@@ -350,6 +350,11 @@ kbd {
   color: var(--insert);
 }
 
+:is(.selected, .search) .deleted:where(:not(.indent)) {
+  color: var(--fg);
+  background: transparent;
+}
+
 .cursor .deleted {
   color: var(--bg);
   background: transparent;
@@ -370,7 +375,7 @@ kbd {
    selection covers the tint and leaves the line, so it shows what is still
    to take and what was taken too many. */
 .region {
-  background: color-mix(in oklab, var(--target) 26%, transparent);
+  background: color-mix(in oklab, var(--target) 22%, transparent);
   box-shadow: inset 0 -0.12em 0 var(--target);
   /* On a line that wraps, each row is underlined to its own ends. */
   -webkit-box-decoration-break: clone;
@@ -479,7 +484,7 @@ kbd {
 }
 
 .buffer[data-mode="insert"] .mode {
-  background: var(--border);
+  background: var(--muted);
 }
 
 .showcmd {

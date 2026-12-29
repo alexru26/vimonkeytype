@@ -72,25 +72,28 @@ function readSources(value: unknown): SourceId[] | null {
   return SOURCES.map((s) => s.id).filter((id) => value.includes(id));
 }
 
+/** The stored settings that can be read, or null when none can. */
+export function readSettings(raw: unknown): Partial<Settings> | null {
+  if (!isRecord(raw) || raw.version !== SETTINGS_VERSION) return null;
+  const groups = readGroups(raw.groups);
+  const test = readLimitedTest(raw.test);
+  const sources = readSources(raw.sources);
+  const { hints, flavor, mappings } = raw;
+  const settings: Partial<Settings> = {
+    ...(groups && { groups }),
+    ...(test && { test }),
+    ...(typeof hints === "boolean" && { hints }),
+    ...((flavor === "vim" || flavor === "neovim") && { flavor }),
+    ...(sources && { sources }),
+    ...(typeof mappings === "string" &&
+      mappings.length <= MAX_MAPPINGS && { mappings }),
+  };
+  return Object.keys(settings).length > 0 ? settings : null;
+}
+
 /** Reads stored settings of any known version into the current shape. */
 export function migrateSettings(raw: unknown): Settings {
-  if (!isRecord(raw) || raw.version !== SETTINGS_VERSION) {
-    return DEFAULT_SETTINGS;
-  }
-  return {
-    groups: readGroups(raw.groups) ?? DEFAULT_SETTINGS.groups,
-    test: readLimitedTest(raw.test) ?? DEFAULT_SETTINGS.test,
-    hints: typeof raw.hints === "boolean" ? raw.hints : DEFAULT_SETTINGS.hints,
-    flavor:
-      raw.flavor === "vim" || raw.flavor === "neovim"
-        ? raw.flavor
-        : DEFAULT_SETTINGS.flavor,
-    sources: readSources(raw.sources) ?? DEFAULT_SETTINGS.sources,
-    mappings:
-      typeof raw.mappings === "string" && raw.mappings.length <= MAX_MAPPINGS
-        ? raw.mappings
-        : DEFAULT_SETTINGS.mappings,
-  };
+  return { ...DEFAULT_SETTINGS, ...readSettings(raw) };
 }
 
 /** `localStorage`, or null where the browser blocks site data. */

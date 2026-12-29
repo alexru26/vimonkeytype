@@ -160,22 +160,21 @@ function noTaskNotice({ settings, texts }: Setup): string {
 }
 
 /**
- * Saves a finished test, after finding the best one before it. That is null
- * when the earlier results cannot be read, which does not keep this one from
- * being saved.
+ * Saves a finished test, then finds the best one before it. That is null
+ * when the earlier results cannot be read.
  */
 async function keepResult(record: ResultRecord): Promise<PreviousBest | null> {
-  const best = await loadResults().then(
+  const id = await saveResult(record).catch((error: unknown) => {
+    console.warn("Could not save the result", error);
+    return undefined;
+  });
+  return loadResults(id).then(
     (records) => ({ record: bestLike(records, record) }),
     (error: unknown) => {
       console.warn("Could not read the earlier results", error);
       return null;
     },
   );
-  await saveResult(record).catch((error: unknown) => {
-    console.warn("Could not save the result", error);
-  });
-  return best;
 }
 
 /** The tasks to have made by now: a few past the current one. */

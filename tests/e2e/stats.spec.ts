@@ -59,6 +59,29 @@ test("the stats page shows bests, skills and history, and filters them", async (
   await expect(history).toHaveCount(1);
 });
 
+test("the skills filter tells selections of the same name apart", async ({
+  page,
+}) => {
+  const shared = ["basic-movement", "word-motions", "line-positions"];
+  await storeResults(page, [
+    { day: 1, tpm: 10, groups: [...shared, "find-in-line"] },
+    { day: 2, tpm: 20, groups: [...shared, "line-jumps"] },
+    { day: 3, tpm: 30, groups: ["surround"] },
+  ]);
+  await page.reload();
+  const skills = page.getByLabel("skills", { exact: true });
+  await expect(skills.getByRole("option")).toHaveText([
+    "all skills",
+    "basic movement and 3 more with find in line",
+    "basic movement and 3 more with line jumps",
+    "surround",
+  ]);
+  await skills.selectOption("basic movement and 3 more with line jumps");
+  const history = page.getByTestId("history").locator("tbody tr");
+  await expect(history).toHaveCount(1);
+  await expect(history).toContainText("Jan 2, 2026");
+});
+
 test("a chart names the point under the pointer or the arrow keys", async ({
   page,
 }) => {

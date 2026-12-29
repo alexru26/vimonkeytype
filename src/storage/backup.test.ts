@@ -102,6 +102,28 @@ describe("backups", () => {
   });
 });
 
+describe("settings in a backup", () => {
+  const settingsOf = (settings: unknown) => {
+    const { data, unreadable } = read(
+      JSON.stringify({ app: "vimonkeytype", version: 1, settings }),
+    );
+    return [data.settings, unreadable];
+  };
+
+  it("are left out and counted when of another version or damaged", () => {
+    expect(settingsOf({ version: 99, hints: false })).toEqual([null, 1]);
+    expect(settingsOf({ hints: false })).toEqual([null, 1]);
+    expect(settingsOf({ version: 1, hints: "no" })).toEqual([null, 1]);
+    expect(settingsOf("none")).toEqual([null, 1]);
+  });
+
+  it("hold only the ones that can be read, never a default", () => {
+    expect(
+      settingsOf({ version: 1, hints: false, mappings: 5, test: {} }),
+    ).toEqual([{ hints: false }, 0]);
+  });
+});
+
 describe("additions", () => {
   it("add everything once, and nothing the second time", () => {
     const twice = { ...DATA, texts: [TEXT, TEXT] };

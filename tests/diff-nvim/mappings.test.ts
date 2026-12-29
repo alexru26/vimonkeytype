@@ -45,6 +45,8 @@ const CASES: readonly (readonly [string, readonly string[]])[] = [
   ["nnoremap <leader>x dw", ["\\xx", "w2\\x"]],
   // A mapping that starts with its own keys, and recursive ones.
   ["nmap x xw", ["x", "2xx"]],
+  ["imap jk jkx\nimap k y", ["ijk<Esc>", "ijkjk<Esc>"]],
+  ["nmap wx wxl\nnmap x dd", ["wx", "jwx"]],
   ["nnoremap x xw", ["xx"]],
   ["nmap a b\nnmap b w", ["wax", "bx"]],
   ["nnoremap a b\nnnoremap b w", ["wax", "bx"]],

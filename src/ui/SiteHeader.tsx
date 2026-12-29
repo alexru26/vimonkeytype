@@ -43,8 +43,8 @@ export function SiteHeader() {
       {/* The settings page has them among its settings. */}
       {path !== "/settings" && (
         <div className="topbar-controls">
-          {practice && <FlavorToggle />}
-          <ThemeToggle />
+          {practice && <FlavorToggle focusable={false} />}
+          <ThemeToggle focusable={!practice} />
         </div>
       )}
     </header>

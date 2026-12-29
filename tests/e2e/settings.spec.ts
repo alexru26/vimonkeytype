@@ -126,6 +126,69 @@ test("a backup brings everything to another browser, once", async ({
   await context.close();
 });
 
+test("a backup without readable settings leaves the ones here", async ({
+  page,
+}) => {
+  await page.goto("/settings/");
+  await page.getByRole("radio", { name: "gruvbox" }).check();
+  await page.getByRole("radio", { name: "dark" }).click();
+  await mappings(page).fill("nnoremap H ^");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "b.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        app: "vimonkeytype",
+        version: 1,
+        settings: { version: 99 },
+        palette: "unheard of",
+      }),
+    ),
+  });
+  const status = page.getByTestId("backup-status");
+  await expect(status).toContainText("1 item that cannot be read");
+  await expect(status).not.toContainText("replaces");
+  await page.getByRole("button", { name: "import", exact: true }).click();
+  await expect(status).toHaveText("added nothing new");
+  await expect(mappings(page)).toHaveValue("nnoremap H ^");
+  await expect(page.getByRole("radio", { name: "gruvbox" })).toBeChecked();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
+test("the toggles work with the keyboard, except beside the editor", async ({
+  page,
+}) => {
+  await page.goto("/settings/");
+  const radio = (name: string) =>
+    page.getByRole("radio", { name, exact: true });
+  await page.getByRole("link", { name: "settings" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(radio("system")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(radio("light")).toBeFocused();
+  await expect(radio("light")).toBeChecked();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(radio("dark")).toBeChecked();
+  // On to the colors, then to the editor, with one stop for each.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(radio("neovim")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(radio("vim")).toBeFocused();
+  await expect(radio("vim")).toBeChecked();
+
+  await page.goto("/stats/");
+  await page.getByRole("link", { name: "settings" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(radio("dark")).toBeFocused();
+
+  await open(page);
+  await page.getByRole("link", { name: "settings" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".toggle :focus")).toHaveCount(0);
+});
+
 test("a file that is no backup is refused", async ({ page }) => {
   await page.goto("/settings/");
   const input = page.locator('input[type="file"]');

@@ -282,8 +282,8 @@ export function nextKey(
     if (++depth > MAX_DEPTH) return { status: "recursive" };
     const { lhs, rhs, remap } = best;
     presses += keys.slice(0, lhs.length).filter((k) => k.typed).length;
-    // A mapping that starts with its own keys does not map those again.
-    const own = sameKeys(rhs.slice(0, lhs.length), lhs) ? lhs.length : 0;
+    // A mapping that starts with its own keys does not map the first again.
+    const own = sameKeys(rhs.slice(0, lhs.length), lhs) ? 1 : 0;
     keys = [
       ...rhs.map((key, i) => ({ key, typed: false, remap: remap && i >= own })),
       ...keys.slice(lhs.length),

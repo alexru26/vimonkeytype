@@ -3,12 +3,20 @@ import { MUTED_SHARES, PALETTES, type ColorName } from "./palettes";
 
 type Rgb = readonly [number, number, number];
 
-function linear(hex: string): Rgb {
-  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+/** `share` percent of `a` painted over `b`, blended in sRGB as browsers do. */
+function tint(a: string, b: string, share: number): Rgb {
+  const [r = 0, g = 0, blue = 0] = [1, 3, 5].map((i) => {
+    const [over = 0, under = 0] = [a, b].map(
+      (hex) => parseInt(hex.slice(i, i + 2), 16) / 255,
+    );
+    const c = (over * share + under * (100 - share)) / 100;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
-  return [r, g, b];
+  return [r, g, blue];
+}
+
+function linear(hex: string): Rgb {
+  return tint(hex, hex, 100);
 }
 
 function luminance([r, g, b]: Rgb): number {
@@ -55,6 +63,8 @@ describe.each(PALETTES.map((p) => [p.name, p] as const))("%s", (_, palette) => {
     ["dark", 1],
   ] as const)("can be read when %s", (_, at) => {
     const color = (name: ColorName) => linear(palette.colors[name][at]);
+    const tinted = (name: ColorName, share: number) =>
+      tint(palette.colors[name][at], palette.colors.bg[at], share);
     const [fg, bg, panel] = [color("fg"), color("bg"), color("accent-bg")];
     const muted = mix(fg, bg, MUTED_SHARES[at]);
     const ratios: Record<string, number> = {};
@@ -72,14 +82,16 @@ describe.each(PALETTES.map((p) => [p.name, p] as const))("%s", (_, palette) => {
     check("text on a link button", bg, color("link"), 4.5);
     check("error", color("error"), bg, 4.5);
     check("error on a panel", color("error"), panel, 4.5);
-    check("deleted text", color("error"), mix(color("error"), bg, 15), 3.5);
-    check("ghost text", color("insert"), mix(color("insert"), bg, 15), 3.5);
+    check("deleted text", color("error"), tinted("error", 15), 4.5);
+    check("ghost text", color("insert"), tinted("insert", 15), 4.5);
+    check("text to select", fg, tinted("target", 22), 4.5);
     check("selected text", fg, color("selection"), 4.5);
     check("search match", fg, color("search"), 4.5);
-    // Marks that are no text, or cover one letter, need less.
-    check("letter on the target", bg, color("target"), at === 0 ? 2.2 : 4.5);
-    check("target", color("target"), bg, at === 0 ? 2.2 : 3);
-    check("current match", bg, color("incsearch"), 3);
+    check("letter on the target", bg, color("target"), 4.5);
+    check("notice on a panel", color("target"), panel, 4.5);
+    check("current match", bg, color("incsearch"), 4.5);
+    // Marks that are no text need 3 to 1.
+    check("target", color("target"), bg, 3);
     expect(ratios).toEqual({});
   });
 });

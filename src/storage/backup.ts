@@ -11,7 +11,7 @@ import {
 } from "@/content/own";
 import { MAX_PRESETS, readPreset, type Preset } from "@/skills/presets";
 import { isRecord, readRecords, type ResultRecord } from "@/stats/record";
-import { migrateSettings, versioned, type Settings } from "./settings";
+import { readSettings, versioned, type Settings } from "./settings";
 
 const APP = "vimonkeytype";
 const VERSION = 1;
@@ -56,8 +56,8 @@ export type BackupProblem = "not a backup" | "newer version";
 /** A backup read, and how many of its items could not be. */
 export interface ReadBackup {
   readonly data: Omit<BackupData, "settings"> & {
-    /** Null when the backup has none that can be read. */
-    readonly settings: Settings | null;
+    /** Those that can be read, or null when none can. */
+    readonly settings: Partial<Settings> | null;
   };
   readonly unreadable: number;
 }
@@ -86,13 +86,16 @@ export function readBackup(source: string): ReadBackup | BackupProblem {
     .filter((t) => t.name.length <= MAX_NAME)
     .map(({ name, language, lines }) => ({ name, language, lines }));
   const results = readRecords(list(raw.results));
+  const settings = readSettings(raw.settings);
+  const lostSettings = raw.settings !== undefined && settings === null;
   const given =
+    (lostSettings ? 1 : 0) +
     list(raw.presets).length +
     list(raw.texts).length +
     list(raw.results).length;
   return {
     data: {
-      settings: isRecord(raw.settings) ? migrateSettings(raw.settings) : null,
+      settings,
       theme: typeof raw.theme === "string" ? raw.theme : "",
       palette: typeof raw.palette === "string" ? raw.palette : "",
       presets,

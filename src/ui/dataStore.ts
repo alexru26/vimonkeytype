@@ -19,7 +19,13 @@ import { loadTexts } from "@/storage/texts";
 import { reloadTexts } from "./ownTextsStore";
 import { reloadPresets } from "./presetsStore";
 import { updateSettings } from "./settingsStore";
-import { readPalette, readTheme, localStore } from "./theme";
+import {
+  isPalette,
+  isTheme,
+  localStore,
+  readPalette,
+  readTheme,
+} from "./theme";
 import { setPalette, setTheme } from "./themeStore";
 
 async function kept() {
@@ -46,7 +52,8 @@ export async function makeBackup(date: Date): Promise<string> {
 
 /**
  * Adds a backup's presets, texts and results to what is here, and takes over
- * its settings. When adding fails nothing has changed.
+ * the settings, theme and palette it has. When adding fails nothing has
+ * changed.
  */
 export async function restoreBackup({ data }: ReadBackup): Promise<Additions> {
   const added = additions(await kept(), data);
@@ -56,10 +63,8 @@ export async function restoreBackup({ data }: ReadBackup): Promise<Additions> {
     [RESULTS_STORE]: added.results,
   });
   if (data.settings) updateSettings(data.settings);
-  // Reading them as if they were saved falls back on unknown names.
-  const saved = { getItem: () => data.theme };
-  setTheme(readTheme(saved));
-  setPalette(readPalette({ getItem: () => data.palette }));
+  if (isTheme(data.theme)) setTheme(data.theme);
+  if (isPalette(data.palette)) setPalette(data.palette);
   await Promise.all([reloadPresets(), reloadTexts()]);
   return added;
 }

@@ -9,9 +9,14 @@ export function saveResult(record: ResultRecord): Promise<number> {
   ) as Promise<number>;
 }
 
-/** Every finished test that can be read, oldest first. */
-export async function loadResults(): Promise<ResultRecord[]> {
+/**
+ * Every finished test that can be read, oldest first, or only those saved
+ * before the one with the id `before`.
+ */
+export async function loadResults(before?: number): Promise<ResultRecord[]> {
+  const range =
+    before === undefined ? null : IDBKeyRange.upperBound(before, true);
   return readRecords(
-    await inStore<unknown[]>(RESULTS_STORE, "readonly", (s) => s.getAll()),
+    await inStore<unknown[]>(RESULTS_STORE, "readonly", (s) => s.getAll(range)),
   );
 }

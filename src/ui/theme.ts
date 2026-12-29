@@ -11,14 +11,14 @@ export type Theme = (typeof THEMES)[number];
 
 export const THEME_KEY = "theme";
 
-function isTheme(value: unknown): value is Theme {
+export function isTheme(value: unknown): value is Theme {
   return THEMES.includes(value as Theme);
 }
 
 export const PALETTE_KEY = "palette";
 export const DEFAULT_PALETTE: PaletteId = PALETTES[0].id;
 
-function isPalette(value: unknown): value is PaletteId {
+export function isPalette(value: unknown): value is PaletteId {
   return PALETTES.some((p) => p.id === value);
 }
 
