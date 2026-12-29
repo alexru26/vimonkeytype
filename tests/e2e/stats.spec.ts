@@ -14,7 +14,7 @@ test("the stats page says when there is nothing to show yet", async ({
   await expect(page.locator(".practice")).toBeAttached({ timeout: 20_000 });
 });
 
-test("the stats page shows bests, skills and history, and filters them", async ({
+test("the stats page shows totals, skills and history, and filters them", async ({
   page,
 }) => {
   await storeResults(page, [
@@ -35,14 +35,6 @@ test("the stats page shows bests, skills and history, and filters them", async (
   await expect(tiles).toContainText("best tpm50");
   await expect(page.getByTestId("stats-charts").locator("svg")).toHaveCount(2);
 
-  // One best for each way of testing, the most practiced first.
-  const bests = page.getByTestId("bests").locator("tbody tr");
-  await expect(bests).toHaveCount(3);
-  await expect(bests.first()).toContainText("goal 10");
-  await expect(bests.first()).toContainText("beginner movement");
-  await expect(bests.first()).toContainText("30");
-  await expect(bests.first()).toContainText("3 tests");
-
   const trends = page.getByTestId("trends").locator("tbody tr");
   await expect(trends).toHaveCount(3);
 
@@ -55,31 +47,87 @@ test("the stats page shows bests, skills and history, and filters them", async (
   await expect(page.getByTestId("stats-empty")).toContainText("no results");
   await page.getByLabel("test", { exact: true }).selectOption("every test");
   await expect(history).toHaveCount(4);
-  await page.getByLabel("skills", { exact: true }).selectOption("surround");
+  await page.getByLabel("skills", { exact: true }).selectOption("plugins");
   await expect(history).toHaveCount(1);
 });
 
-test("the skills filter tells selections of the same name apart", async ({
+test("the skills filter shows one group's part of every test", async ({
   page,
 }) => {
-  const shared = ["basic-movement", "word-motions", "line-positions"];
   await storeResults(page, [
-    { day: 1, tpm: 10, groups: [...shared, "find-in-line"] },
-    { day: 2, tpm: 20, groups: [...shared, "line-jumps"] },
-    { day: 3, tpm: 30, groups: ["surround"] },
+    { day: 1, tpm: 10, groups: ["word-motions", "join", "surround"] },
+    { day: 2, tpm: 20, groups: ["delete-operator", "join", "macros"] },
+    { day: 3, tpm: 30 },
   ]);
   await page.reload();
   const skills = page.getByLabel("skills", { exact: true });
   await expect(skills.getByRole("option")).toHaveText([
     "all skills",
-    "basic movement and 3 more with find in line",
-    "basic movement and 3 more with line jumps",
-    "surround",
+    "movement",
+    "editing",
+    "registers",
+    "plugins",
   ]);
-  await skills.selectOption("basic movement and 3 more with line jumps");
   const history = page.getByTestId("history").locator("tbody tr");
-  await expect(history).toHaveCount(1);
-  await expect(history).toContainText("Jan 2, 2026");
+  const tiles = page.getByTestId("tiles");
+  await expect(tiles).toContainText("tasks8");
+  await expect(tiles).toContainText("best tpm30");
+
+  await skills.selectOption("editing");
+  await expect(history).toHaveCount(2);
+  await expect(tiles).toContainText("tasks3");
+  // One task in 6 seconds, then two in 6.
+  await expect(tiles).toContainText("average tpm15");
+  await expect(page.getByTestId("stats-scope")).toContainText("editing skills");
+  await expect(page.getByTestId("trends").locator("tbody th")).toHaveText([
+    "delete operator",
+    "join",
+  ]);
+
+  await skills.selectOption("all skills");
+  await expect(history).toHaveCount(3);
+  await expect(page.getByTestId("stats-scope")).toHaveCount(0);
+});
+
+test("the tables say how much of each group a test had", async ({ page }) => {
+  const shared = ["basic-movement", "word-motions", "delete-operator"];
+  await storeResults(page, [
+    { day: 1, tpm: 10, groups: [...shared, "find-in-line"] },
+    { day: 2, tpm: 20, groups: [...shared, "line-jumps"] },
+  ]);
+  await page.reload();
+  const label = /movement\s3\/\d+, editing\s1\/\d+/;
+  const history = page.getByTestId("history").locator("tbody tr");
+  await expect(history).toHaveText([label, label]);
+});
+
+test("a past test opens to show each of its skills", async ({ page }) => {
+  await storeResults(page, [
+    { day: 1, tpm: 10 },
+    { day: 2, tpm: 20, groups: ["word-motions", "join", "macros"] },
+  ]);
+  await page.reload();
+  const history = page.getByTestId("history");
+  const detail = history.locator(".history-detail");
+  const button = history.getByRole("button", { name: /Jan 2, 2026/ });
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+
+  // Anywhere on the row will do.
+  await history.locator(".history-row").first().getByText("goal 10").click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(detail.locator("tbody th")).toHaveText([
+    "word motions",
+    "join",
+    "macros",
+  ]);
+  await expect(detail.locator("tbody tr").first()).toContainText("50%");
+  await expect(detail.locator("tbody tr").first()).toContainText("3.0s");
+
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(detail).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(detail).toHaveCount(1);
 });
 
 test("a chart names the point under the pointer or the arrow keys", async ({
@@ -119,7 +167,11 @@ test("the history shows more at a time", async ({ page }) => {
 test("the stats page fits narrow screens", async ({ page }) => {
   await storeResults(page, [
     { day: 1, tpm: 10 },
-    { day: 2, tpm: 20, groups: ["basic-movement", "line-positions"] },
+    {
+      day: 2,
+      tpm: 20,
+      groups: ["basic-movement", "line-positions", "sentence-objects"],
+    },
   ]);
   for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 760 });
@@ -130,22 +182,52 @@ test("the stats page fits narrow screens", async ({ page }) => {
         () => document.documentElement.scrollWidth - window.innerWidth,
       ),
     ).toBeLessThanOrEqual(0);
+    // An opened test is all in view, without scrolling sideways.
+    await page.getByRole("button", { name: /Jan 2, 2026/ }).click();
+    const skills = page.locator(".history-skills");
+    await expect(skills).toContainText("per task");
+    await expect(skills).toBeInViewport({ ratio: 0.2 });
+    expect(
+      await skills.evaluate((e) => e.scrollWidth - e.clientWidth),
+    ).toBeLessThanOrEqual(0);
   }
 });
 
-test("results compare with the best test like them", async ({ page }) => {
-  test.slow();
+test("the skills table has the best average of ten tasks in a row", async ({
+  page,
+}) => {
+  // The first task of each test, of basic movement, is left out.
+  const groups = ["basic-movement", "word-motions"];
   await storeResults(page, [
-    { day: 1, tpm: 1, test: GOAL_5 },
-    // Another kind of test, so not one to beat.
-    { day: 2, tpm: 5000, test: { mode: "time", seconds: 60 } },
+    ...Array.from({ length: 10 }, (_, i) => ({ day: i + 1, tpm: 20, groups })),
+    { day: 11, tpm: 60, groups, efficiency: 1 },
   ]);
+  await page.reload();
+  const rows = page.getByTestId("trends").locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator("td").last()).toHaveText("");
+  // Nine tasks of 3 seconds and one of 1.
+  await expect(rows.last().locator("td").last()).toHaveText("2.8s");
+  await expect(page.getByTestId("tiles")).toContainText("perfect in a row2");
+});
+
+test("results name the skills with a new best", async ({ page }) => {
+  test.slow();
+  const slow = ["line-positions", "basic-movement", "word-motions"];
+  await storeResults(
+    page,
+    Array.from({ length: 10 }, (_, i) => ({
+      day: i + 1,
+      tpm: 1,
+      groups: slow,
+    })),
+  );
   await presetSettings(page, { test: GOAL_5 });
   await open(page);
   for (let n = 0; n < 5; n++) await solveTask(page);
-  const best = page.getByTestId("best");
-  await expect(best).toHaveText("new best, up from 1");
-  await expect(best).toHaveAttribute("data-new", "true");
+  await expect(page.getByTestId("best")).toHaveText(
+    /^new best: (basic movement|word motions)( and (basic movement|word motions))?$/,
+  );
   await expect(page.getByTestId("results-charts").locator("svg")).toHaveCount(
     2,
   );
@@ -156,5 +238,5 @@ test("results compare with the best test like them", async ({ page }) => {
     ),
   ).toBeLessThanOrEqual(0);
   await page.getByRole("link", { name: "stats" }).click();
-  await expect(page.getByTestId("history").locator("tbody tr")).toHaveCount(3);
+  await expect(page.getByTestId("history").locator("tbody tr")).toHaveCount(11);
 });

@@ -1,9 +1,11 @@
 /** Named skill selections: the built-in ones, and the ones people save. */
 import {
+  CATEGORIES,
   GROUPS,
   flavorGroups,
   group,
   isGroupId,
+  practiceGroups,
   type CategoryId,
   type GroupId,
 } from "./catalog";
@@ -111,8 +113,9 @@ export function presetOf(
 }
 
 /**
- * A selection in a few words: its preset's name, or its first skills. A
- * list of them all is in `skillNames`.
+ * A selection in a few words: its preset's name, its skills when they are
+ * only one or two, or how many of each category it has. A list of them all is
+ * in `skillNames`.
  */
 export function skillsLabel(
   groups: readonly GroupId[],
@@ -124,9 +127,16 @@ export function skillsLabel(
   if (preset) return preset.name;
   const names = skillNames(groups, flavor);
   if (names.length === 0) return "no skills";
-  return names.length <= 2
-    ? names.join(", ")
-    : `${names[0] ?? ""} and ${names.length - 1} more`;
+  if (names.length <= 2) return names.join(", ");
+  const chosen = new Set(groups);
+  return CATEGORIES.flatMap(({ id, name }) => {
+    const all = practiceGroups(id, flavor);
+    const mine = all.filter((g) => chosen.has(g.id)).length;
+    const possible = all.filter(
+      (g) => chosen.has(g.id) || !unavailable.has(g.id),
+    ).length;
+    return mine > 0 ? [`${name} ${mine}/${possible}`] : [];
+  }).join(", ");
 }
 
 /** The names of the selected skills the flavor has, in catalog order. */

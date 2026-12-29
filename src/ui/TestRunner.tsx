@@ -11,9 +11,9 @@ import {
   type RefObject,
 } from "react";
 import type { TextChoice } from "@/content/sources";
-import { flavorGroups } from "@/skills/catalog";
+import { flavorGroups, type GroupId } from "@/skills/catalog";
 import { sameLines } from "@/solver/diff";
-import { bestLike } from "@/stats/bests";
+import { improvedSkills } from "@/stats/bests";
 import type { ResultRecord } from "@/stats/record";
 import { loadResults, saveResult } from "@/storage/results";
 import type { Settings } from "@/storage/settings";
@@ -53,7 +53,7 @@ import { Buffer, type Mark } from "./Buffer";
 import { textDiff } from "./diffView";
 import { useReservedKeys } from "./FullscreenControl";
 import { HintStrip } from "./HintStrip";
-import { ResultsView, type PreviousBest } from "./ResultsView";
+import { ResultsView } from "./ResultsView";
 import { idleNotice, noTextNotice } from "./idle";
 import { toVimKey } from "./keyboard";
 import { isApple } from "./platform";
@@ -160,19 +160,19 @@ function noTaskNotice({ settings, texts }: Setup): string {
 }
 
 /**
- * Saves a finished test, then finds the best one before it. That is null
- * when the earlier results cannot be read.
+ * Saves a finished test, then finds the skills it set a new best in. Those are
+ * none when the earlier results cannot be read.
  */
-async function keepResult(record: ResultRecord): Promise<PreviousBest | null> {
+async function keepResult(record: ResultRecord): Promise<readonly GroupId[]> {
   const id = await saveResult(record).catch((error: unknown) => {
     console.warn("Could not save the result", error);
     return undefined;
   });
   return loadResults(id).then(
-    (records) => ({ record: bestLike(records, record) }),
+    (records) => improvedSkills(records, record),
     (error: unknown) => {
       console.warn("Could not read the earlier results", error);
-      return null;
+      return [];
     },
   );
 }
@@ -218,7 +218,7 @@ export function TestRunner({
 }) {
   const [state, dispatch] = useReducer(reducer, { settings, texts }, init);
   const [focused, setFocused] = useState(false);
-  const [best, setBest] = useState<PreviousBest | null>(null);
+  const [improved, setImproved] = useState<readonly GroupId[]>([]);
   const sectionRef = useRef<HTMLElement>(null);
   const sessionRef = useRef(0);
   const requestedRef = useRef(0);
@@ -348,7 +348,7 @@ export function TestRunner({
       sources: settings.sources,
       results: scores,
       tasks: session.records,
-    }).then(setBest);
+    }).then(setImproved);
   }, [finished, session, settings.sources]);
 
   // Keys from anywhere on the page. While another control has focus, only
@@ -470,7 +470,11 @@ export function TestRunner({
     );
   } else if (finished) {
     stage = (
-      <ResultsView session={session} results={results(session)} best={best} />
+      <ResultsView
+        session={session}
+        results={results(session)}
+        improved={improved}
+      />
     );
   } else {
     stage = (

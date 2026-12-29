@@ -1,11 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { group, type GroupId } from "@/skills/catalog";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { group, type Category, type GroupId } from "@/skills/catalog";
 import { skillNames, skillsLabel, type Preset } from "@/skills/presets";
-import { personalBests, skillsKey } from "@/stats/bests";
-import { skillTrends, type SkillTrend } from "@/stats/progress";
+import { BEST_RUN, longestPerfectRun, skillBests } from "@/stats/bests";
+import {
+  onlyCategory,
+  practicedCategories,
+  skillTrends,
+  type SkillTrend,
+} from "@/stats/progress";
 import { testName, type ResultRecord } from "@/stats/record";
 import { loadResults } from "@/storage/results";
 import { useShortcutCapture } from "./FullscreenControl";
@@ -25,7 +37,6 @@ import { usePresets } from "./presetsStore";
 const ANY = "any";
 /** Rows of the history shown at first, and more at a time. */
 const PAGE = 20;
-const BESTS_SHOWN = 10;
 
 interface Option {
   readonly value: string;
@@ -47,37 +58,6 @@ function options(
   return [...counted.values()]
     .sort((a, b) => b.n - a.n)
     .map(({ option }) => option);
-}
-
-/**
- * The skill selections in `records`. Different ones of the same name also
- * name the skills that not all of those have.
- */
-function skillOptions(
-  records: readonly ResultRecord[],
-  presets: readonly Preset[],
-  unavailable: ReadonlySet<GroupId>,
-): Option[] {
-  const skills = new Map(
-    records.map(({ groups, flavor }) => [
-      skillsKey(groups, flavor),
-      skillNames(groups, flavor),
-    ]),
-  );
-  const all = options(records, ({ groups, flavor }) => ({
-    value: skillsKey(groups, flavor),
-    name: skillsLabel(groups, flavor, presets, unavailable),
-  }));
-  return all.map(({ value, name }) => {
-    const alike = all.filter((o) => o.name === name);
-    const own = (skills.get(value) ?? []).filter(
-      (skill) => !alike.every((o) => skills.get(o.value)?.includes(skill)),
-    );
-    return {
-      value,
-      name: own.length > 0 ? `${name} with ${own.join(", ")}` : name,
-    };
-  });
 }
 
 function Filter({
@@ -114,28 +94,20 @@ function Filter({
   );
 }
 
-function Tile({ label, children }: { label: string; children: ReactNode }) {
+function Tile({
+  label,
+  about,
+  children,
+}: {
+  label: string;
+  about?: string;
+  children: ReactNode;
+}) {
   return (
-    <div>
+    <div title={about}>
       <dt>{label}</dt>
       <dd>{children}</dd>
     </div>
-  );
-}
-
-function Skills({
-  record,
-  presets,
-}: {
-  record: ResultRecord;
-  presets: readonly Preset[];
-}) {
-  const { groups, flavor } = record;
-  const unavailable = unavailableSkills(useShortcutCapture());
-  return (
-    <span title={skillNames(groups, flavor).join(", ")}>
-      {skillsLabel(groups, flavor, presets, unavailable)}
-    </span>
   );
 }
 
@@ -166,7 +138,14 @@ function Change({
   );
 }
 
-function TrendRow({ trend }: { trend: SkillTrend }) {
+function TrendRow({
+  trend,
+  best,
+}: {
+  trend: SkillTrend;
+  /** Undefined before there are enough tasks for one. */
+  best: number | undefined;
+}) {
   const { points, recent, earlier } = trend;
   return (
     <tr>
@@ -196,6 +175,7 @@ function TrendRow({ trend }: { trend: SkillTrend }) {
       <td className="cell-line">
         <Sparkline values={points.map((p) => p.msPerTask)} />
       </td>
+      <td className="cell-strong">{best !== undefined && seconds(best)}</td>
     </tr>
   );
 }
@@ -218,27 +198,139 @@ function Section({
   );
 }
 
-/** Everything about the tests `records` has, which are at least one. */
+/** A selection's label, with no line break between a name and its count. */
+function SkillsCell({ label }: { label: string }) {
+  return (
+    <td className="cell-skills">{label.replace(/ (?=\d+\/\d)/g, "\u00a0")}</td>
+  );
+}
+
+/** How each skill went in one test. */
+function SkillScores({ record }: { record: ResultRecord }) {
+  const { byGroup } = record.results;
+  const scored = new Set(byGroup.map((g) => g.group));
+  const left = skillNames(
+    record.groups.filter((id) => !scored.has(id)),
+    record.flavor,
+  );
+  return (
+    <div className="history-skills">
+      {byGroup.length > 0 && (
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">skill</th>
+              <th scope="col">tasks</th>
+              <th scope="col">efficiency</th>
+              <th scope="col">per task</th>
+            </tr>
+          </thead>
+          <tbody>
+            {byGroup.map((g) => (
+              <tr key={g.group}>
+                <th scope="row">{group(g.group).name}</th>
+                <td>{g.tasks}</td>
+                <td>{percent(g.efficiency)}</td>
+                <td>{seconds(g.msPerTask)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {left.length > 0 && <p>chosen, but in no task: {left.join(", ")}</p>}
+    </div>
+  );
+}
+
+/** A past test, which opens to show how each skill went. */
+function HistoryRow({
+  record,
+  presets,
+  unavailable,
+}: {
+  record: ResultRecord;
+  presets: readonly Preset[];
+  unavailable: ReadonlySet<GroupId>;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const { groups, flavor, results } = record;
+  // The button's clicks end up here too, the keyboard's with a detail of 0.
+  const toggle = (event: MouseEvent): void => {
+    const selecting = event.detail > 0 && !getSelection()?.isCollapsed;
+    if (!selecting) setOpen(!open);
+  };
+  return (
+    <>
+      <tr className="history-row" onClick={toggle}>
+        <th scope="row">
+          <button
+            type="button"
+            className="history-button"
+            aria-expanded={open}
+            aria-controls={open ? id : undefined}
+          >
+            {moment(record.date)}
+          </button>
+        </th>
+        <td>{testName(record.test)}</td>
+        <SkillsCell label={skillsLabel(groups, flavor, presets, unavailable)} />
+        <td>{flavor}</td>
+        <td>{record.hints ? "on" : "off"}</td>
+        <td className="cell-strong">{speed(results.tasksPerMinute)}</td>
+        <td>{percent(results.efficiency)}</td>
+        <td>{results.tasks}</td>
+        <td>{results.mistakes}</td>
+      </tr>
+      {open && (
+        <tr id={id} className="history-detail">
+          <td colSpan={9}>
+            <SkillScores record={record} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+/**
+ * Everything about the tests `records` has, which are at least one. With a
+ * `category` they only have its tasks (see `onlyCategory`).
+ */
 function Overview({
   records,
+  category,
   presets,
 }: {
   records: readonly ResultRecord[];
+  category: Category | null;
   presets: readonly Preset[];
 }) {
+  const unavailable = unavailableSkills(useShortcutCapture());
   const [shown, setShown] = useState(PAGE);
-  const [allBests, setAllBests] = useState(false);
   const newest = useMemo(() => [...records].reverse(), [records]);
-  const bests = useMemo(() => personalBests(records), [records]);
-  const trends = useMemo(() => skillTrends(records), [records]);
+  const bests = useMemo(() => skillBests(records), [records]);
+  const perfect = useMemo(() => longestPerfectRun(records), [records]);
+  const trends = useMemo(
+    () =>
+      skillTrends(records).filter(
+        (t) => !category || group(t.group).category === category.id,
+      ),
+    [records, category],
+  );
   const total = (of: (r: ResultRecord) => number): number =>
     records.reduce((n, r) => n + of(r), 0);
   const typed = total((r) => r.results.keystrokes);
+  const practiced = total((r) => r.results.durationMs);
   const line = (of: (r: ResultRecord) => number): ChartPoint[] =>
     records.map((r, i) => ({
       x: i,
       y: of(r),
-      name: `${testName(r.test)}, ${moment(r.date)}`,
+      name: [
+        testName(r.test),
+        ...(category ? [count(r.results.tasks, "task")] : []),
+        moment(r.date),
+      ].join(", "),
     }));
   const first = records[0];
   const last = records.at(-1);
@@ -252,18 +344,33 @@ function Overview({
       <dl className="tiles" data-testid="tiles">
         <Tile label="tests">{records.length}</Tile>
         <Tile label="tasks">{total((r) => r.results.tasks)}</Tile>
-        <Tile label="practiced">
-          {duration(total((r) => r.results.durationMs))}
-        </Tile>
-        <Tile label="best tpm">
-          {speed(Math.max(...records.map((r) => r.results.tasksPerMinute)))}
-        </Tile>
+        <Tile label="practiced">{duration(practiced)}</Tile>
+        {category ? (
+          // A test may have one quick task of a category, which is no best.
+          <Tile label="average tpm">
+            {speed(
+              practiced === 0
+                ? 0
+                : total((r) => r.results.tasks) / (practiced / 60_000),
+            )}
+          </Tile>
+        ) : (
+          <Tile label="best tpm">
+            {speed(Math.max(...records.map((r) => r.results.tasksPerMinute)))}
+          </Tile>
+        )}
         <Tile label="efficiency">
           {percent(
             typed === 0
               ? 0
               : Math.min(1, total((r) => r.results.optimal) / typed),
           )}
+        </Tile>
+        <Tile
+          label="perfect in a row"
+          about="most tasks in a row done with the fewest keys"
+        >
+          {perfect}
         </Tile>
       </dl>
 
@@ -292,59 +399,8 @@ function Overview({
       )}
 
       <Section
-        title="personal bests"
-        about="the most tasks per minute with the same test, skills, editor and hints"
-      >
-        <div className="table-scroll">
-          <table className="table" data-testid="bests">
-            <thead>
-              <tr>
-                <th scope="col">test</th>
-                <th scope="col">skills</th>
-                <th scope="col">editor</th>
-                <th scope="col">hints</th>
-                <th scope="col">tpm</th>
-                <th scope="col">efficiency</th>
-                <th scope="col">of</th>
-                <th scope="col">on</th>
-              </tr>
-            </thead>
-            <tbody>
-              {bests
-                .slice(0, allBests ? undefined : BESTS_SHOWN)
-                .map(({ key, record, tests }) => (
-                  <tr key={key}>
-                    <th scope="row">{testName(record.test)}</th>
-                    <td>
-                      <Skills record={record} presets={presets} />
-                    </td>
-                    <td>{record.flavor}</td>
-                    <td>{record.hints ? "on" : "off"}</td>
-                    <td className="cell-strong">
-                      {speed(record.results.tasksPerMinute)}
-                    </td>
-                    <td>{percent(record.results.efficiency)}</td>
-                    <td>{count(tests, "test")}</td>
-                    <td>{day(record.date)}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-        {!allBests && bests.length > BESTS_SHOWN && (
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => setAllBests(true)}
-          >
-            show all {bests.length}
-          </button>
-        )}
-      </Section>
-
-      <Section
         title="skills"
-        about="your last tests with each skill, up to 10, against as many before"
+        about={`your recent tests against earlier ones, and your fastest ${BEST_RUN} tasks in a row`}
       >
         <div className="table-scroll">
           <table className="table" data-testid="trends">
@@ -358,18 +414,23 @@ function Overview({
                 <th scope="col" colSpan={2}>
                   per task
                 </th>
+                <th scope="col">best {BEST_RUN} in a row</th>
               </tr>
             </thead>
             <tbody>
               {trends.map((trend) => (
-                <TrendRow key={trend.group} trend={trend} />
+                <TrendRow
+                  key={trend.group}
+                  trend={trend}
+                  best={bests.get(trend.group)}
+                />
               ))}
             </tbody>
           </table>
         </div>
       </Section>
 
-      <Section title="history">
+      <Section title="history" about="open a test to see how each skill went">
         <div className="table-scroll">
           <table className="table" data-testid="history">
             <thead>
@@ -387,21 +448,12 @@ function Overview({
             </thead>
             <tbody>
               {newest.slice(0, shown).map((record, i) => (
-                <tr key={`${record.date} ${newest.length - i}`}>
-                  <th scope="row">{moment(record.date)}</th>
-                  <td>{testName(record.test)}</td>
-                  <td>
-                    <Skills record={record} presets={presets} />
-                  </td>
-                  <td>{record.flavor}</td>
-                  <td>{record.hints ? "on" : "off"}</td>
-                  <td className="cell-strong">
-                    {speed(record.results.tasksPerMinute)}
-                  </td>
-                  <td>{percent(record.results.efficiency)}</td>
-                  <td>{record.results.tasks}</td>
-                  <td>{record.results.mistakes}</td>
-                </tr>
+                <HistoryRow
+                  key={`${record.date} ${newest.length - i}`}
+                  record={record}
+                  presets={presets}
+                  unavailable={unavailable}
+                />
               ))}
             </tbody>
           </table>
@@ -420,10 +472,9 @@ function Overview({
   );
 }
 
-/** The stats page: past tests, personal bests and how each skill goes. */
+/** The stats page: past tests, and how each skill goes. */
 export function StatsView() {
   const presetList = usePresets();
-  const unavailable = unavailableSkills(useShortcutCapture());
   const [records, setRecords] = useState<
     readonly ResultRecord[] | "failed" | null
   >(null);
@@ -450,16 +501,20 @@ export function StatsView() {
     () => (records === null || records === "failed" ? [] : records),
     [records],
   );
-  const shown = useMemo(
-    () =>
-      all.filter(
-        (r) =>
-          (test === ANY || testName(r.test) === test) &&
-          (skills === ANY || skillsKey(r.groups, r.flavor) === skills) &&
-          (hints === ANY || r.hints === (hints === "on")),
-      ),
-    [all, test, skills, hints],
-  );
+  const categories = useMemo(() => practicedCategories(all), [all]);
+  const category = categories.find((c) => c.id === skills) ?? null;
+  const shown = useMemo(() => {
+    const matching = all.filter(
+      (r) =>
+        (test === ANY || testName(r.test) === test) &&
+        (hints === ANY || r.hints === (hints === "on")),
+    );
+    return category
+      ? matching
+          .map((r) => onlyCategory(r, category.id))
+          .filter((r) => r !== null)
+      : matching;
+  }, [all, test, category, hints]);
 
   if (records === null || !presets)
     return <p className="notice loading">reading your results</p>;
@@ -492,7 +547,7 @@ export function StatsView() {
         <Filter
           label="skills"
           any="all skills"
-          options={skillOptions(records, presets, unavailable)}
+          options={categories.map(({ id, name }) => ({ value: id, name }))}
           value={skills}
           onChange={setSkills}
         />
@@ -507,6 +562,12 @@ export function StatsView() {
           onChange={setHints}
         />
       </div>
+      {category && shown.length > 0 && (
+        <p className="page-about" data-testid="stats-scope">
+          only tasks that used {category.name} skills. a task that also used
+          another group counts there too
+        </p>
+      )}
       {shown.length === 0 ? (
         <p className="notice" data-testid="stats-empty">
           no results match these filters
@@ -515,6 +576,7 @@ export function StatsView() {
         <Overview
           key={`${test}|${skills}|${hints}`}
           records={shown}
+          category={category}
           presets={presets}
         />
       )}

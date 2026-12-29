@@ -1,5 +1,12 @@
 /** How speed and efficiency change: within a test, and from test to test. */
-import { GROUPS, type GroupId } from "@/skills/catalog";
+import {
+  CATEGORIES,
+  GROUPS,
+  group,
+  type Category,
+  type CategoryId,
+  type GroupId,
+} from "@/skills/catalog";
 import type { TaskRecord } from "@/tasks/session";
 import type { ResultRecord } from "./record";
 
@@ -18,7 +25,7 @@ const PACE_START = 3;
 
 function total(
   tasks: readonly TaskRecord[],
-  of: "ms" | "optimal" | "keystrokes",
+  of: "ms" | "optimal" | "keystrokes" | "mistakes",
 ): number {
   return tasks.reduce((sum, task) => sum + task[of], 0);
 }
@@ -80,6 +87,48 @@ function averages(tasks: readonly TaskRecord[]): Averages {
   return {
     efficiency: efficiencyOf(tasks),
     msPerTask: total(tasks, "ms") / tasks.length,
+  };
+}
+
+/** The categories the tasks of `records` used, in catalog order. */
+export function practicedCategories(
+  records: readonly ResultRecord[],
+): Category[] {
+  const used = new Set(
+    records.flatMap((r) =>
+      r.tasks.flatMap((t) => t.groups.map((id) => group(id).category)),
+    ),
+  );
+  return CATEGORIES.filter((c) => used.has(c.id));
+}
+
+/**
+ * A test as if it only had its tasks that used a skill of the category, or
+ * null when there are none. A task that used several categories is in each.
+ */
+export function onlyCategory(
+  record: ResultRecord,
+  category: CategoryId,
+): ResultRecord | null {
+  const inCategory = (id: GroupId): boolean => group(id).category === category;
+  const tasks = record.tasks.filter((t) => t.groups.some(inCategory));
+  if (tasks.length === 0) return null;
+  const durationMs = total(tasks, "ms");
+  return {
+    ...record,
+    groups: record.groups.filter(inCategory),
+    tasks,
+    results: {
+      tasks: tasks.length,
+      durationMs,
+      tasksPerMinute: durationMs > 0 ? tasks.length / (durationMs / 60_000) : 0,
+      efficiency: efficiencyOf(tasks),
+      keystrokes: total(tasks, "keystrokes"),
+      optimal: total(tasks, "optimal"),
+      msPerTask: durationMs / tasks.length,
+      mistakes: total(tasks, "mistakes"),
+      byGroup: record.results.byGroup.filter((g) => inCategory(g.group)),
+    },
   };
 }
 

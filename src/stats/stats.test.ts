@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { GroupId } from "@/skills/catalog";
 import type { TaskRecord, TestConfig } from "@/tasks/session";
-import { bestLike, configKey, personalBests } from "./bests";
-import { pace, skillTrends } from "./progress";
+import {
+  BEST_RUN,
+  improvedSkills,
+  longestPerfectRun,
+  skillBests,
+} from "./bests";
+import {
+  onlyCategory,
+  pace,
+  practicedCategories,
+  skillTrends,
+} from "./progress";
 import { readRecord, readRecords, testName, type ResultRecord } from "./record";
 
 const TIME: TestConfig = { mode: "time", seconds: 30 };
@@ -88,37 +98,88 @@ describe("testName", () => {
   });
 });
 
-describe("personal bests", () => {
-  it("are kept apart by test, skills, flavor and hints", () => {
-    const base = record(1, 10);
-    const others = [
-      record(1, 10, { test: { mode: "time", seconds: 60 } }),
-      record(1, 10, { groups: ["word-motions"] }),
-      record(1, 10, { flavor: "vim" }),
-      record(1, 10, { hints: false }),
-    ];
-    const keys = [base, ...others].map(configKey);
-    expect(new Set(keys).size).toBe(keys.length);
-    // The order of the skills does not matter, nor do ones Vim does not have.
-    const groups: GroupId[] = ["word-motions", "basic-movement"];
-    expect(configKey({ ...base, groups })).toBe(configKey(base));
-    expect(
-      configKey({ ...base, flavor: "vim", groups: [...groups, "surround"] }),
-    ).toBe(configKey({ ...base, flavor: "vim" }));
+/** A test with a task of each time, after a first task that is left out. */
+function timed(
+  day: number,
+  times: readonly number[],
+  over: Partial<ResultRecord> = {},
+  groups: readonly GroupId[] = ["word-motions"],
+): ResultRecord {
+  return record(day, 10, {
+    tasks: [1, ...times].map((ms, i) => task({ task: i, ms, groups })),
+    ...over,
+  });
+}
+
+const run = (ms: number, n = BEST_RUN): number[] =>
+  Array.from({ length: n }, () => ms);
+
+describe("skillBests", () => {
+  it("averages the fastest tasks in a row, across tests", () => {
+    const half = BEST_RUN / 2;
+    const bests = skillBests([
+      timed(1, [...run(3000), ...run(1000, half)]),
+      timed(2, [...run(2000, half), ...run(9000)]),
+    ]);
+    expect([...bests]).toEqual([["word-motions", 1500]]);
   });
 
-  it("take the fastest, then the most efficient, then the first", () => {
-    const slow = record(1, 10);
-    const fast = record(2, 20);
-    const again = record(3, 20);
-    const clean = record(4, 20, {
-      results: { ...fast.results, efficiency: 0.9 },
-    });
-    expect(personalBests([slow, fast, again])).toMatchObject([
-      { record: fast, tests: 3 },
+  it("needs enough tasks, without the first of a test", () => {
+    expect(skillBests([timed(1, run(1000, BEST_RUN - 1))]).size).toBe(0);
+    // The first task took 1 ms, and is in no best.
+    expect(skillBests([timed(1, run(1000))]).get("word-motions")).toBe(1000);
+  });
+
+  it("counts a task for each of its skills", () => {
+    const both = ["delete-operator", "word-motions"] as const;
+    const bests = skillBests([timed(1, run(1000), {}, both)]);
+    expect(bests.get("delete-operator")).toBe(1000);
+    expect(bests.get("word-motions")).toBe(1000);
+  });
+});
+
+describe("improvedSkills", () => {
+  it("names the skills with a new best, the most improved first", () => {
+    const now = timed(3, []);
+    const tasks = [
+      ...timed(3, run(900)).tasks,
+      ...timed(3, run(500), {}, ["join"]).tasks,
+      ...timed(3, run(500), {}, ["macros"]).tasks,
+      ...timed(3, run(2000), {}, ["search"]).tasks,
+    ];
+    const earlier = [
+      timed(1, run(1000)),
+      timed(2, run(1000), {}, ["join"]),
+      timed(2, run(1000), {}, ["search"]),
+    ];
+    // Macros had no best to improve, and searching got slower.
+    expect(improvedSkills(earlier, { ...now, tasks })).toEqual([
+      "join",
+      "word-motions",
     ]);
-    expect(bestLike([slow, fast, clean, again], slow)).toBe(clean);
-    expect(bestLike([slow], record(2, 5, { hints: false }))).toBeNull();
+  });
+
+  it("compares only tests with the same hints setting", () => {
+    const hinted = timed(1, run(1000));
+    const plain = timed(2, run(2000), { hints: false });
+    const now = timed(3, run(1500), { hints: false });
+    expect(improvedSkills([hinted, plain], now)).toEqual(["word-motions"]);
+    expect(improvedSkills([hinted], now)).toEqual([]);
+    expect(improvedSkills([], now)).toEqual([]);
+  });
+});
+
+describe("longestPerfectRun", () => {
+  it("counts tasks done with the fewest keys, across tests", () => {
+    const perfect = task({ optimal: 3, keystrokes: 3 });
+    const wasteful = task({ optimal: 3, keystrokes: 4 });
+    expect(
+      longestPerfectRun([
+        record(1, 10, { tasks: [perfect, wasteful, perfect, perfect] }),
+        record(2, 10, { tasks: [perfect, wasteful, perfect] }),
+      ]),
+    ).toBe(3);
+    expect(longestPerfectRun([record(1, 10, { tasks: [wasteful] })])).toBe(0);
   });
 });
 
@@ -170,5 +231,63 @@ describe("skillTrends", () => {
       }),
     ]);
     expect(trend?.recent.efficiency).toBe(0.5);
+  });
+});
+
+describe("a category's part of a test", () => {
+  const mixed = record(1, 10, {
+    groups: ["word-motions", "delete-operator", "join"],
+    results: {
+      ...record(1, 10).results,
+      byGroup: (["word-motions", "delete-operator"] as const).map((group) => ({
+        group,
+        tasks: 2,
+        efficiency: 0.5,
+        msPerTask: 1500,
+      })),
+    },
+    tasks: [
+      task({ ms: 9000 }),
+      task({ ms: 1000, groups: ["delete-operator", "word-motions"] }),
+      task({
+        ms: 2000,
+        groups: ["delete-operator"],
+        optimal: 3,
+        keystrokes: 6,
+        mistakes: 2,
+      }),
+    ],
+  });
+
+  it("has the scores of its own tasks alone", () => {
+    const editing = onlyCategory(mixed, "editing");
+    expect(editing).toMatchObject({
+      date: mixed.date,
+      groups: ["delete-operator", "join"],
+      results: {
+        tasks: 2,
+        durationMs: 3000,
+        keystrokes: 10,
+        optimal: 5,
+        efficiency: 0.5,
+        msPerTask: 1500,
+        mistakes: 2,
+      },
+    });
+    expect(editing?.results.tasksPerMinute).toBeCloseTo(40);
+    expect(editing?.results.byGroup.map((g) => g.group)).toEqual([
+      "delete-operator",
+    ]);
+    // The task that used both is in both.
+    expect(onlyCategory(mixed, "movement")?.results.tasks).toBe(2);
+    expect(onlyCategory(mixed, "visual")).toBeNull();
+  });
+
+  it("is offered for the categories with tasks, in catalog order", () => {
+    expect(practicedCategories([mixed]).map((c) => c.id)).toEqual([
+      "movement",
+      "editing",
+    ]);
+    expect(practicedCategories([])).toEqual([]);
   });
 });

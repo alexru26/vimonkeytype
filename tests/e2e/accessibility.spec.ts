@@ -53,6 +53,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.reload();
       await expect(page.getByTestId("history")).toBeVisible();
       expect(await problems(page)).toEqual([]);
+      await page.getByLabel("skills", { exact: true }).selectOption("movement");
+      await page.getByRole("button", { name: /Jan 3, 2026/ }).click();
+      await expect(page.locator(".history-skills")).toBeVisible();
+      expect(await problems(page)).toEqual([]);
       await page.goto("/settings/");
       await page
         .getByRole("textbox", { name: "key mappings" })

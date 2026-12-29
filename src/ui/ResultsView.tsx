@@ -1,22 +1,9 @@
-import { group } from "@/skills/catalog";
+import { group, type GroupId } from "@/skills/catalog";
 import { pace, type PacePoint } from "@/stats/progress";
-import { testName, type ResultRecord } from "@/stats/record";
+import { testName } from "@/stats/record";
 import type { Results, Session } from "@/tasks/session";
 import { LineChart, type ChartPoint } from "./LineChart";
-import { percent, seconds, speed } from "./format";
-
-/** The best result before this one, or null when it is the first. */
-export interface PreviousBest {
-  readonly record: ResultRecord | null;
-}
-
-function bestNote(best: PreviousBest, results: Results): string {
-  if (!best.record) return "first test with these settings";
-  const before = best.record.results.tasksPerMinute;
-  return results.tasksPerMinute > before
-    ? `new best, up from ${speed(before)}`
-    : `your best is ${speed(before)}`;
-}
+import { listOf, percent, seconds, speed } from "./format";
 
 /** Fewer points than this make no line worth reading. */
 const FEWEST_POINTS = 3;
@@ -25,12 +12,12 @@ const FEWEST_POINTS = 3;
 export function ResultsView({
   session,
   results,
-  best,
+  improved,
 }: {
   session: Session;
   results: Results;
-  /** Null until the earlier results are read, or when they cannot be. */
-  best: PreviousBest | null;
+  /** The skills with a new best. None until the earlier results are read. */
+  improved: readonly GroupId[];
 }) {
   const points = pace(session.records);
   const line = (of: (p: PacePoint) => number): ChartPoint[] =>
@@ -42,9 +29,6 @@ export function ResultsView({
   const first = points[0];
   const last = points.at(-1);
   const ends = [seconds(first?.ms ?? 0), seconds(last?.ms ?? 0)] as const;
-  const isBest =
-    best?.record != null &&
-    results.tasksPerMinute > best.record.results.tasksPerMinute;
   return (
     <div className="results" data-testid="results">
       <div className="results-top">
@@ -61,9 +45,6 @@ export function ResultsView({
               {percent(results.efficiency)}
             </span>
           </div>
-          <p className="results-best" data-testid="best" data-new={isBest}>
-            {best && bestNote(best, results)}
-          </p>
         </div>
         {points.length >= FEWEST_POINTS && (
           <div className="results-charts" data-testid="results-charts">
@@ -85,6 +66,11 @@ export function ResultsView({
           </div>
         )}
       </div>
+      {improved.length > 0 && (
+        <p className="results-best" data-testid="best">
+          new best: {listOf(improved.map((id) => group(id).name))}
+        </p>
+      )}
       <dl className="results-details">
         <div>
           <dt>tasks</dt>

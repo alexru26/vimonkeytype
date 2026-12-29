@@ -958,15 +958,9 @@ kbd {
 
 /* Its line is there from the start, so nothing moves when it is known. */
 .results-best {
-  max-width: 16ch;
-  min-height: 3em;
   margin: 0;
   font-size: 0.8125rem;
   line-height: 1.5;
-  color: var(--muted);
-}
-
-.results-best[data-new="true"] {
   color: var(--insert);
 }
 
@@ -1030,7 +1024,7 @@ kbd {
   white-space: nowrap;
 }
 
-.table tbody tr:hover :is(th, td) {
+.table tbody tr:not(.history-detail):hover > :is(th, td) {
   background: color-mix(in oklab, var(--fg) 5%, transparent);
 }
 
@@ -1042,6 +1036,77 @@ kbd {
 
 .table .cell-strong {
   color: var(--link);
+}
+
+.table .cell-skills {
+  min-width: 15rem;
+  max-width: 26rem;
+  white-space: normal;
+}
+
+/* A past test, and how its skills went once it is open. */
+.history-row {
+  cursor: pointer;
+}
+
+.history-button {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.history-button::before {
+  content: "";
+  display: inline-block;
+  width: 0.35em;
+  height: 0.35em;
+  margin-right: 0.75em;
+  vertical-align: 0.15em;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+
+.history-button[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+
+/* Stays in view while a narrow page scrolls the history sideways. */
+.history-skills {
+  position: sticky;
+  left: 0;
+  width: fit-content;
+  max-width: min(44rem, 100vw - 4rem);
+  padding: 0.25rem 0 0.75rem 1.1rem;
+  overflow-x: auto;
+}
+
+.history-skills tbody th {
+  white-space: normal;
+}
+
+@media (max-width: 40rem) {
+  .history-skills {
+    padding-left: 0;
+  }
+
+  .history-skills :is(th, td) {
+    padding-right: 0.75rem;
+  }
+
+  .history-skills :is(th, td):last-child {
+    padding-right: 0;
+  }
+}
+
+.page .history-skills > p {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+  white-space: normal;
 }
 
 .table .cell-line {

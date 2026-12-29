@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { idleGroups } from "@/tasks/edit";
 import type { Flavor } from "@/vim";
-import { GROUPS, flavorGroups, group } from "./catalog";
+import { GROUPS, flavorGroups, practiceGroups } from "./catalog";
 import {
   BUILT_IN_PRESETS,
   presetOf,
@@ -62,12 +62,29 @@ describe("skillsLabel", () => {
     expect(presetOf(["insert-editing"], "neovim", own, kept)).toBeNull();
   });
 
-  it("names a skill or two, and counts more", () => {
+  it("names a skill or two, and counts more by category", () => {
     expect(skillsLabel(["macros", "join"], "neovim", [])).toBe("join, macros");
-    expect(skillsLabel(["macros", "join", "search"], "neovim", [])).toBe(
-      `${group("search").name} and 2 more`,
+    const [movement, editing] = (["movement", "editing"] as const).map(
+      (id) => practiceGroups(id, "neovim").length,
+    );
+    expect(skillsLabel(["join", "word-motions", "search"], "neovim", [])).toBe(
+      `movement 2/${movement}, editing 1/${editing}`,
     );
     expect(skillsLabel(["surround"], "vim", [])).toBe("no skills");
+  });
+
+  it("counts a skill that cannot be practiced here only when chosen", () => {
+    const kept = new Set(["insert-editing"] as const);
+    const insertion = practiceGroups("insertion", "neovim").map((g) => g.id);
+    const n = insertion.length;
+    const rest = insertion.filter((id) => id !== "insert-editing");
+    expect(skillsLabel(rest, "neovim", [])).toBe(`insertion ${n - 1}/${n}`);
+    expect(skillsLabel(rest, "neovim", [], kept)).toBe(
+      `insertion ${n - 1}/${n - 1}`,
+    );
+    expect(skillsLabel(insertion, "neovim", [], kept)).toBe(
+      `insertion ${n}/${n}`,
+    );
   });
 });
 
