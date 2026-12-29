@@ -171,6 +171,28 @@ test("a setting changed with the keyboard leaves the focus on its control", asyn
   await expect(editor).toBeFocused();
 });
 
+test("the custom number can be reached as soon as its options open", async ({
+  page,
+}) => {
+  await open(page);
+  const bar = page.getByTestId("test-bar");
+  await expect(bar.getByRole("button", { name: "custom" })).toHaveCount(1);
+  // Hidden buttons are skipped by Tab, so none may show later than another.
+  const late = await bar.evaluate(async (element) => {
+    const buttons = [...element.querySelectorAll("button")];
+    const named = (name: string) =>
+      buttons.filter((b) => b.textContent === name).at(-1)!;
+    const shown = (name: string) =>
+      getComputedStyle(named(name)).visibility === "visible";
+    const nextFrame = () => new Promise(requestAnimationFrame);
+    const before = shown("50");
+    named("goal").click();
+    while (!shown("50")) await nextFrame();
+    return { before, custom: shown("custom") };
+  });
+  expect(late).toEqual({ before: false, custom: true });
+});
+
 for (const [keys, name] of [
   ["Alt+r", "goal"],
   ["Alt+q", "practice"],
