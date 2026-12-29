@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { shortcutCapture, shortcutNote, unavailableSkills } from "./fullscreen";
+import {
+  keptNotice,
+  shortcutCapture,
+  shortcutNote,
+  unavailableSkills,
+} from "./fullscreen";
 
 const lock = (): Promise<void> => Promise.resolve();
 
@@ -64,6 +69,16 @@ describe("skills with keys the browser keeps", () => {
     expect(unavailableSkills("keyboard-lock").size).toBe(0);
     expect(unavailableSkills("not-needed").size).toBe(0);
     expect(unavailableSkills(null).size).toBe(0);
+  });
+
+  it("explain an empty test when nothing else is chosen", () => {
+    const only = ["insert-editing"] as const;
+    expect(keptNotice(only, "unavailable")).toMatch(
+      /keeps ctrl-w.*insert-mode editing/,
+    );
+    expect(keptNotice(only, "keyboard-lock")).toBeNull();
+    expect(keptNotice([], "unavailable")).toBeNull();
+    expect(keptNotice(["insert-append", ...only], "unavailable")).toBeNull();
   });
 
   it("say so, and where fullscreen helps", () => {

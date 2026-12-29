@@ -18,7 +18,7 @@ import { TestBar, type PanelId } from "./TestBar";
 import { TestRunner } from "./TestRunner";
 import { TextPicker } from "./TextPicker";
 import { useShortcutCapture } from "./FullscreenControl";
-import { unavailableSkills } from "./fullscreen";
+import { keptNotice, unavailableSkills } from "./fullscreen";
 import { idleNotice, noTextNotice } from "./idle";
 import { useOwnTexts } from "./ownTextsStore";
 import { usePresets } from "./presetsStore";
@@ -51,7 +51,8 @@ interface Shown {
 /** The practice screen: test settings, the test itself and its results. */
 export function PracticeScreen() {
   const settings = useSettings();
-  const unavailable = unavailableSkills(useShortcutCapture());
+  const capture = useShortcutCapture();
+  const unavailable = unavailableSkills(capture);
   // What tests practice: the chosen skills this browser has the keys for.
   const practiced = useMemo<Settings>(
     () => ({
@@ -129,9 +130,10 @@ export function PracticeScreen() {
     (id: PanelId) => setPanel(panel === id ? null : id),
     [panel],
   );
+  const opened = shown !== null;
   useEffect(() => {
-    if (!picking) focus();
-  }, [picking, focus]);
+    if (opened && !picking) focus();
+  }, [opened, picking, focus]);
 
   return (
     <div
@@ -141,9 +143,10 @@ export function PracticeScreen() {
     >
       <div className="bar-area">
         <TestBar
-          settings={settings}
+          settings={practiced}
           preset={
-            presetOf(settings.groups, settings.flavor, presets)?.name ?? null
+            presetOf(practiced.groups, settings.flavor, presets, unavailable)
+              ?.name ?? null
           }
           onChange={change}
           openPanel={panel}
@@ -187,6 +190,7 @@ export function PracticeScreen() {
             key={shown.key}
             settings={shown.settings}
             texts={shown.texts}
+            kept={keptNotice(settings.groups, capture)}
             captureRef={captureRef}
             onStart={start}
             onRestart={restart}

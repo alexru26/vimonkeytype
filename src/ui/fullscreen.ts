@@ -6,8 +6,9 @@
  * page anyway.
  */
 
-import { GROUPS, type GroupId } from "@/skills/catalog";
+import { GROUPS, group, type GroupId } from "@/skills/catalog";
 import type { Key } from "@/vim";
+import { listOf } from "./format";
 import { isApple, type PlatformInfo } from "./platform";
 
 /** The Keyboard Lock API, which TypeScript's DOM types do not include yet. */
@@ -82,6 +83,18 @@ export function shortcutNote(
   return capture === "keyboard-lock"
     ? "ctrl-w closes the tab, except in fullscreen"
     : null;
+}
+
+/** Why no test can be made when the browser keeps every chosen skill's key. */
+export function keptNotice(
+  chosen: readonly GroupId[],
+  capture: ShortcutCapture | null,
+): string | null {
+  const unavailable = unavailableSkills(capture);
+  if (chosen.length === 0 || !chosen.every((id) => unavailable.has(id)))
+    return null;
+  const names = listOf(chosen.map((id) => group(id).name));
+  return `this browser keeps ctrl-w, which ${names} needs. choose another skill, or practice this in chrome or edge`;
 }
 
 function keyboard(): Partial<Keyboard> | undefined {

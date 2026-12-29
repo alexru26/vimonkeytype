@@ -12,8 +12,10 @@ import {
   type StoredPreset,
 } from "@/skills/presets";
 import type { Flavor } from "@/vim";
+import { useShortcutCapture } from "./FullscreenControl";
 import { Panel } from "./Panel";
 import { count } from "./format";
+import { unavailableSkills } from "./fullscreen";
 import { removePreset, storePreset } from "./presetsStore";
 
 /** A field for a preset's name, which Enter or the button saves. */
@@ -89,14 +91,20 @@ function PresetButton({
   preset,
   active,
   flavor,
+  unavailable,
   onPick,
 }: {
   preset: Preset;
   active: boolean;
   flavor: Flavor;
+  unavailable: ReadonlySet<GroupId>;
   onPick: () => void;
 }) {
-  const names = skillNames(preset.groups, flavor);
+  const offered = flavorGroups(preset.groups, flavor);
+  const names = skillNames(
+    offered.filter((id) => !unavailable.has(id)),
+    flavor,
+  );
   return (
     <button
       type="button"
@@ -108,7 +116,9 @@ function PresetButton({
       <span className="preset-name">{preset.name}</span>
       <span className="preset-skills" title={names.join(", ")}>
         {names.length === 0
-          ? `nothing ${flavor} has`
+          ? offered.length === 0
+            ? `nothing ${flavor} has`
+            : "this browser keeps its keys"
           : names.length <= 4
             ? names.join(", ")
             : count(names.length, "skill")}
@@ -121,11 +131,13 @@ function OwnPreset({
   preset,
   active,
   flavor,
+  unavailable,
   onPick,
 }: {
   preset: StoredPreset;
   active: boolean;
   flavor: Flavor;
+  unavailable: ReadonlySet<GroupId>;
   onPick: () => void;
 }) {
   const ref = useRef<HTMLLIElement>(null);
@@ -162,6 +174,7 @@ function OwnPreset({
         preset={preset}
         active={active}
         flavor={flavor}
+        unavailable={unavailable}
         onPick={onPick}
       />
       <span className="preset-links">
@@ -214,9 +227,12 @@ export function PresetPicker({
   onPick: (groups: readonly GroupId[]) => void;
   onClose: () => void;
 }) {
-  const chosen = flavorGroups(selected, flavor).length;
+  const unavailable = unavailableSkills(useShortcutCapture());
+  const chosen = flavorGroups(selected, flavor).filter(
+    (id) => !unavailable.has(id),
+  ).length;
   const active = (preset: Preset): boolean =>
-    chosen > 0 && sameSkills(preset.groups, selected, flavor);
+    chosen > 0 && sameSkills(preset.groups, selected, flavor, unavailable);
   const full = own.length >= MAX_PRESETS;
   return (
     <Panel view={open ? "presets" : null} label="presets" onClose={onClose}>
@@ -233,6 +249,7 @@ export function PresetPicker({
                   preset={preset}
                   active={active(preset)}
                   flavor={flavor}
+                  unavailable={unavailable}
                   onPick={() => onPick(preset.groups)}
                 />
               </li>
@@ -254,6 +271,7 @@ export function PresetPicker({
                   preset={preset}
                   active={active(preset)}
                   flavor={flavor}
+                  unavailable={unavailable}
                   onPick={() => onPick(preset.groups)}
                 />
               ))}

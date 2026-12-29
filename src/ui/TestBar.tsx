@@ -1,6 +1,12 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import {
   practiceCategories,
   practiceGroups,
@@ -25,12 +31,14 @@ function Option({
   children,
   label,
   title,
+  autoFocus,
 }: {
   active: boolean;
-  onPick: () => void;
+  onPick: (event: MouseEvent) => void;
   children: ReactNode;
   label?: string;
   title?: string;
+  autoFocus?: boolean;
 }) {
   return (
     <button
@@ -39,6 +47,7 @@ function Option({
       aria-pressed={active}
       aria-label={label}
       title={title}
+      autoFocus={autoFocus}
       onClick={onPick}
     >
       {children}
@@ -106,7 +115,10 @@ function useStackWidth(shown: string) {
   return ref;
 }
 
-/** Types a custom number in place; Enter applies, Esc or leaving cancels. */
+/**
+ * Types a custom number in place; Enter applies, Esc or leaving cancels. Enter
+ * goes back to the button when the keyboard opened it.
+ */
 function CustomNumber({
   value,
   max,
@@ -122,16 +134,24 @@ function CustomNumber({
   onApply: (value: number) => void;
   onDone: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  if (!editing) {
+  const [field, setField] = useState<
+    "closed" | "applied" | "by-mouse" | "by-keyboard"
+  >("closed");
+  if (field === "closed" || field === "applied") {
     return (
-      <Option active={active} onPick={() => setEditing(true)}>
+      <Option
+        active={active}
+        autoFocus={field === "applied"}
+        onPick={(event) =>
+          setField(event.detail > 0 ? "by-mouse" : "by-keyboard")
+        }
+      >
         {active ? `${value}${unit}` : "custom"}
       </Option>
     );
   }
   const close = (): void => {
-    setEditing(false);
+    setField("closed");
     onDone();
   };
   return (
@@ -147,11 +167,13 @@ function CustomNumber({
         event.stopPropagation();
         if (event.key === "Escape") close();
         if (event.key !== "Enter") return;
+        event.preventDefault();
         const n = Number(event.currentTarget.value);
         if (Number.isInteger(n) && n >= 1 && n <= max) onApply(n);
-        close();
+        if (field === "by-keyboard") setField("applied");
+        else close();
       }}
-      onBlur={close}
+      onBlur={(event) => (event.relatedTarget ? setField("closed") : close())}
     />
   );
 }

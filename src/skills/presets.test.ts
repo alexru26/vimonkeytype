@@ -51,6 +51,17 @@ describe("skillsLabel", () => {
     expect(skillsLabel(vim, "neovim", [])).not.toBe("everything");
   });
 
+  it("ignores skills that cannot be practiced here", () => {
+    const kept = new Set(["insert-editing"] as const);
+    const rest = GROUPS.map((g) => g.id).filter(
+      (id) => id !== "insert-editing",
+    );
+    expect(skillsLabel(rest, "neovim", [])).not.toBe("everything");
+    expect(skillsLabel(rest, "neovim", [], kept)).toBe("everything");
+    const own = [{ name: "mine", groups: ["insert-editing"] as const }];
+    expect(presetOf(["insert-editing"], "neovim", own, kept)).toBeNull();
+  });
+
   it("names a skill or two, and counts more", () => {
     expect(skillsLabel(["macros", "join"], "neovim", [])).toBe("join, macros");
     expect(skillsLabel(["macros", "join", "search"], "neovim", [])).toBe(

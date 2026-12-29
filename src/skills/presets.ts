@@ -70,13 +70,22 @@ export const BUILT_IN_PRESETS: readonly Preset[] = [
   { name: "everything", groups: GROUPS.map((g) => g.id) },
 ];
 
-/** Whether two selections practice the same skills in the flavor. */
+const NONE: ReadonlySet<GroupId> = new Set();
+
+/**
+ * Whether two selections practice the same skills in the flavor, leaving out
+ * the `unavailable` ones.
+ */
 export function sameSkills(
   a: readonly GroupId[],
   b: readonly GroupId[],
   flavor: Flavor,
+  unavailable: ReadonlySet<GroupId> = NONE,
 ): boolean {
-  const [first, second] = [a, b].map((g) => new Set(flavorGroups(g, flavor)));
+  const [first, second] = [a, b].map(
+    (g) =>
+      new Set(flavorGroups(g, flavor).filter((id) => !unavailable.has(id))),
+  );
   return (
     first !== undefined &&
     second !== undefined &&
@@ -90,11 +99,13 @@ export function presetOf(
   groups: readonly GroupId[],
   flavor: Flavor,
   own: readonly Preset[],
+  unavailable: ReadonlySet<GroupId> = NONE,
 ): Preset | null {
-  if (flavorGroups(groups, flavor).length === 0) return null;
+  if (flavorGroups(groups, flavor).every((id) => unavailable.has(id)))
+    return null;
   return (
     [...own, ...BUILT_IN_PRESETS].find((p) =>
-      sameSkills(p.groups, groups, flavor),
+      sameSkills(p.groups, groups, flavor, unavailable),
     ) ?? null
   );
 }
@@ -107,8 +118,9 @@ export function skillsLabel(
   groups: readonly GroupId[],
   flavor: Flavor,
   own: readonly Preset[],
+  unavailable: ReadonlySet<GroupId> = NONE,
 ): string {
-  const preset = presetOf(groups, flavor, own);
+  const preset = presetOf(groups, flavor, own, unavailable);
   if (preset) return preset.name;
   const names = skillNames(groups, flavor);
   if (names.length === 0) return "no skills";

@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { group } from "@/skills/catalog";
+import { group, type GroupId } from "@/skills/catalog";
 import { skillNames, skillsLabel, type Preset } from "@/skills/presets";
 import { personalBests, skillsKey } from "@/stats/bests";
 import { skillTrends, type SkillTrend } from "@/stats/progress";
 import { testName, type ResultRecord } from "@/stats/record";
 import { loadResults } from "@/storage/results";
+import { useShortcutCapture } from "./FullscreenControl";
 import { LineChart, Sparkline, type ChartPoint } from "./LineChart";
 import {
   count,
@@ -18,6 +19,7 @@ import {
   seconds,
   speed,
 } from "./format";
+import { unavailableSkills } from "./fullscreen";
 import { usePresets } from "./presetsStore";
 
 const ANY = "any";
@@ -54,6 +56,7 @@ function options(
 function skillOptions(
   records: readonly ResultRecord[],
   presets: readonly Preset[],
+  unavailable: ReadonlySet<GroupId>,
 ): Option[] {
   const skills = new Map(
     records.map(({ groups, flavor }) => [
@@ -63,7 +66,7 @@ function skillOptions(
   );
   const all = options(records, ({ groups, flavor }) => ({
     value: skillsKey(groups, flavor),
-    name: skillsLabel(groups, flavor, presets),
+    name: skillsLabel(groups, flavor, presets, unavailable),
   }));
   return all.map(({ value, name }) => {
     const alike = all.filter((o) => o.name === name);
@@ -128,9 +131,10 @@ function Skills({
   presets: readonly Preset[];
 }) {
   const { groups, flavor } = record;
+  const unavailable = unavailableSkills(useShortcutCapture());
   return (
     <span title={skillNames(groups, flavor).join(", ")}>
-      {skillsLabel(groups, flavor, presets)}
+      {skillsLabel(groups, flavor, presets, unavailable)}
     </span>
   );
 }
@@ -419,6 +423,7 @@ function Overview({
 /** The stats page: past tests, personal bests and how each skill goes. */
 export function StatsView() {
   const presetList = usePresets();
+  const unavailable = unavailableSkills(useShortcutCapture());
   const [records, setRecords] = useState<
     readonly ResultRecord[] | "failed" | null
   >(null);
@@ -487,7 +492,7 @@ export function StatsView() {
         <Filter
           label="skills"
           any="all skills"
-          options={skillOptions(records, presets)}
+          options={skillOptions(records, presets, unavailable)}
           value={skills}
           onChange={setSkills}
         />

@@ -200,6 +200,7 @@ function liveText(state: RunState): string {
 export function TestRunner({
   settings,
   texts,
+  kept,
   captureRef,
   onStart,
   onRestart,
@@ -207,6 +208,8 @@ export function TestRunner({
   settings: Settings;
   /** The texts to practice on. */
   texts: TextChoice;
+  /** Why the browser leaves none of the chosen skills to practice, or null. */
+  kept: string | null;
   /** The element that holds keyboard focus, shared with the test bar. */
   captureRef: RefObject<HTMLTextAreaElement | null>;
   /** Called at the first key. */
@@ -350,7 +353,7 @@ export function TestRunner({
 
   // Keys from anywhere on the page, unless another control has focus.
   useEffect(() => {
-    focus();
+    if (document.activeElement === document.body) focus();
     const apple = isApple(navigator);
     const onKeyDown = (event: KeyboardEvent): void => {
       const active = document.activeElement;
@@ -379,10 +382,18 @@ export function TestRunner({
       if (active !== captureRef.current) focus();
       dispatch({ type: "key", key, now: performance.now() });
     };
+    const onClick = ({ detail, target }: MouseEvent): void => {
+      if (detail > 0 && target instanceof Element && target.closest("button"))
+        focus();
+    };
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("click", onClick, true);
     // Keys typed before this point are not seen; tests wait for the flag.
     sectionRef.current?.setAttribute("data-ready", "true");
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("click", onClick, true);
+    };
   }, [focus, onRestart, captureRef]);
 
   const task = currentTask(session);
@@ -452,7 +463,8 @@ export function TestRunner({
   if (failure) {
     stage = (
       <p className="notice" data-testid="notice">
-        {nothingToDo({ settings, texts }) ??
+        {(settings.groups.length === 0 ? kept : null) ??
+          nothingToDo({ settings, texts }) ??
           (failure.noTask
             ? noTaskNotice({ settings, texts })
             : "something went wrong making tasks. alt+r tries again")}
