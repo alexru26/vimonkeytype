@@ -43,8 +43,8 @@ body {
     color 0.2s ease;
 }
 
-/* Everything fits one screen: the editor scales down on short windows
-   instead of the page scrolling. */
+/* The practice page fits one screen: the editor scales down on short windows
+   instead of the page scrolling. The other pages scroll. */
 .site {
   min-height: 100dvh;
   display: flex;

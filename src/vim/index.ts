@@ -48,7 +48,9 @@ export function step(
 ): StepResult {
   const editor = new Editor(state);
   editor.message = null;
-  // Neovim records the keys as typed, before mappings and commands.
+  // Neovim records the keys as typed, before mappings and commands. Here the
+  // person's own mappings have already run (see `nextKey`), so a macro holds
+  // what the mappings typed, which differs from Neovim on purpose.
   if (editor.recording !== null)
     editor.recording = {
       ...editor.recording,

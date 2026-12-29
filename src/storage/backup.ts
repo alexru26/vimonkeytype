@@ -1,7 +1,8 @@
 /**
  * A backup of everything the site keeps in the browser, as JSON, and adding
- * one back. An import only ever adds: what is already there stays, and
- * importing the same backup twice changes nothing.
+ * one back. Presets, texts and results are only ever added: what is already
+ * there stays, and importing the same backup twice adds nothing. The settings,
+ * theme and palette are replaced (see `restoreBackup`).
  */
 import {
   MAX_NAME,
