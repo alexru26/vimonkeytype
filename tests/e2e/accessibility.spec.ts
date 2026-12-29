@@ -149,6 +149,29 @@ test("a setting changed with the keyboard leaves the focus on its control", asyn
   await expect(editor).toBeFocused();
 });
 
+for (const [keys, name] of [
+  ["Alt+r", "goal"],
+  ["Alt+q", "practice"],
+] as const) {
+  test(`${keys} on a focused ${name} control starts a new test in the editor`, async ({
+    page,
+  }) => {
+    await open(page);
+    const editor = page.getByRole("textbox", { name: /^Vim editor/ });
+    const practice = page.locator(".practice");
+    await page.keyboard.press("Escape");
+    await expect(practice).toHaveAttribute("data-phase", "running");
+    const control =
+      name === "goal"
+        ? page.getByTestId("test-bar").getByRole("button", { name })
+        : page.getByRole("link", { name, exact: true });
+    await control.focus();
+    await page.keyboard.press(keys);
+    await waitForReady(page);
+    await expect(editor).toBeFocused();
+  });
+}
+
 test("a mouse click and a closed panel leave the focus on the editor", async ({
   page,
 }) => {

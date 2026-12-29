@@ -363,15 +363,16 @@ export function TestRunner({
         focus();
         return;
       }
-      if (active && active !== document.body && active !== captureRef.current)
-        return;
       if (event.altKey && !event.ctrlKey && !event.metaKey) {
         if (event.code === "KeyR" || event.code === "KeyQ") {
           event.preventDefault();
+          focus();
           onRestart();
           return;
         }
       }
+      if (active && active !== document.body && active !== captureRef.current)
+        return;
       const key = toVimKey(event, apple);
       if (key === null) return;
       event.preventDefault();

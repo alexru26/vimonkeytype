@@ -36,6 +36,7 @@ function NameForm({
   onSave: (name: string) => Promise<void>;
   onCancel?: () => void;
 }) {
+  const ref = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(start);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -46,6 +47,7 @@ function NameForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready) return;
+        ref.current?.focus();
         setSaving(true);
         setFailed(false);
         onSave(name.trim())
@@ -58,6 +60,7 @@ function NameForm({
       }}
     >
       <input
+        ref={ref}
         type="text"
         className="text-input"
         aria-label={label}

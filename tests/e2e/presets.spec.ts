@@ -71,6 +71,99 @@ test("own presets are saved, renamed, used and deleted", async ({ page }) => {
   await expect(panel(page)).toBeHidden();
 });
 
+test("saving with the button keeps the keyboard in the panel", async ({
+  page,
+}) => {
+  await open(page);
+  await openPresets(page);
+  const field = panel(page).getByRole("textbox", { name: /^name for/ });
+  const save = panel(page).getByRole("button", { name: "save" });
+  const counter = page.getByTestId("presets-counter");
+  const practice = page.locator(".practice");
+
+  await field.fill("one");
+  await save.click();
+  await expect(counter).toHaveText("1/50");
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+
+  await page.keyboard.type("two");
+  await page.keyboard.press("Tab");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(counter).toHaveText("2/50");
+  await expect(field).toBeFocused();
+
+  await panel(page).getByRole("button", { name: "rename two" }).click();
+  await page.keyboard.type("three");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("own-presets")).toContainText("three");
+  await expect(panel(page)).toBeFocused();
+  await page.keyboard.press("j");
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toBeHidden();
+  await expect(practice).toHaveAttribute("data-phase", "ready");
+});
+
+test("saving the last preset there is room for keeps the focus in the panel", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open("vimonkeytype");
+        request.onerror = () => reject(new Error("no database"));
+        request.onsuccess = () => {
+          const db = request.result;
+          const change = db.transaction("presets", "readwrite");
+          for (let i = 1; i < 50; i++)
+            change
+              .objectStore("presets")
+              .put({ name: `preset ${i}`, groups: ["word-motions"] });
+          change.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await page.reload();
+  await waitForReady(page);
+  await openPresets(page);
+  await expect(page.getByTestId("presets-counter")).toHaveText("49/50");
+  await panel(page).getByRole("textbox").fill("last");
+  await panel(page).getByRole("button", { name: "save" }).click();
+  await expect(page.getByTestId("presets-counter")).toHaveText("50/50");
+  await expect(panel(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toBeHidden();
+});
+
+test("no key reaches the editor behind an open panel", async ({ page }) => {
+  await open(page);
+  await openPresets(page);
+  const blur = () =>
+    page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await blur();
+  await expect(page.locator("body")).toBeFocused();
+  await page.keyboard.press("j");
+  await page.keyboard.press("Alt+r");
+  await expect(page.locator(".practice")).toHaveAttribute(
+    "data-phase",
+    "ready",
+  );
+  await page.keyboard.press("Tab");
+  await expect(panel(page).locator(":focus")).toHaveCount(1);
+  await blur();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toBeHidden();
+  await expect(
+    page.getByRole("textbox", { name: /^Vim editor/ }),
+  ).toBeFocused();
+});
+
 test("a skill explains its keys without being chosen", async ({ page }) => {
   await open(page);
   await bar(page).getByRole("button", { name: "movement" }).click();

@@ -66,9 +66,9 @@ function TextForm({
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const { lines, columns, characters, problems } = checkText(draft.source);
-  const ready = lines.length > 0 && problems.length === 0 && !saving;
+  const ready = lines.length > 0 && problems.length === 0;
   const save = (): void => {
-    if (!ready) return;
+    if (!ready || saving) return;
     setSaving(true);
     setFailed(false);
     // Without a name, a text goes by its first line.
