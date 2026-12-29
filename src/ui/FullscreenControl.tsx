@@ -41,7 +41,8 @@ export function useReservedKeys(): ReadonlySet<Key> {
 
 /**
  * Offers a fullscreen mode where the keyboard is locked, so browser-reserved
- * shortcuts like Ctrl-w reach the editor, or explains that they cannot.
+ * shortcuts like Ctrl-w reach the editor, or explains that they cannot. It
+ * starts the footer's sentence, so its text ends in a comma.
  */
 export function FullscreenControl() {
   const capture = useShortcutCapture();
@@ -54,13 +55,13 @@ export function FullscreenControl() {
   if (capture === "keyboard-lock") {
     if (fullscreen) {
       return (
-        <span className="capture" data-testid="capture">
-          hold <kbd>esc</kbd> to exit fullscreen
+        <span data-testid="capture">
+          hold <kbd>esc</kbd> to exit fullscreen,{" "}
         </span>
       );
     }
     return (
-      <span className="capture" data-testid="capture">
+      <span data-testid="capture">
         <button
           type="button"
           className="fullscreen-button"
@@ -70,15 +71,15 @@ export function FullscreenControl() {
         >
           fullscreen
         </button>{" "}
-        so <kbd>ctrl</kbd>+<kbd>w</kbd> and other browser shortcuts reach vim
+        strongly recommended for all commands,{" "}
       </span>
     );
   }
   if (capture === "unavailable") {
     return (
-      <span className="capture" data-testid="capture">
+      <span data-testid="capture">
         <kbd>ctrl</kbd>+<kbd>w</kbd>, <kbd>n</kbd> and <kbd>t</kbd> reach vim in
-        chrome and edge only
+        chrome and edge only,{" "}
       </span>
     );
   }

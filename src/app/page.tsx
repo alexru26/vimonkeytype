@@ -9,10 +9,10 @@ export default function Home() {
         <PracticeScreen />
       </main>
       <footer className="footnote">
-        <FullscreenControl />
-        <span>
-          <kbd>alt</kbd>+<kbd>r</kbd> restarts the test, <kbd>alt</kbd>+
-          <kbd>q</kbd> quits it
+        <span className="shortcuts">
+          <FullscreenControl />
+          <kbd>alt</kbd>+<kbd>r</kbd> to restart, <kbd>alt</kbd>+<kbd>q</kbd> to
+          quit
         </span>
         <Legend />
       </footer>
