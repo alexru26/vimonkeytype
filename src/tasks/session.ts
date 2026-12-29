@@ -408,6 +408,7 @@ function runKeys(start: Session, now: number, timedOut: boolean): Session {
         ...session,
         editor: { ...editor, message },
         typeahead: NO_TYPEAHEAD,
+        taskKeys: session.taskKeys + next.presses,
       };
     }
     session = {

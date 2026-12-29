@@ -601,4 +601,15 @@ describe("key mappings", () => {
     expect(session.editor?.message).toBe("E223: Recursive mapping");
     expect(isWaiting(session)).toBe(false);
   });
+
+  it("counts the keys typed into a mapping that never ends", () => {
+    const start = mapped(
+      "nmap x y\nnmap y x\nnmap xw dd",
+      [task([0, 0], [0, 8], "2w")],
+      GROUPS,
+    );
+    expect(type(start, "yy2w").records).toMatchObject([{ keystrokes: 4 }]);
+    // The second key only ends the wait for `xw`, and is dropped as well.
+    expect(type(start, "xb2w").records).toMatchObject([{ keystrokes: 4 }]);
+  });
 });

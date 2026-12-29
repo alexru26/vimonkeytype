@@ -231,8 +231,12 @@ export const MAPPING_TIMEOUT_MS = 1000;
 export type NextKey =
   /** More keys may complete a mapping. */
   | { readonly status: "wait" }
-  /** A mapping calls itself without end. */
-  | { readonly status: "recursive" }
+  /** A mapping calls itself without end, so all the keys are dropped. */
+  | {
+      readonly status: "recursive";
+      /** How many of them were typed by hand. */
+      readonly presses: number;
+    }
   | {
       readonly status: "key";
       /** The key to run, or null when mappings to nothing left none. */
@@ -279,7 +283,11 @@ export function nextKey(
       }
     }
     if (!best) break;
-    if (++depth > MAX_DEPTH) return { status: "recursive" };
+    if (++depth > MAX_DEPTH)
+      return {
+        status: "recursive",
+        presses: presses + keys.filter((k) => k.typed).length,
+      };
     const { lhs, rhs, remap } = best;
     presses += keys.slice(0, lhs.length).filter((k) => k.typed).length;
     // A mapping that starts with its own keys does not map the first again.
