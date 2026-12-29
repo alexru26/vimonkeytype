@@ -357,20 +357,13 @@ function Overview({
         <Tile label="tests">{records.length}</Tile>
         <Tile label="tasks">{total((r) => r.results.tasks)}</Tile>
         <Tile label="practiced">{duration(practiced)}</Tile>
-        {category ? (
-          // A test may have one quick task of a category, which is no best.
-          <Tile label="average tpm">
-            {speed(
-              practiced === 0
-                ? 0
-                : total((r) => r.results.tasks) / (practiced / 60_000),
-            )}
-          </Tile>
-        ) : (
-          <Tile label="best tpm">
-            {speed(Math.max(...records.map((r) => r.results.tasksPerMinute)))}
-          </Tile>
-        )}
+        <Tile label="average tpm">
+          {speed(
+            practiced === 0
+              ? 0
+              : total((r) => r.results.tasks) / (practiced / 60_000),
+          )}
+        </Tile>
         <Tile label="efficiency">
           {percent(
             typed === 0

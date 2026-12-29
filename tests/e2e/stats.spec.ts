@@ -32,7 +32,8 @@ test("the stats page shows totals, skills and history, and filters them", async 
   await expect(history.last()).toContainText("Jan 1, 2026");
   const tiles = page.getByTestId("tiles");
   await expect(tiles).toContainText("tests5");
-  await expect(tiles).toContainText("best tpm50");
+  // Nine tasks in 36.4 seconds.
+  await expect(tiles).toContainText("average tpm15");
   await expect(page.getByTestId("stats-charts").locator("svg")).toHaveCount(2);
 
   const trends = page.getByTestId("trends").locator("tbody tr");
@@ -40,7 +41,7 @@ test("the stats page shows totals, skills and history, and filters them", async 
 
   await page.getByLabel("test", { exact: true }).selectOption("time 60");
   await expect(history).toHaveCount(1);
-  await expect(tiles).toContainText("best tpm50");
+  await expect(tiles).toContainText("average tpm50");
   // One test makes no line.
   await expect(page.getByTestId("stats-charts")).toHaveCount(0);
   await page.getByLabel("hints", { exact: true }).selectOption("on");
@@ -71,7 +72,6 @@ test("the skills filter shows one group's part of every test", async ({
   const history = page.getByTestId("history").locator("tbody tr");
   const tiles = page.getByTestId("tiles");
   await expect(tiles).toContainText("tasks8");
-  await expect(tiles).toContainText("best tpm30");
 
   await skills.selectOption("editing");
   await expect(history).toHaveCount(2);
